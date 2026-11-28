@@ -3,10 +3,27 @@ const screenshotDesktop = require('screenshot-desktop');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
-const { exec, spawn } = require('child_process');
-const clipboardy = require('clipboardy');
+const { exec, execFile, spawn } = require('child_process');
+// Clipboard helpers (avoids pkg C:\snapshot\...\clipboard_x86_64.exe ENOENT)
+function readClipboard() {
+  return new Promise((resolve) => {
+    execFile('powershell', ['-NoProfile', '-Command', 'Get-Clipboard -Raw'], { timeout: 2500, windowsHide: true }, (err, stdout) => {
+      resolve(err ? '' : (stdout || '').replace(/\r\n$/, ''));
+    });
+  });
+}
+function writeClipboard(text) {
+  return new Promise((resolve, reject) => {
+    const p = spawn('powershell', ['-NoProfile', '-Command', '$input | Set-Clipboard'], { windowsHide: true });
+    p.on('error', reject);
+    p.on('close', (code) => (code === 0 ? resolve() : reject(new Error('Set-Clipboard failed'))));
+    p.stdin.write(String(text));
+    p.stdin.end();
+  });
+}
 const http = require('http');
 const dgram = require('dgram');
+const crypto = require('crypto');
 
 // Automatically hide the terminal / cmd window in production EXE mode so only the clean app UI runs
 if (process.platform === 'win32') {
@@ -35,6 +52,14 @@ const OS_TYPE = 'windows';
 // Deduplicate strictly by IP Address to prevent ghost devices
 const discoveredPeers = new Map();
 let lastCopiedText = "";
+
+// Content-hash dedup: prevents broadcasting the same screenshot twice
+function computeFileHash(filePath) {
+  try {
+    return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex').slice(0, 16);
+  } catch (e) { return ''; }
+}
+const broadcastedHashes = new Set();
 
 const app = express();
 
@@ -362,7 +387,7 @@ app.post('/api/input', (req, res) => {
 
 app.get('/api/pc-clipboard', async (req, res) => {
   try {
-    const text = await clipboardy.read();
+    const text = await readClipboard();
     res.json({ text });
   } catch (e) {
     res.json({ text: '' });
@@ -605,7 +630,7 @@ function queryMediaState(action = 'status', value = -1) {
   return new Promise((resolve) => {
     if (!fs.existsSync(MEDIA_PS_SCRIPT)) return resolve(cachedMediaState);
     const valArg = value >= 0 ? ` -Value ${value}` : '';
-    exec(`powershell -NoProfile -ExecutionPolicy Bypass -File "${MEDIA_PS_SCRIPT}" -Action ${action}${valArg}`, { timeout: 3500 }, (err, stdout) => {
+    exec(`powershell -NoProfile -ExecutionPolicy Bypass -File "${MEDIA_PS_SCRIPT}" -Action ${action}${valArg}`, { timeout: 3500, windowsHide: true }, (err, stdout) => {
       if (!err && stdout && stdout.trim()) {
         try {
           const parsed = JSON.parse(stdout.trim());
@@ -676,7 +701,7 @@ if ($found) { Write-Output $found.ToInt64() }
 `;
   const tmpPath = path.join(os.tmpdir(), 'clipshare_minimize_main.ps1');
   try { fs.writeFileSync(tmpPath, script, 'utf8'); } catch (e) {}
-  exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000 }, (err, stdout) => {
+  exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000, windowsHide: true }, (err, stdout) => {
     if (stdout && stdout.trim()) {
       savedWindowHandle = stdout.trim();
     }
@@ -710,7 +735,7 @@ if ($hh -ne [IntPtr]::Zero) {
 `;
   const tmpPath = path.join(os.tmpdir(), 'clipshare_restore_main.ps1');
   try { fs.writeFileSync(tmpPath, script, 'utf8'); } catch (e) {}
-  exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000 }, () => {
+  exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000, windowsHide: true }, () => {
     savedWindowHandle = null;
   });
 }
@@ -732,7 +757,7 @@ function spawnNotchWindow(compact) {
     const script = "Add-Type -AssemblyName System.Windows.Forms\nAdd-Type @\"\nusing System;\nusing System.Runtime.InteropServices;\npublic class W { [DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f); [DllImport(\"user32.dll\")] public static extern int SetWindowLong(IntPtr h, int n, int v); [DllImport(\"user32.dll\")] public static extern int GetWindowLong(IntPtr h, int n); }\n\"@\n$all = Get-Process msedge | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object StartTime -Descending\n$target = $all | Select-Object -First 1\nif ($target) {\n  $hh = $target.MainWindowHandle\n  [W]::SetWindowLong($hh, -16, ([W]::GetWindowLong($hh, -16) -band -bnot 0x00CF0000)) | Out-Null\n  [W]::SetWindowPos($hh, [IntPtr]-1, ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width - " + w + ")/2, 6, " + w + ", " + h + ", 0x0050) | Out-Null\n}\n";
     const tmpPath = path.join(os.tmpdir(), 'clipshare_notch_style.ps1');
     try { fs.writeFileSync(tmpPath, script, 'utf8'); } catch (e) {}
-    exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000 }, () => {});
+    exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000, windowsHide: true }, () => {});
   }, 2500);
   return child;
 }
@@ -802,7 +827,7 @@ if ($target) {
 `;
   const tmpPath = path.join(os.tmpdir(), 'clipshare_win_style.ps1');
   try { fs.writeFileSync(tmpPath, script, 'utf8'); } catch (e) {}
-  exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000 }, () => {});
+  exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000, windowsHide: true }, () => {});
 }
 
 let notchProc = null;
@@ -820,7 +845,8 @@ app.post('/api/window/minimize', (req, res) => {
   if (fs.existsSync(notchScript)) {
     notchProc = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', notchScript], {
       detached: false,
-      stdio: 'ignore'
+      stdio: 'ignore',
+      windowsHide: true
     });
   }
   res.json({ status: 'notch' });
@@ -885,7 +911,7 @@ app.post('/api/clipboard', async (req, res) => {
   if (typeof text === 'string') {
     lastCopiedText = text;
     try {
-      await clipboardy.write(text);
+      await writeClipboard(text);
       console.log(`📋 Copied text from "${senderName || 'Device'}" to Windows clipboard.`);
 
       receivedClipboardHistory.unshift({ senderName: senderName || 'Device', text, time: Date.now() });
@@ -962,7 +988,7 @@ function markScreenshotBroadcastTime() {
 
 setInterval(async () => {
   try {
-    const currentClip = await clipboardy.read();
+    const currentClip = await readClipboard();
     if (currentClip && currentClip !== lastCopiedText && currentClip.trim() !== "") {
       lastCopiedText = currentClip;
       for (const peer of discoveredPeers.values()) {
@@ -973,13 +999,14 @@ setInterval(async () => {
 }, 1000);
 
 // Check for screenshots taken on Windows (Snipping tool / Win+Shift+S / PrintScreen)
-function broadcastScreenshotToPeers(filePath, fileName) {
+function broadcastScreenshotToPeers(filePath, fileName, contentHash) {
   for (const peer of discoveredPeers.values()) {
     try {
       const boundary = '----WebKitFormBoundary' + Math.random().toString(36).substring(2);
       const fileData = fs.readFileSync(filePath);
       
       let pre = `--${boundary}\r\nContent-Disposition: form-data; name="senderName"\r\n\r\n${DEVICE_NAME}\r\n`;
+      pre += `--${boundary}\r\nContent-Disposition: form-data; name="contentHash"\r\n\r\n${contentHash || ''}\r\n`;
       pre += `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${fileName}"\r\nContent-Type: image/png\r\n\r\n`;
       const post = `\r\n--${boundary}--\r\n`;
 
@@ -1007,6 +1034,24 @@ const winScreenshotsDir1 = path.join(os.homedir(), 'Pictures', 'Screenshots');
 const winScreenshotsDir2 = path.join(os.homedir(), 'OneDrive', 'Pictures', 'Screenshots');
 let lastSeenWinScreenshot = "";
 
+// Persist broadcast state across restarts to prevent re-sending old screenshots
+const SCREENSHOT_STATE_FILE = path.join(os.homedir(), '.clipshare_ss_state.json');
+try {
+  if (fs.existsSync(SCREENSHOT_STATE_FILE)) {
+    const saved = JSON.parse(fs.readFileSync(SCREENSHOT_STATE_FILE, 'utf8'));
+    if (Array.isArray(saved.hashes)) saved.hashes.slice(-100).forEach(h => broadcastedHashes.add(h));
+    if (saved.lastSeenPath) lastSeenWinScreenshot = saved.lastSeenPath;
+  }
+} catch (e) {}
+function saveBroadcastState() {
+  try {
+    fs.writeFileSync(SCREENSHOT_STATE_FILE, JSON.stringify({
+      hashes: Array.from(broadcastedHashes).slice(-100),
+      lastSeenPath: lastSeenWinScreenshot
+    }), 'utf8');
+  } catch (e) {}
+}
+
 function checkWindowsScreenshots() {
   const dirs = [winScreenshotsDir1, winScreenshotsDir2];
   for (const dir of dirs) {
@@ -1019,16 +1064,21 @@ function checkWindowsScreenshots() {
         if (files.length > 0) {
           const newest = files[0];
           if (newest.path !== lastSeenWinScreenshot && (Date.now() - newest.time) < 4000) {
-            let size = 0;
-            try { size = fs.statSync(newest.path).size; } catch (e) {}
+            const hash = computeFileHash(newest.path);
+            if (hash && broadcastedHashes.has(hash)) {
+              lastSeenWinScreenshot = newest.path;
+              continue;
+            }
             if (isScreenshotBroadcastRecent()) {
               lastSeenWinScreenshot = newest.path;
               continue;
             }
             markScreenshotBroadcastTime();
             lastSeenWinScreenshot = newest.path;
+            if (hash) broadcastedHashes.add(hash);
+            saveBroadcastState();
             console.log(`📸 Detected new Windows screenshot: ${newest.name}`);
-            broadcastScreenshotToPeers(newest.path, newest.name);
+            broadcastScreenshotToPeers(newest.path, newest.name, hash);
           }
         }
       }
@@ -1057,7 +1107,7 @@ function checkClipboardForImage() {
   // Extract dimensions and save if new image
   const ps = `powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; $img = [System.Windows.Forms.Clipboard]::GetImage(); if ($img -ne $null) { $w = $img.Width; $h = $img.Height; $img.Save('${outFile.replace(/\\/g, '\\\\')}', [System.Drawing.Imaging.ImageFormat]::Png); Write-Output ('SAVED_' + $w + 'x' + $h) } else { Write-Output 'NONE' }"`;
 
-  exec(ps, { timeout: 3500 }, (err, stdout) => {
+  exec(ps, { timeout: 3500, windowsHide: true }, (err, stdout) => {
     isCheckingClipboard = false;
     const out = (stdout || '').trim();
     if (out === 'NONE' || !fs.existsSync(outFile)) {
@@ -1068,15 +1118,17 @@ function checkClipboardForImage() {
     }
     try {
       const stat = fs.statSync(outFile);
-      const fingerprint = `${stat.size}`;
-      if (stat.size > 2000 && fingerprint !== lastClipboardImageFingerprint && !isScreenshotBroadcastRecent()) {
+      const hash = computeFileHash(outFile);
+      if (stat.size > 2000 && hash && hash !== lastClipboardImageFingerprint && !broadcastedHashes.has(hash) && !isScreenshotBroadcastRecent()) {
         lastBroadcastTimestamp = Date.now();
         markScreenshotBroadcastTime();
-        lastClipboardImageFingerprint = fingerprint;
+        lastClipboardImageFingerprint = hash;
+        broadcastedHashes.add(hash);
+        saveBroadcastState();
 
         const fileName = `Screenshot_${new Date().toISOString().replace(/[:.]/g, '-')}.png`;
         console.log(`📸 Detected new clipboard screenshot (${stat.size} bytes), broadcasting: ${fileName}`);
-        broadcastScreenshotToPeers(outFile, fileName);
+        broadcastScreenshotToPeers(outFile, fileName, hash);
       }
     } catch (e) {}
     setTimeout(() => { try { fs.unlinkSync(outFile); } catch (e) {} }, 8000);
@@ -1255,7 +1307,7 @@ while ($true) {
 `;
   const scriptPath = path.join(os.tmpdir(), 'clipshare_input.ps1');
   try { fs.writeFileSync(scriptPath, initScript, 'utf8'); } catch (e) {}
-  inputPs = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], { stdio: ['pipe', 'pipe', 'pipe'] });
+  inputPs = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   inputPs.stdout.on('data', (d) => {
     const s = d.toString('utf8');
     const m = s.match(/CURSOR\s+(\d+)\s+(\d+)/);

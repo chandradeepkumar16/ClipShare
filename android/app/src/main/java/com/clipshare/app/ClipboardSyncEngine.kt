@@ -144,10 +144,14 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                         var fileName = "screenshot.png"
                         var senderName = "Phone"
 
+                        var contentHash = ""
                         multipart.forEachPart { part ->
                             when (part) {
                                 is PartData.FormItem -> {
-                                    if (part.name == "senderName") senderName = part.value
+                                    when (part.name) {
+                                        "senderName" -> senderName = part.value
+                                        "contentHash" -> contentHash = part.value
+                                    }
                                 }
                                 is PartData.FileItem -> {
                                     fileName = part.originalFileName ?: "screenshot_${System.currentTimeMillis()}.png"
@@ -165,7 +169,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                         }
 
                         if (tempFile != null && tempFile!!.exists()) {
-                            ClipSyncService.instance?.showIncomingScreenshotNotification(senderName, fileName, tempFile!!.absolutePath)
+                            ClipSyncService.instance?.showIncomingScreenshotNotification(senderName, fileName, tempFile!!.absolutePath, contentHash)
                             call.respond(mapOf("status" to "pending"))
                         } else {
                             call.respond(mapOf("status" to "failed"))

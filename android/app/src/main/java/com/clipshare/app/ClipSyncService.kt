@@ -26,6 +26,8 @@ class ClipSyncService : Service() {
     private val binder = LocalBinder()
     lateinit var discoveryManager: NetworkDiscoveryManager
     lateinit var syncEngine: ClipboardSyncEngine
+    lateinit var trustStore: TrustStore
+    private val receivedScreenshotHashes = mutableSetOf<String>()
 
     inner class LocalBinder : Binder() {
         fun getService(): ClipSyncService = this@ClipSyncService
@@ -85,6 +87,7 @@ class ClipSyncService : Service() {
             startForeground(101, buildNotification())
         }
 
+        trustStore = TrustStore(this)
         syncEngine = ClipboardSyncEngine(this)
         discoveryManager = NetworkDiscoveryManager(this, syncEngine.port)
 
@@ -217,10 +220,42 @@ class ClipSyncService : Service() {
     private var lastSentText: String = ""
     private var lastSentTime: Long = 0L
 
-    fun showIncomingScreenshotNotification(senderName: String, fileName: String, tempFilePath: String) {
+    fun showIncomingScreenshotNotification(senderName: String, fileName: String, tempFilePath: String, contentHash: String = "") {
         // Remember this screenshot was received from another device so it is not
         // re-broadcast back to the sender once saved into Downloads/MediaStore.
         receivedScreenshotNames.add(fileName)
+
+        // Content-hash dedup: skip if we already received this exact screenshot
+        if (contentHash.isNotEmpty()) {
+            if (receivedScreenshotHashes.contains(contentHash)) {
+                try { java.io.File(tempFilePath).delete() } catch (_: Exception) {}
+                return
+            }
+            receivedScreenshotHashes.add(contentHash)
+            if (receivedScreenshotHashes.size > 100) {
+                val iter = receivedScreenshotHashes.iterator()
+                iter.next(); iter.remove()
+            }
+        }
+
+        // If this device is trusted, auto-save without prompting
+        if (trustStore.isTrusted(senderName)) {
+            val tempFile = java.io.File(tempFilePath)
+            if (tempFile.exists()) {
+                val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+                if (!downloadsDir.exists()) downloadsDir.mkdirs()
+                val destFile = java.io.File(downloadsDir, fileName)
+                try {
+                    tempFile.copyTo(destFile, overwrite = true)
+                    tempFile.delete()
+                    android.media.MediaScannerConnection.scanFile(this, arrayOf(destFile.absolutePath), null, null)
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        android.widget.Toast.makeText(this, "\uD83D\uDCF8 Auto-saved: $fileName from $senderName", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                } catch (_: Exception) {}
+            }
+            return
+        }
 
         val notifId = (System.currentTimeMillis() % 100000).toInt() + 200
 

@@ -40,11 +40,31 @@ class ScreenshotDialogActivity : Activity() {
         params.gravity = android.view.Gravity.BOTTOM
         window.attributes = params
 
+        val trustStore = TrustStore(this)
+        var alwaysAccept = false
+
+        val layout = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 0)
+        }
+        val msgView = android.widget.TextView(this).apply {
+            text = "Received screenshot from $senderName ($fileName).\nDownload to your device?"
+            textSize = 16f
+        }
+        val checkBox = android.widget.CheckBox(this).apply {
+            text = "Always accept from $senderName"
+            setPadding(0, 24, 0, 0)
+            setOnCheckedChangeListener { _, checked -> alwaysAccept = checked }
+        }
+        layout.addView(msgView)
+        layout.addView(checkBox)
+
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
-            .setTitle("📸 New Screenshot")
-            .setMessage("Received screenshot from $senderName ($fileName).\nDownload to your device?")
+            .setTitle("\uD83D\uDCF8 New Screenshot")
+            .setView(layout)
             .setCancelable(false)
             .setPositiveButton("Download") { _, _ ->
+                if (alwaysAccept) trustStore.setTrusted(senderName, true)
                 val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 if (!downloadsDir.exists()) downloadsDir.mkdirs()
                 val destFile = File(downloadsDir, fileName)
