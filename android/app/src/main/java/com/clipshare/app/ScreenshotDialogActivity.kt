@@ -72,6 +72,14 @@ class ScreenshotDialogActivity : Activity() {
                     tempFile.copyTo(destFile, overwrite = true)
                     tempFile.delete()
                     MediaScannerConnection.scanFile(this, arrayOf(destFile.absolutePath), null, null)
+                    FileHistoryStore.getInstance(this).addRecord(
+                        fileName = fileName,
+                        direction = "RECEIVED",
+                        peerName = senderName,
+                        filePath = destFile.absolutePath,
+                        byteCount = destFile.length(),
+                        statusMessage = "Saved from $senderName"
+                    )
                     Toast.makeText(this, "Saved to Downloads: $fileName", Toast.LENGTH_LONG).show()
                 } catch (e: Exception) {
                     Toast.makeText(this, "Failed saving screenshot", Toast.LENGTH_SHORT).show()

@@ -1,0 +1,246 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		1101 /* ClipShareApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1201 /* ClipShareApp.swift */; };
+		1102 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1204 /* Models.swift */; };
+		1103 /* PreferencesAndTrustStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1205 /* PreferencesAndTrustStore.swift */; };
+		1104 /* NetworkDiscoveryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1206 /* NetworkDiscoveryManager.swift */; };
+		1105 /* ClipboardSyncEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1207 /* ClipboardSyncEngine.swift */; };
+		1106 /* RemoteInputClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1208 /* RemoteInputClient.swift */; };
+		1107 /* ClipShareViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1209 /* ClipShareViewModel.swift */; };
+		1108 /* MainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1210 /* MainView.swift */; };
+		1109 /* TouchpadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1211 /* TouchpadView.swift */; };
+		1110 /* ScreenMirrorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1212 /* ScreenMirrorView.swift */; };
+		1111 /* FileValidationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1213 /* FileValidationService.swift */; };
+		1112 /* DocumentStorageService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1214 /* DocumentStorageService.swift */; };
+		1113 /* PhotoLibraryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1215 /* PhotoLibraryService.swift */; };
+		1114 /* IncomingFileHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1216 /* IncomingFileHandler.swift */; };
+		1115 /* FilePreviewAndExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1217 /* FilePreviewAndExport.swift */; };
+		1116 /* UploadStagingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1218 /* UploadStagingService.swift */; };
+		1117 /* PhotosPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1219 /* PhotosPickerView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		1201 /* ClipShareApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipShareApp.swift; sourceTree = "<group>"; };
+		1202 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		1203 /* ClipShare.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ClipShare.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1204 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		1205 /* PreferencesAndTrustStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreferencesAndTrustStore.swift; sourceTree = "<group>"; };
+		1206 /* NetworkDiscoveryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkDiscoveryManager.swift; sourceTree = "<group>"; };
+		1207 /* ClipboardSyncEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardSyncEngine.swift; sourceTree = "<group>"; };
+		1208 /* RemoteInputClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteInputClient.swift; sourceTree = "<group>"; };
+		1209 /* ClipShareViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipShareViewModel.swift; sourceTree = "<group>"; };
+		1210 /* MainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainView.swift; sourceTree = "<group>"; };
+		1211 /* TouchpadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchpadView.swift; sourceTree = "<group>"; };
+		1212 /* ScreenMirrorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenMirrorView.swift; sourceTree = "<group>"; };
+		1213 /* FileValidationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileValidationService.swift; sourceTree = "<group>"; };
+		1214 /* DocumentStorageService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentStorageService.swift; sourceTree = "<group>"; };
+		1215 /* PhotoLibraryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoLibraryService.swift; sourceTree = "<group>"; };
+		1216 /* IncomingFileHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IncomingFileHandler.swift; sourceTree = "<group>"; };
+		1217 /* FilePreviewAndExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilePreviewAndExport.swift; sourceTree = "<group>"; };
+		1218 /* UploadStagingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadStagingService.swift; sourceTree = "<group>"; };
+		1219 /* PhotosPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosPickerView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		1301 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		1401 = {
+			isa = PBXGroup;
+			children = (
+				1201 /* ClipShareApp.swift */,
+				1204 /* Models.swift */,
+				1205 /* PreferencesAndTrustStore.swift */,
+				1206 /* NetworkDiscoveryManager.swift */,
+				1207 /* ClipboardSyncEngine.swift */,
+				1208 /* RemoteInputClient.swift */,
+				1209 /* ClipShareViewModel.swift */,
+				1210 /* MainView.swift */,
+				1211 /* TouchpadView.swift */,
+				1212 /* ScreenMirrorView.swift */,
+				1213 /* FileValidationService.swift */,
+				1214 /* DocumentStorageService.swift */,
+				1215 /* PhotoLibraryService.swift */,
+				1216 /* IncomingFileHandler.swift */,
+				1217 /* FilePreviewAndExport.swift */,
+				1218 /* UploadStagingService.swift */,
+				1219 /* PhotosPickerView.swift */,
+				1202 /* Info.plist */,
+				1402 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		1402 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				1203 /* ClipShare.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		1501 /* ClipShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1601 /* Build configuration list for PBXNativeTarget "ClipShare" */;
+			buildPhases = (
+				1801 /* Sources */,
+				1301 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ClipShare;
+			productName = ClipShare;
+			productReference = 1203 /* ClipShare.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		1901 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+			};
+			buildConfigurationList = 1602 /* Build configuration list for PBXProject "ClipShare" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+			);
+			mainGroup = 1401;
+			productRefGroup = 1402 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				1501 /* ClipShare */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		1801 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1101 /* ClipShareApp.swift in Sources */,
+				1102 /* Models.swift in Sources */,
+				1103 /* PreferencesAndTrustStore.swift in Sources */,
+				1104 /* NetworkDiscoveryManager.swift in Sources */,
+				1105 /* ClipboardSyncEngine.swift in Sources */,
+				1106 /* RemoteInputClient.swift in Sources */,
+				1107 /* ClipShareViewModel.swift in Sources */,
+				1108 /* MainView.swift in Sources */,
+				1109 /* TouchpadView.swift in Sources */,
+				1110 /* ScreenMirrorView.swift in Sources */,
+				1111 /* FileValidationService.swift in Sources */,
+				1112 /* DocumentStorageService.swift in Sources */,
+				1113 /* PhotoLibraryService.swift in Sources */,
+				1114 /* IncomingFileHandler.swift in Sources */,
+				1115 /* FilePreviewAndExport.swift in Sources */,
+				1116 /* UploadStagingService.swift in Sources */,
+				1117 /* PhotosPickerView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		2001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.clipshare.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		2002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.clipshare.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		2003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = iphoneos;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		2004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = iphoneos;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1601 /* Build configuration list for PBXNativeTarget "ClipShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2001 /* Debug */,
+				2002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		1602 /* Build configuration list for PBXProject "ClipShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2003 /* Debug */,
+				2004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 1901 /* Project object */;
+}

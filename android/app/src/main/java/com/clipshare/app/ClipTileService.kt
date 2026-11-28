@@ -26,7 +26,9 @@ class ClipTileService : TileService() {
                 return
             }
 
-            val peers = service.discoveryManager.peersList.value ?: emptyList()
+            val peers = (service.discoveryManager.peersList.value ?: emptyList())
+                .distinctBy { it.id }
+                .filter { it.id != service.discoveryManager.deviceId }
             if (peers.isEmpty()) {
                 Toast.makeText(this, "No devices on Wi-Fi found", Toast.LENGTH_SHORT).show()
                 return

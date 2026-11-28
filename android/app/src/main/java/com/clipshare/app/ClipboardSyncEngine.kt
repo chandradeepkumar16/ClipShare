@@ -17,10 +17,12 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.header
 import io.ktor.client.request.forms.MultiPartFormDataContent
 import io.ktor.client.request.forms.formData
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
@@ -28,7 +30,10 @@ import io.ktor.http.contentType
 import io.ktor.http.content.PartData
 import io.ktor.http.content.forEachPart
 import io.ktor.http.content.streamProvider
+import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.engine.embeddedServer
@@ -68,6 +73,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
     val incomingFiles: SharedFlow<String> = _incomingFiles.asSharedFlow()
 
     private val clipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    private val transferStates = ConcurrentHashMap<String, String>()
 
     var lastReceivedText: String = ""
 
@@ -83,13 +89,19 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                             "status" to "ok",
                             "id" to deviceId,
                             "name" to deviceName,
-                            "os" to "android"
+                            "os" to "android",
+                            "port" to port.toString()
                         ))
                     }
                     post("/api/clipboard") {
                         val payload = call.receive<ClipboardPayload>()
+                        if (payload.senderId == deviceId) {
+                            call.respond(ClipboardResponse("received", payload.text.length))
+                            return@post
+                        }
                         lastReceivedText = payload.text
-                        Log.d(TAG, "Received clipboard from ${payload.senderName}: ${payload.text}")
+                        ClipSyncService.instance?.markReceivedClipboard(payload.text)
+                        Log.d(TAG, "Received clipboard from ${payload.senderName} (${payload.text.length} chars)")
 
                         Handler(Looper.getMainLooper()).post {
                             val clip = ClipData.newPlainText("ClipShare", payload.text)
@@ -100,41 +112,80 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                         call.respond(ClipboardResponse("received", payload.text.length))
                     }
                     post("/api/upload") {
+                        val transferId = call.request.headers["X-ClipShare-Transfer-Id"]?.trim()
+                        if (!transferId.isNullOrEmpty()) {
+                            val prev = transferStates.putIfAbsent(transferId, "PROCESSING")
+                            if (prev != null) {
+                                val existingFile = prev.removePrefix("COMPLETED:")
+                                Log.d(TAG, "Duplicate transfer ignored (transferId=$transferId)")
+                                call.respond(mapOf("status" to "saved", "file" to existingFile, "duplicate" to "true"))
+                                return@post
+                            }
+                        }
+
                         val multipart = call.receiveMultipart()
                         var savedFileName = ""
+                        var savedDestFile: File? = null
                         val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                         if (!downloadsDir.exists()) downloadsDir.mkdirs()
 
-                        multipart.forEachPart { part ->
-                            if (part is PartData.FileItem) {
-                                val originalName = part.originalFileName ?: "clipshare_received_file"
-                                val destFile = File(downloadsDir, originalName)
-                                part.streamProvider().use { input ->
-                                    FileOutputStream(destFile).use { output ->
-                                        input.copyTo(output)
+                        try {
+                            multipart.forEachPart { part ->
+                                if (part is PartData.FileItem) {
+                                    val originalName = part.originalFileName ?: "clipshare_received_file"
+                                    var destFile = File(downloadsDir, originalName)
+                                    if (destFile.exists()) {
+                                        val dotIdx = originalName.lastIndexOf('.')
+                                        val stem = if (dotIdx > 0) originalName.substring(0, dotIdx) else originalName
+                                        val ext = if (dotIdx > 0) originalName.substring(dotIdx) else ""
+                                        var counter = 1
+                                        while (destFile.exists()) {
+                                            destFile = File(downloadsDir, "$stem ($counter)$ext")
+                                            counter++
+                                        }
                                     }
+                                    part.streamProvider().use { input ->
+                                        FileOutputStream(destFile).use { output ->
+                                            input.copyTo(output)
+                                        }
+                                    }
+                                    savedFileName = destFile.name
+                                    savedDestFile = destFile
+                                    android.media.MediaScannerConnection.scanFile(
+                                        this@ClipboardSyncEngine.context,
+                                        arrayOf(destFile.absolutePath),
+                                        null,
+                                        null
+                                    )
                                 }
-                                savedFileName = originalName
-                                android.media.MediaScannerConnection.scanFile(
-                                    this@ClipboardSyncEngine.context,
-                                    arrayOf(destFile.absolutePath),
-                                    null,
-                                    null
+                                part.dispose()
+                            }
+                            if (savedFileName.isNotEmpty() && savedDestFile != null) {
+                                if (!transferId.isNullOrEmpty()) {
+                                    transferStates[transferId] = "COMPLETED:$savedFileName"
+                                }
+                                FileHistoryStore.getInstance(this@ClipboardSyncEngine.context).addRecord(
+                                    fileName = savedFileName,
+                                    direction = "RECEIVED",
+                                    filePath = savedDestFile!!.absolutePath,
+                                    byteCount = savedDestFile!!.length(),
+                                    statusMessage = "Saved in Downloads"
                                 )
+                                _incomingFiles.tryEmit(savedFileName)
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                    android.widget.Toast.makeText(
+                                        this@ClipboardSyncEngine.context,
+                                        "📥 Received file: $savedFileName in Downloads",
+                                        android.widget.Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                                call.respond(mapOf("status" to "saved", "file" to savedFileName))
+                            } else {
+                                if (!transferId.isNullOrEmpty()) transferStates.remove(transferId)
+                                call.respond(mapOf("status" to "failed"))
                             }
-                            part.dispose()
-                        }
-                        if (savedFileName.isNotEmpty()) {
-                            _incomingFiles.tryEmit(savedFileName)
-                            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                android.widget.Toast.makeText(
-                                    this@ClipboardSyncEngine.context,
-                                    "📥 Received file: $savedFileName in Downloads",
-                                    android.widget.Toast.LENGTH_LONG
-                                ).show()
-                            }
-                            call.respond(mapOf("status" to "saved", "file" to savedFileName))
-                        } else {
+                        } catch (e: Exception) {
+                            if (!transferId.isNullOrEmpty()) transferStates.remove(transferId)
                             call.respond(mapOf("status" to "failed"))
                         }
                     }
@@ -254,6 +305,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
     fun sendFileToPeer(
         uri: Uri,
         peer: DevicePeer,
+        transferId: String = UUID.randomUUID().toString(),
         onComplete: (Boolean, String) -> Unit
     ) {
         CoroutineScope(Dispatchers.IO).launch {
@@ -272,17 +324,30 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                     return@launch
                 }
 
-                val response: Map<String, String> = httpClient.post("http://${peer.host}:${peer.port}/api/upload") {
+                val httpResponse = httpClient.post("http://${peer.host}:${peer.port}/api/upload") {
+                    header("X-ClipShare-Transfer-Id", transferId)
                     setBody(MultiPartFormDataContent(
                         formData {
+                            append("transferId", transferId)
                             append("file", bytes, Headers.build {
                                 append(HttpHeaders.ContentDisposition, "filename=\"$fileName\"")
                             })
                         }
                     ))
-                }.body()
-
-                onComplete(response["status"] == "saved", fileName)
+                }
+                val bodyText = httpResponse.bodyAsText()
+                val saved = httpResponse.status.isSuccess() && bodyText.contains("\"saved\"")
+                if (saved) {
+                    FileHistoryStore.getInstance(context).addRecord(
+                        fileName = fileName,
+                        direction = "SENT",
+                        peerName = peer.name,
+                        uriString = uri.toString(),
+                        byteCount = bytes.size.toLong(),
+                        statusMessage = "Sent to ${peer.name}"
+                    )
+                }
+                onComplete(saved, fileName)
             } catch (e: Exception) {
                 onComplete(false, e.message ?: "Failed sending file")
             }
@@ -293,6 +358,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
         uri: Uri,
         peer: DevicePeer,
         deviceName: String,
+        transferId: String = UUID.randomUUID().toString(),
         onComplete: (Boolean, String) -> Unit
     ) {
         CoroutineScope(Dispatchers.IO).launch {
@@ -311,18 +377,31 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                     return@launch
                 }
 
-                val response: Map<String, String> = httpClient.post("http://${peer.host}:${peer.port}/api/upload-screenshot") {
+                val httpResponse = httpClient.post("http://${peer.host}:${peer.port}/api/upload-screenshot") {
+                    header("X-ClipShare-Transfer-Id", transferId)
                     setBody(MultiPartFormDataContent(
                         formData {
                             append("senderName", deviceName)
+                            append("transferId", transferId)
                             append("file", bytes, Headers.build {
                                 append(HttpHeaders.ContentDisposition, "filename=\"$fileName\"")
                             })
                         }
                     ))
-                }.body()
-
-                onComplete(response["status"] == "pending", fileName)
+                }
+                val bodyText = httpResponse.bodyAsText()
+                val pending = httpResponse.status.isSuccess() && bodyText.contains("\"pending\"")
+                if (pending) {
+                    FileHistoryStore.getInstance(context).addRecord(
+                        fileName = fileName,
+                        direction = "SENT",
+                        peerName = peer.name,
+                        uriString = uri.toString(),
+                        byteCount = bytes.size.toLong(),
+                        statusMessage = "Screenshot sent to ${peer.name}"
+                    )
+                }
+                onComplete(pending, fileName)
             } catch (e: Exception) {
                 onComplete(false, e.message ?: "Failed sending screenshot")
             }

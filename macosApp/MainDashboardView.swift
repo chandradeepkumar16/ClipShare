@@ -1,0 +1,1085 @@
+import AppKit
+import PDFKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum DashboardTab: String, CaseIterable {
+    case history = "History"
+    case photos = "Photos"
+    case devices = "Devices"
+    case transfers = "Transfers"
+}
+
+struct MainDashboardView: View {
+    @ObservedObject var vm: ClipShareMacViewModel
+    @ObservedObject private var logger = ActivityLogger.shared
+
+    @State private var selectedTab: DashboardTab = .devices
+    @State private var searchQuery = ""
+    @State private var textInput = ""
+    @State private var showAddIpSheet = false
+    @State private var manualIpText = ""
+    @State private var logFilter = ""
+    @State private var autoScrollLogs = true
+    @State private var showActivityConsole = true
+    @State private var previewPhoto: RecentPhotoItem?
+    @State private var previewTransfer: FileTransferRecord?
+
+    private let bgColor = Color(red: 0x05 / 255, green: 0x07 / 255, blue: 0x0D / 255)
+    private let islandColor = Color(red: 0x0E / 255, green: 0x0E / 255, blue: 0x12 / 255).opacity(0.95)
+    private let appleBlue = Color(red: 0x0A / 255, green: 0x84 / 255, blue: 0xFF / 255)
+    private let statusGreen = Color(red: 0x30 / 255, green: 0xD1 / 255, blue: 0x58 / 255)
+    private let secondaryText = Color(red: 0x86 / 255, green: 0x86 / 255, blue: 0x8B / 255)
+    private let mutedText = Color(red: 0x63 / 255, green: 0x63 / 255, blue: 0x66 / 255)
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            bgColor.ignoresSafeArea()
+
+            VStack(spacing: 14) {
+                if vm.isNotchMode {
+                    compactNotchBar
+                } else {
+                    mainIslandCard
+                    if showActivityConsole {
+                        activityConsoleCard
+                    }
+                }
+            }
+            .padding(16)
+
+            if let pending = vm.pendingScreenshots.first {
+                incomingScreenshotBanner(pending)
+                    .padding(20)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            if let toast = vm.toastMessage {
+                Text(toast)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(statusGreen)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 9)
+                    .background(
+                        Capsule()
+                            .fill(Color(red: 0x14 / 255, green: 0x14 / 255, blue: 0x18 / 255).opacity(0.95))
+                            .overlay(Capsule().stroke(statusGreen.opacity(0.35), lineWidth: 1))
+                    )
+                    .shadow(color: .black.opacity(0.5), radius: 12)
+                    .padding(.bottom, 18)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .preferredColorScheme(.dark)
+        .sheet(isPresented: $showAddIpSheet) {
+            addIpSheet
+        }
+        .sheet(item: $previewPhoto) { photo in
+            MacPhotoPreviewSheet(photo: photo, vm: vm)
+        }
+        .sheet(item: $previewTransfer) { record in
+            MacTransferPreviewSheet(record: record, vm: vm)
+        }
+    }
+
+    // MARK: - Compact Notch Mode
+
+    private var compactNotchBar: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                Circle().fill(statusGreen).frame(width: 8, height: 8)
+                Text("ClipShare Notch")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text("● \(vm.peers.count) connected")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(statusGreen)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(statusGreen.opacity(0.15)))
+
+                Spacer()
+
+                if let firstPeer = vm.peers.first {
+                    Button("Send File") {
+                        vm.pickAndSendFiles(to: firstPeer)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(appleBlue)
+                    .controlSize(.small)
+                }
+
+                Button("Restore") {
+                    withAnimation(.spring()) { vm.isNotchMode = false }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 20)
+                    .fill(Color.black)
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.16), lineWidth: 1))
+            )
+            Spacer()
+        }
+    }
+
+    // MARK: - Main Dynamic Island Card
+
+    private var mainIslandCard: some View {
+        VStack(spacing: 0) {
+            topHeaderBar
+            Divider().overlay(Color.white.opacity(0.06))
+            quickGuideBar
+            Divider().overlay(Color.white.opacity(0.05))
+
+            if vm.mediaState.hasMedia,
+               !vm.mediaState.title.isEmpty,
+               (vm.mediaState.playing || vm.mediaState.status == "Playing" || vm.mediaState.status == "Paused") {
+                mediaIslandBanner
+                Divider().overlay(Color.white.opacity(0.06))
+            }
+
+            if !vm.activeTransfers.isEmpty {
+                activeTransfersBanner
+                Divider().overlay(Color.white.opacity(0.06))
+            }
+
+            searchBar
+            Divider().overlay(Color.white.opacity(0.05))
+            segmentedTabsBar
+            Divider().overlay(Color.white.opacity(0.05))
+
+            tabBodyContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 24)
+                .fill(islandColor)
+                .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 24))
+        .shadow(color: .black.opacity(0.55), radius: 24)
+    }
+
+    private var topHeaderBar: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(vm.discoveryManager.networkAvailable ? statusGreen : Color.orange)
+                .frame(width: 9, height: 9)
+                .shadow(color: statusGreen.opacity(0.7), radius: 5)
+
+            Text("ClipShare Dynamic Island")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+
+            Text("\(vm.discoveryManager.deviceName) • Port \(vm.activePort)")
+                .font(.system(size: 11.5))
+                .foregroundStyle(secondaryText)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.white.opacity(0.06)))
+
+            Spacer()
+
+            Button {
+                vm.openDownloadFolderInFinder()
+            } label: {
+                Label("Downloads", systemImage: "folder")
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                vm.discoveryManager.triggerImmediateScan()
+                vm.showToast("Scanning local Wi-Fi...")
+            } label: {
+                Label(vm.discoveryManager.isScanning ? "Scanning" : "Scan", systemImage: "arrow.clockwise")
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                showAddIpSheet = true
+            } label: {
+                Label("Add IP", systemImage: "plus")
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                withAnimation(.spring()) { vm.isNotchMode = true }
+            } label: {
+                Text("Notch Mode")
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                showActivityConsole.toggle()
+            } label: {
+                Image(systemName: "terminal")
+                    .font(.system(size: 12))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("Toggle Terminal Activity Console")
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+    }
+
+    private var quickGuideBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                guidePill(icon: "doc.on.clipboard", title: "Paste from Mac") {
+                    vm.pasteMacClipboardIntoHistory()
+                    selectedTab = .history
+                }
+                guidePill(icon: "photo.on.rectangle", title: "Instant Photos") {
+                    vm.refreshRecentPhotos()
+                    selectedTab = .photos
+                }
+                guidePill(icon: "laptopcomputer.and.iphone", title: "Connected Devices (\(vm.peers.count))") {
+                    selectedTab = .devices
+                }
+                guidePill(icon: "arrow.up.arrow.down.circle", title: "Transfer History (\(vm.transferHistory.count))") {
+                    selectedTab = .transfers
+                }
+                if let first = vm.peers.first {
+                    guidePill(icon: "paperclip", title: "Quick Send File to \(first.name)") {
+                        vm.pickAndSendFiles(to: first)
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 8)
+        }
+        .background(Color.black.opacity(0.35))
+    }
+
+    private func guidePill(icon: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color(red: 0xA1 / 255, green: 0xA1 / 255, blue: 0xA6 / 255))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color.white.opacity(0.06))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var mediaIslandBanner: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(appleBlue.opacity(0.18))
+                    .frame(width: 38, height: 38)
+                Image(systemName: "music.note")
+                    .foregroundStyle(appleBlue)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(vm.mediaState.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(vm.mediaState.artist.isEmpty ? vm.mediaState.app : vm.mediaState.artist)
+                    .font(.system(size: 11))
+                    .foregroundStyle(secondaryText)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            HStack(spacing: 6) {
+                Button { vm.controlMedia("prev") } label: {
+                    Image(systemName: "backward.end.fill")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button { vm.controlMedia("playpause") } label: {
+                    Image(systemName: vm.mediaState.playing ? "pause.fill" : "play.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(appleBlue)
+                .controlSize(.small)
+
+                Button { vm.controlMedia("next") } label: {
+                    Image(systemName: "forward.end.fill")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(
+            LinearGradient(colors: [appleBlue.opacity(0.12), Color.black.opacity(0.25)], startPoint: .leading, endPoint: .trailing)
+        )
+    }
+
+    private var activeTransfersBanner: some View {
+        VStack(spacing: 6) {
+            ForEach(vm.activeTransfers) { transfer in
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .foregroundStyle(appleBlue)
+                    Text("Sending \(transfer.fileName) to \(transfer.peerName)...")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    ProgressView(value: transfer.progress)
+                        .progressViewStyle(.linear)
+                        .frame(width: 160)
+                    Text("\(Int(transfer.progress * 100))%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(secondaryText)
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 8)
+        .background(appleBlue.opacity(0.08))
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(secondaryText)
+                .font(.system(size: 13))
+            TextField("Search synced clips, devices, photos, or files...", text: $searchQuery)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .foregroundStyle(.white)
+            if !searchQuery.isEmpty {
+                Button {
+                    searchQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(secondaryText)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 8)
+        .background(Color.black.opacity(0.25))
+    }
+
+    private var segmentedTabsBar: some View {
+        HStack(spacing: 6) {
+            ForEach(DashboardTab.allCases, id: \.self) { tab in
+                let count = countForTab(tab)
+                Button {
+                    selectedTab = tab
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(tab.rawValue)
+                        Text("\(count)")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .opacity(0.75)
+                    }
+                    .font(.system(size: 12, weight: selectedTab == tab ? .semibold : .medium))
+                    .foregroundStyle(selectedTab == tab ? .white : secondaryText)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(selectedTab == tab ? Color.white.opacity(0.15) : Color.clear))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Spacer()
+
+            if selectedTab == .history && !vm.clipboardHistory.isEmpty {
+                Button("Clear History") {
+                    vm.clearClipboardHistory()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            } else if selectedTab == .photos {
+                Button("Refresh") {
+                    vm.refreshRecentPhotos()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            } else if selectedTab == .transfers && !vm.transferHistory.isEmpty {
+                Button("Clear Transfers") {
+                    vm.clearTransferHistory()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 8)
+    }
+
+    private func countForTab(_ tab: DashboardTab) -> Int {
+        switch tab {
+        case .history: return vm.clipboardHistory.count
+        case .photos: return vm.recentPhotos.count
+        case .devices: return vm.peers.count
+        case .transfers: return vm.transferHistory.count
+        }
+    }
+
+    // MARK: - Tab Contents
+
+    @ViewBuilder
+    private var tabBodyContent: some View {
+        switch selectedTab {
+        case .history:
+            historyTabView
+        case .photos:
+            photosTabView
+        case .devices:
+            devicesTabView
+        case .transfers:
+            transfersTabView
+        }
+    }
+
+    private var historyTabView: some View {
+        VStack(spacing: 12) {
+            // Clipboard composer
+            VStack(spacing: 8) {
+                TextEditor(text: $textInput)
+                    .font(.system(size: 13))
+                    .scrollContentBackground(.hidden)
+                    .frame(height: 68)
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.35)))
+
+                HStack {
+                    Spacer()
+                    Button {
+                        let clip = vm.readMacClipboard()
+                        if !clip.isEmpty { textInput = clip }
+                        else { vm.showToast("Mac clipboard is empty") }
+                    } label: {
+                        Label("Paste from Mac", systemImage: "doc.on.clipboard")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        vm.broadcastText(textInput)
+                    } label: {
+                        Label("Send to All", systemImage: "paperplane.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(appleBlue)
+                    .controlSize(.small)
+                    .disabled(textInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || vm.peers.isEmpty)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+
+            let filtered = vm.clipboardHistory.filter {
+                searchQuery.isEmpty || $0.text.localizedCaseInsensitiveContains(searchQuery) || $0.senderName.localizedCaseInsensitiveContains(searchQuery)
+            }
+
+            if filtered.isEmpty {
+                Spacer()
+                Text("No clips yet. Copy text on your phone, PC, or Mac to sync instantly.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(mutedText)
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 10)], spacing: 10) {
+                        ForEach(filtered) { item in
+                            Button {
+                                vm.copyHistoryItemToClipboard(item)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text(item.senderName)
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(appleBlue)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text(item.timestamp, style: .relative)
+                                            .font(.system(size: 9.5))
+                                            .foregroundStyle(mutedText)
+                                    }
+                                    Text(item.preview)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(3)
+                                        .multilineTextAlignment(.leading)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(12)
+                                .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 14)
+                                        .fill(Color.white.opacity(0.04))
+                                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 16)
+                }
+            }
+        }
+    }
+
+    private var photosTabView: some View {
+        let filtered = vm.recentPhotos.filter {
+            searchQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(searchQuery)
+        }
+
+        return Group {
+            if filtered.isEmpty {
+                VStack(spacing: 8) {
+                    Spacer()
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.system(size: 34))
+                        .foregroundStyle(mutedText)
+                    Text("No recent photos found in the last 5 minutes.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(mutedText)
+                    Spacer()
+                }
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+                        ForEach(filtered) { photo in
+                            Button {
+                                previewPhoto = photo
+                            } label: {
+                                VStack(spacing: 6) {
+                                    if let img = NSImage(contentsOf: photo.url) {
+                                        Image(nsImage: img)
+                                            .resizable()
+                                            .scaledToFill()
+                                            .frame(height: 105)
+                                            .frame(maxWidth: .infinity)
+                                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    } else {
+                                        RoundedRectangle(cornerRadius: 10)
+                                            .fill(Color.white.opacity(0.05))
+                                            .frame(height: 105)
+                                    }
+                                    Text(photo.name)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                }
+                                .padding(8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 14)
+                                        .fill(Color.white.opacity(0.04))
+                                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(18)
+                }
+            }
+        }
+    }
+
+    private var devicesTabView: some View {
+        let filtered = vm.peers.filter {
+            searchQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(searchQuery) || $0.host.localizedCaseInsensitiveContains(searchQuery)
+        }
+
+        return VStack(spacing: 10) {
+            // Quick text bar directly in Devices view too
+            HStack(spacing: 8) {
+                TextField("Share text, links, or prompts...", text: $textInput)
+                    .textFieldStyle(.roundedBorder)
+                Button("Paste") {
+                    let clip = vm.readMacClipboard()
+                    if !clip.isEmpty { textInput = clip }
+                }
+                Button("Send to All") {
+                    vm.broadcastText(textInput)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(appleBlue)
+                .disabled(textInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || vm.peers.isEmpty)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+
+            if filtered.isEmpty {
+                Spacer()
+                VStack(spacing: 10) {
+                    Image(systemName: "laptopcomputer.and.iphone")
+                        .font(.system(size: 38))
+                        .foregroundStyle(mutedText)
+                    Text("Scanning local Wi-Fi for Android, iOS, and Windows devices...")
+                        .font(.system(size: 13))
+                        .foregroundStyle(mutedText)
+                }
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(filtered) { peer in
+                            deviceRow(peer)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 16)
+                }
+            }
+        }
+    }
+
+    private func deviceRow(_ peer: DevicePeer) -> some View {
+        let isDesktop = peer.os.localizedCaseInsensitiveContains("win")
+            || peer.os.localizedCaseInsensitiveContains("mac")
+            || peer.os.localizedCaseInsensitiveContains("linux")
+
+        return HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(appleBlue.opacity(0.14))
+                    .frame(width: 40, height: 40)
+                Image(systemName: isDesktop ? "desktopcomputer" : "iphone")
+                    .font(.system(size: 17))
+                    .foregroundStyle(appleBlue)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(peer.name)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text("\(peer.os.uppercased()) • \(peer.host):\(peer.port) • Drop files here")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(secondaryText)
+            }
+
+            Spacer()
+
+            Button {
+                vm.pickAndSendFiles(to: peer, allowFolders: false)
+            } label: {
+                Label("Send File", systemImage: "paperclip")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                vm.pickAndSendFiles(to: peer, allowFolders: true)
+            } label: {
+                Label("Folder", systemImage: "folder")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                vm.sendText(textInput.isEmpty ? vm.readMacClipboard() : textInput, to: peer)
+            } label: {
+                Text("Send Text")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(appleBlue)
+            .controlSize(.small)
+
+            Button {
+                vm.pingPeer(peer)
+            } label: {
+                Text("Ping")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color.white.opacity(0.04))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        )
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            handleDrop(providers: providers, peer: peer)
+            return true
+        }
+    }
+
+    private func handleDrop(providers: [NSItemProvider], peer: DevicePeer) {
+        var droppedURLs: [URL] = []
+        let group = DispatchGroup()
+        for provider in providers {
+            group.enter()
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+                    droppedURLs.append(url)
+                } else if let url = item as? URL {
+                    droppedURLs.append(url)
+                }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) {
+            if !droppedURLs.isEmpty {
+                vm.sendURLs(droppedURLs, to: peer)
+            }
+        }
+    }
+
+    private var transfersTabView: some View {
+        let filtered = vm.transferHistory.filter {
+            searchQuery.isEmpty || $0.fileName.localizedCaseInsensitiveContains(searchQuery) || $0.peerName.localizedCaseInsensitiveContains(searchQuery)
+        }
+
+        return Group {
+            if filtered.isEmpty {
+                VStack(spacing: 8) {
+                    Spacer()
+                    Image(systemName: "arrow.up.arrow.down.circle")
+                        .font(.system(size: 34))
+                        .foregroundStyle(mutedText)
+                    Text("No files sent or received yet.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(mutedText)
+                    Spacer()
+                }
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(filtered) { record in
+                            transferHistoryRow(record)
+                        }
+                    }
+                    .padding(18)
+                }
+            }
+        }
+    }
+
+    private func transferHistoryRow(_ record: FileTransferRecord) -> some View {
+        let isReceived = record.direction == .received
+        let sizeStr = ByteCountFormatter.string(fromByteCount: record.byteCount, countStyle: .file)
+        let statusColor: Color = record.status == .failed ? .red : (isReceived ? statusGreen : appleBlue)
+        let icon: String
+        switch record.kind {
+        case .image: icon = "photo.fill"
+        case .pdf: icon = "doc.richtext.fill"
+        case .other: icon = "doc.fill"
+        }
+
+        return HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(appleBlue.opacity(0.14))
+                    .frame(width: 38, height: 38)
+                Image(systemName: icon)
+                    .foregroundStyle(appleBlue)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(record.fileName)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text("\(sizeStr) • \(record.direction.rawValue) • \(record.statusMessage)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(statusColor)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            if record.localPath != nil {
+                Button("Preview") {
+                    previewTransfer = record
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("Finder") {
+                    vm.revealTransferInFinder(record)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            Button(role: .destructive) {
+                vm.deleteTransferRecord(record)
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color.white.opacity(0.04))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        )
+    }
+
+    // MARK: - Integrated Terminal Activity Console (Logcat)
+
+    private var activityConsoleCard: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("📟 Terminal Activity")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text("LIVE OUTPUT")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(appleBlue)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(appleBlue.opacity(0.16)))
+                Text("\(logger.entries.count) lines")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(secondaryText)
+
+                Spacer()
+
+                TextField("Filter logs...", text: $logFilter)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 170)
+
+                Toggle("Auto-scroll", isOn: $autoScrollLogs)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 11))
+                    .foregroundStyle(secondaryText)
+
+                Button("Clear") {
+                    logger.clear()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.04))
+
+            Divider().overlay(Color.white.opacity(0.07))
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 3) {
+                        let visible = logger.entries.filter {
+                            logFilter.isEmpty || $0.text.localizedCaseInsensitiveContains(logFilter)
+                        }
+                        ForEach(visible) { entry in
+                            HStack(alignment: .top, spacing: 8) {
+                                Text("[\(entry.timeString)]")
+                                    .foregroundStyle(mutedText)
+                                Text(entry.text)
+                                    .foregroundStyle(colorForLogLevel(entry.level))
+                                    .textSelection(.enabled)
+                            }
+                            .font(.system(size: 11, design: .monospaced))
+                            .id(entry.id)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .background(Color.black.opacity(0.45))
+                .onChange(of: logger.entries.count) { _, _ in
+                    if autoScrollLogs, let last = logger.entries.last {
+                        proxy.scrollTo(last.id, anchor: .bottom)
+                    }
+                }
+            }
+            .frame(height: 150)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 18)
+                .fill(islandColor)
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.10), lineWidth: 1))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func colorForLogLevel(_ level: ActivityLogLevel) -> Color {
+        switch level {
+        case .info: return Color(red: 0xE5 / 255, green: 0xE5 / 255, blue: 0xEA / 255)
+        case .success: return statusGreen
+        case .warn: return .yellow
+        case .error: return .red
+        }
+    }
+
+    // MARK: - Incoming Screenshot Card & Add IP Sheet
+
+    private func incomingScreenshotBanner(_ pending: PendingScreenshot) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: "camera.viewfinder")
+                .font(.title2)
+                .foregroundStyle(appleBlue)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Screenshot from \(pending.senderName)")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text("\(pending.originalName) — Save to Downloads?")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(secondaryText)
+            }
+
+            Spacer()
+
+            Button("Accept") {
+                vm.acceptScreenshot(pending, alwaysTrust: false)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(appleBlue)
+            .controlSize(.small)
+
+            Button("Always Accept") {
+                vm.acceptScreenshot(pending, alwaysTrust: true)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button("Dismiss") {
+                vm.dismissScreenshot(pending)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(red: 0x12 / 255, green: 0x12 / 255, blue: 0x16 / 255).opacity(0.97))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(appleBlue.opacity(0.4), lineWidth: 1))
+        )
+        .shadow(color: .black.opacity(0.6), radius: 16)
+    }
+
+    private var addIpSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Connect to Device IP")
+                .font(.headline)
+            Text("Enter the IP address shown in ClipShare on your Android, iOS, or Windows device.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            TextField("192.168.1.19", text: $manualIpText)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Spacer()
+                Button("Cancel") { showAddIpSheet = false }
+                Button("Connect") {
+                    vm.discoveryManager.addManualPeer(ip: manualIpText)
+                    manualIpText = ""
+                    showAddIpSheet = false
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(manualIpText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 360)
+    }
+}
+
+// MARK: - Preview Modals (Images + PDFKit)
+
+struct MacPDFKitView: NSViewRepresentable {
+    let url: URL
+
+    func makeNSView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.document = PDFDocument(url: url)
+        return view
+    }
+
+    func updateNSView(_ nsView: PDFView, context: Context) {
+        if nsView.document?.documentURL != url {
+            nsView.document = PDFDocument(url: url)
+        }
+    }
+}
+
+struct MacPhotoPreviewSheet: View {
+    let photo: RecentPhotoItem
+    @ObservedObject var vm: ClipShareMacViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack {
+                Text(photo.name).font(.headline)
+                Spacer()
+                Button("Reveal in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([photo.url])
+                }
+                if let firstPeer = vm.peers.first {
+                    Button("Send to \(firstPeer.name)") {
+                        vm.sendURLs([photo.url], to: firstPeer)
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                Button("Close") { dismiss() }
+            }
+
+            if let img = NSImage(contentsOf: photo.url) {
+                Image(nsImage: img)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(20)
+        .frame(width: 700, height: 520)
+    }
+}
+
+struct MacTransferPreviewSheet: View {
+    let record: FileTransferRecord
+    @ObservedObject var vm: ClipShareMacViewModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text(record.fileName).font(.headline)
+                Spacer()
+                Button("Open Externally") { vm.openTransferFile(record) }
+                Button("Reveal in Finder") { vm.revealTransferInFinder(record) }
+                Button("Close") { dismiss() }
+            }
+
+            if let path = record.localPath {
+                let url = URL(fileURLWithPath: path)
+                if record.kind == .pdf {
+                    MacPDFKitView(url: url)
+                } else if record.kind == .image, let img = NSImage(contentsOf: url) {
+                    Image(nsImage: img)
+                        .resizable()
+                        .scaledToFit()
+                } else {
+                    Text("Saved at: \(path)")
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 720, height: 540)
+    }
+}

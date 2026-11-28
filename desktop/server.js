@@ -235,13 +235,23 @@ function getAllSubnetPrefixes() {
   return Array.from(prefixes);
 }
 
-function probeHost(ip, retries = 1) {
+const CANDIDATE_PORTS = [52520, 52521, 52522];
+
+function removePeerByEndpoint(ip, port) {
+  for (const [key, peer] of discoveredPeers.entries()) {
+    if (peer.address === ip && peer.port === port) {
+      discoveredPeers.delete(key);
+    }
+  }
+}
+
+function probeHost(ip, port = 52520, retries = 1) {
   const attempt = (n) => {
     const req = http.get({
       hostname: ip,
-      port: 52520,
+      port: port,
       path: '/api/ping',
-      timeout: 2000
+      timeout: 1500
     }, (res) => {
       if (res.statusCode === 200) {
         let data = '';
@@ -250,12 +260,13 @@ function probeHost(ip, retries = 1) {
           try {
             const info = JSON.parse(data);
             if (info.id && info.id !== DEVICE_ID) {
-              discoveredPeers.set(ip, {
+              const peerPort = Number(info.port) || port;
+              discoveredPeers.set(info.id, {
                 id: info.id,
                 name: info.name || `Device (${ip})`,
                 os: info.os || 'unknown',
                 address: ip,
-                port: 52520
+                port: peerPort
               });
             }
           } catch (e) {}
@@ -264,24 +275,45 @@ function probeHost(ip, retries = 1) {
     });
     req.on('error', () => {
       if (n > 0) { attempt(n - 1); return; }
-      if (discoveredPeers.has(ip)) discoveredPeers.delete(ip);
+      removePeerByEndpoint(ip, port);
     });
     req.on('timeout', () => {
       req.destroy();
       if (n > 0) { attempt(n - 1); return; }
-      if (discoveredPeers.has(ip)) discoveredPeers.delete(ip);
+      removePeerByEndpoint(ip, port);
     });
   };
   attempt(retries);
 }
 
+let scanInProgress = false;
 function scanLocalSubnet() {
+  if (scanInProgress) return;
+  scanInProgress = true;
   const prefixes = getAllSubnetPrefixes();
+  const targets = [];
   for (const prefix of prefixes) {
-    for (let i = 1; i <= 254; i++) {
-      probeHost(`${prefix}.${i}`);
+    for (const port of CANDIDATE_PORTS) {
+      for (let i = 1; i <= 254; i++) {
+        targets.push([`${prefix}.${i}`, port]);
+      }
     }
   }
+  const chunkSize = 48;
+  let offset = 0;
+  function nextChunk() {
+    const end = Math.min(offset + chunkSize, targets.length);
+    for (let k = offset; k < end; k++) {
+      probeHost(targets[k][0], targets[k][1]);
+    }
+    offset = end;
+    if (offset < targets.length) {
+      setTimeout(nextChunk, 90);
+    } else {
+      scanInProgress = false;
+    }
+  }
+  nextChunk();
 }
 
 // Initial and recurring sweep
@@ -447,8 +479,30 @@ setInterval(() => {
   if (removed > 0) console.log(`🧹 Purged ${removed} stale pending screenshot(s)`);
 }, 60000);
 
-app.post('/api/upload', upload.single('file'), (req, res) => {
+const completedTransfers = new Map();
+
+function checkDuplicateUploadTransfer(req, res, next) {
+  const transferId = String(req.headers['x-clipshare-transfer-id'] || '').trim();
+  if (transferId) {
+    const existing = completedTransfers.get(transferId);
+    if (existing) {
+      console.log(`🔁 Duplicate transfer ignored (transferId=${transferId})`);
+      return res.json({ status: 'saved', file: existing.file || '', duplicate: true });
+    }
+  }
+  next();
+}
+
+app.post('/api/upload', checkDuplicateUploadTransfer, upload.single('file'), (req, res) => {
+  const transferId = String(req.headers['x-clipshare-transfer-id'] || (req.body && req.body.transferId) || '').trim();
   if (req.file) {
+    if (transferId) {
+      completedTransfers.set(transferId, { file: req.file.originalname, time: Date.now() });
+      if (completedTransfers.size > 500) {
+        const firstKey = completedTransfers.keys().next().value;
+        completedTransfers.delete(firstKey);
+      }
+    }
     console.log(`📥 Received file: "${req.file.originalname}" saved to ${downloadsDir}`);
     const ext = path.extname(req.file.originalname || '').toLowerCase();
     if (PHOTO_EXTENSIONS.has(ext)) {
@@ -557,7 +611,10 @@ function dispatchFile(absPath, originalName, targetAddress, targetPort, res, sho
   if (targetAddress && !targetAddress.includes('mscorlib') && !targetAddress.includes('Address(')) {
     targets.push({ address: targetAddress, port: targetPort || PORT });
   } else if (peers.length > 0) {
-    targets = peers.map(p => ({ address: p.address, port: p.port || PORT }));
+    const seenIds = new Set();
+    targets = peers
+      .filter(p => p.id !== DEVICE_ID && !seenIds.has(p.id) && seenIds.add(p.id))
+      .map(p => ({ address: p.address, port: p.port || PORT }));
   } else {
     if (shouldDelete) try { fs.unlinkSync(absPath); } catch (e) {}
     return res.status(400).json({ error: 'No connected devices found on Wi-Fi' });
@@ -583,7 +640,8 @@ function dispatchFile(absPath, originalName, targetAddress, targetPort, res, sho
       res.json({ status: 'ok', file: originalName, targetCount: targets.length });
     };
     targets.forEach(t => {
-      console.log(`📤 Dispatching "${originalName}" to ${t.address}:${t.port}`);
+      const transferId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      console.log(`📤 Dispatching "${originalName}" to ${t.address}:${t.port} (transferId=${transferId})`);
       const request = http.request({
         hostname: t.address,
         port: t.port,
@@ -591,7 +649,8 @@ function dispatchFile(absPath, originalName, targetAddress, targetPort, res, sho
         method: 'POST',
         headers: {
           'Content-Type': `multipart/form-data; boundary=${boundary}`,
-          'Content-Length': body.length
+          'Content-Length': body.length,
+          'X-ClipShare-Transfer-Id': transferId
         },
         timeout: 15000
       }, (response) => {
@@ -906,13 +965,20 @@ app.post('/api/pending-screenshots/resolve', (req, res) => {
   }
 });
 
+function normalizeClipText(s) {
+  return String(s || '').replace(/\r\n/g, '\n').trim();
+}
+
 app.post('/api/clipboard', async (req, res) => {
-  const { text, senderName } = req.body;
+  const { text, senderId, senderName } = req.body;
+  if (senderId && senderId === DEVICE_ID) {
+    return res.json({ status: 'received', ignored: 'self', length: typeof text === 'string' ? text.length : 0 });
+  }
   if (typeof text === 'string') {
-    lastCopiedText = text;
+    lastCopiedText = normalizeClipText(text);
     try {
       await writeClipboard(text);
-      console.log(`📋 Copied text from "${senderName || 'Device'}" to Windows clipboard.`);
+      console.log(`📋 Copied clipboard from "${senderName || 'Device'}" (${text.length} chars).`);
 
       receivedClipboardHistory.unshift({ senderName: senderName || 'Device', text, time: Date.now() });
       if (receivedClipboardHistory.length > 50) receivedClipboardHistory.length = 50;
@@ -989,10 +1055,15 @@ function markScreenshotBroadcastTime() {
 setInterval(async () => {
   try {
     const currentClip = await readClipboard();
-    if (currentClip && currentClip !== lastCopiedText && currentClip.trim() !== "") {
-      lastCopiedText = currentClip;
+    const normalizedClip = normalizeClipText(currentClip);
+    if (normalizedClip && normalizedClip !== lastCopiedText) {
+      lastCopiedText = normalizedClip;
+      const seenIds = new Set();
       for (const peer of discoveredPeers.values()) {
-        sendToSinglePeer(peer, currentClip);
+        if (peer.id !== DEVICE_ID && !seenIds.has(peer.id)) {
+          seenIds.add(peer.id);
+          sendToSinglePeer(peer, currentClip);
+        }
       }
     }
   } catch (err) {}
@@ -1358,18 +1429,30 @@ function getLocalIPv4() {
 
 // mDNS peer discovery via bonjour-service (works across arbitrary subnets)
 try {
-  const publishedService = bonjour.publish({ name: DEVICE_NAME + ' ' + Math.random().toString(36).substring(2, 6), type: 'clipshare', protocol: 'tcp', port: PORT });
+  const publishedService = bonjour.publish({
+    name: DEVICE_NAME + ' ' + Math.random().toString(36).substring(2, 6),
+    type: 'clipshare',
+    protocol: 'tcp',
+    port: PORT,
+    txt: { id: DEVICE_ID, name: DEVICE_NAME, os: OS_TYPE, port: String(PORT), v: '1' }
+  });
   publishedService.on('error', (err) => {
     console.log('Bonjour publish note:', err.message);
   });
 } catch (e) {}
 
+let bonjourBrowser = null;
 try {
-  bonjour.find({ type: 'clipshare', protocol: 'tcp' }, (service) => {
-    if (!service.addresses || !service.addresses[0]) return;
-    if (service.addresses[0] === getLocalIPv4()) return;
-    probeHost(service.addresses[0]);
+  bonjourBrowser = bonjour.find({ type: 'clipshare', protocol: 'tcp' }, (service) => {
+    if (!service.addresses || !service.addresses.length) return;
+    const ipv4 = service.addresses.find(a => a && a.includes('.') && !a.startsWith('127.')) || service.addresses[0];
+    const svcPort = Number(service.port) || (service.txt && Number(service.txt.port)) || 52520;
+    if (ipv4 === getLocalIPv4() && svcPort === PORT) return;
+    probeHost(ipv4, svcPort);
   });
+  setInterval(() => {
+    try { if (bonjourBrowser && typeof bonjourBrowser.update === 'function') bonjourBrowser.update(); } catch (e) {}
+  }, 15000);
 } catch (e) {}
 
 server.on('error', (err) => {

@@ -465,7 +465,7 @@
         list.forEach(d => {
           const row = document.createElement("div");
           row.className = "device-row";
-          row.innerHTML = "<div><div style='font-weight:600;color:#fff;font-size:13px;'>" + escapeHtml(d.name || d.id) + "</div><div style='font-size:11px;color:#86868b;margin-top:2px;'>" + escapeHtml(d.os || "device") + " • " + escapeHtml(d.address) + "</div></div>";
+          row.innerHTML = "<div><div style='font-weight:600;color:#fff;font-size:13px;'>" + escapeHtml(d.name || d.id) + "</div><div style='font-size:11px;color:#86868b;margin-top:2px;'>" + escapeHtml(d.os || "device") + " • " + escapeHtml(d.address) + (d.port && Number(d.port) !== 52520 ? ":" + escapeHtml(d.port) : "") + "</div></div>";
           const actions = document.createElement("div");
           actions.style.cssText = "display:flex;gap:6px;align-items:center;";
 

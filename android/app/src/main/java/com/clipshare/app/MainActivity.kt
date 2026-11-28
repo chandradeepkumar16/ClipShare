@@ -32,13 +32,20 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -169,11 +176,13 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val peersState by _livePeers.collectAsState()
                     val mediaState by _mediaState.collectAsState()
+                    val fileHistoryState by FileHistoryStore.getInstance(this@MainActivity).records.collectAsState()
 
                     ModernClipScreen(
                         initialText = initialText,
                         peers = peersState,
                         media = mediaState,
+                        fileHistory = fileHistoryState,
                         onSendToPeer = { peer, text -> sendText(peer, text) },
                         onSendFileToPeer = { peer, uri -> sendFile(peer, uri) },
                         onBroadcast = { text -> broadcastText(text) },
@@ -186,7 +195,9 @@ class MainActivity : ComponentActivity() {
                         },
                         onOpenTouchpad = { openTouchpad() },
                         onOpenMirror = { openScreenMirror() },
-                        onMediaControl = { act -> controlMedia(act) }
+                        onMediaControl = { act -> controlMedia(act) },
+                        onOpenHistoryFile = { record -> openHistoryFile(record) },
+                        onDeleteHistoryFile = { record -> FileHistoryStore.getInstance(this@MainActivity).removeRecord(record.id) }
                     )
                 }
             }
@@ -251,7 +262,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun broadcastText(text: String) {
-        val peers = _livePeers.value
+        val selfId = syncService?.discoveryManager?.deviceId
+        val peers = _livePeers.value.distinctBy { it.id }.filter { it.id != selfId }
         if (peers.isEmpty()) {
             Toast.makeText(this, "No devices connected on Wi-Fi", Toast.LENGTH_SHORT).show()
             return
@@ -292,6 +304,36 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openHistoryFile(record: FileTransferRecord) {
+        try {
+            val viewUri: Uri? = when {
+                !record.filePath.isNullOrBlank() -> {
+                    val f = File(record.filePath)
+                    if (f.exists()) {
+                        FileProvider.getUriForFile(this, "$packageName.fileprovider", f)
+                    } else null
+                }
+                !record.uriString.isNullOrBlank() -> Uri.parse(record.uriString)
+                else -> null
+            }
+
+            if (viewUri == null) {
+                Toast.makeText(this, "File no longer available on device", Toast.LENGTH_SHORT).show()
+                return
+            }
+
+            val ext = record.fileName.substringAfterLast('.', "").lowercase()
+            val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(viewUri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(viewIntent, "Open ${record.fileName}"))
+        } catch (_: Exception) {
+            Toast.makeText(this, "No app found to open ${record.fileName}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         if (isBound) {
@@ -307,6 +349,7 @@ fun ModernClipScreen(
     initialText: String,
     peers: List<DevicePeer>,
     media: MediaState,
+    fileHistory: List<FileTransferRecord>,
     onSendToPeer: (DevicePeer, String) -> Unit,
     onSendFileToPeer: (DevicePeer, Uri) -> Unit,
     onBroadcast: (String) -> Unit,
@@ -314,7 +357,9 @@ fun ModernClipScreen(
     onReadClipboard: () -> String,
     onOpenTouchpad: () -> Unit,
     onOpenMirror: () -> Unit,
-    onMediaControl: (String) -> Unit
+    onMediaControl: (String) -> Unit,
+    onOpenHistoryFile: (FileTransferRecord) -> Unit,
+    onDeleteHistoryFile: (FileTransferRecord) -> Unit
 ) {
     var textInput by remember { mutableStateOf(initialText) }
     var showIpDialog by remember { mutableStateOf(false) }
@@ -605,27 +650,30 @@ fun ModernClipScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            if (peers.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(42.dp), tint = Color(0xFF2C2C32))
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text("Looking for devices on your Wi-Fi...", color = Color(0xFF636366), fontSize = 13.sp)
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 16.dp)
+            ) {
+                if (peers.isEmpty()) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 32.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(42.dp), tint = Color(0xFF2C2C32))
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text("Looking for devices on your Wi-Fi...", color = Color(0xFF636366), fontSize = 13.sp)
+                            }
+                        }
                     }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(peers) { peer ->
+                } else {
+                    items(peers, key = { it.id }) { peer ->
                         AnimatedVisibility(visible = true, enter = fadeIn() + slideInVertically()) {
                             DeviceTile(
                                 peer = peer,
@@ -636,6 +684,34 @@ fun ModernClipScreen(
                                 }
                             )
                         }
+                    }
+                }
+
+                if (fileHistory.isNotEmpty()) {
+                    item {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null, tint = Color(0xFFF5F5F7), modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                "File History (${fileHistory.size})",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = Color(0xFFF5F5F7)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+
+                    items(fileHistory, key = { it.id }) { record ->
+                        FileHistoryTile(
+                            record = record,
+                            onOpen = { onOpenHistoryFile(record) },
+                            onDelete = { onDeleteHistoryFile(record) }
+                        )
                     }
                 }
             }
@@ -681,7 +757,7 @@ fun DeviceTile(peer: DevicePeer, onSend: () -> Unit, onSendFile: () -> Unit) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(peer.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color.White)
                 Text(
-                    "${peer.os.uppercase()} • ${peer.host}",
+                    if (peer.port == 52520) "${peer.os.uppercase()} • ${peer.host}" else "${peer.os.uppercase()} • ${peer.host}:${peer.port}",
                     fontSize = 11.5.sp,
                     color = Color(0xFF86868B)
                 )
@@ -700,6 +776,93 @@ fun DeviceTile(peer: DevicePeer, onSend: () -> Unit, onSendFile: () -> Unit) {
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
             ) {
                 Text("Send", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+fun FileHistoryTile(
+    record: FileTransferRecord,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val ext = record.fileName.substringAfterLast('.', "").lowercase()
+    val isImage = ext in listOf("jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "bmp")
+    val isPdf = ext == "pdf"
+    val isReceived = record.direction == "RECEIVED"
+    val statusColor = if (isReceived) Color(0xFF30D158) else Color(0xFF0A84FF)
+    val sizeText = android.text.format.Formatter.formatShortFileSize(
+        androidx.compose.ui.platform.LocalContext.current,
+        record.byteCount
+    )
+    val subtitle = buildString {
+        append(sizeText)
+        append(" • ")
+        append(if (isReceived) "Received" else "Sent")
+        if (record.statusMessage.isNotBlank()) {
+            append(" • ")
+            append(record.statusMessage)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xE60E0E14))
+            .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(16.dp))
+            .clickable { onOpen() }
+            .padding(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0x240A84FF)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = when {
+                        isImage -> Icons.Default.Image
+                        isPdf -> Icons.Default.PictureAsPdf
+                        else -> Icons.Default.Description
+                    },
+                    contentDescription = null,
+                    tint = Color(0xFF0A84FF),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    record.fileName,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.5.sp,
+                    color = Color.White,
+                    maxLines = 1
+                )
+                Text(
+                    subtitle,
+                    fontSize = 11.sp,
+                    color = statusColor,
+                    maxLines = 1
+                )
+            }
+
+            IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    Icons.Default.Delete,
+                    contentDescription = "Delete",
+                    tint = Color(0xCCFF453A),
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }

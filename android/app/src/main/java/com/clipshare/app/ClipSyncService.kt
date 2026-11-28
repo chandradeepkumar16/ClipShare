@@ -61,6 +61,13 @@ class ClipSyncService : Service() {
                         tempFile.copyTo(destFile, overwrite = true)
                         tempFile.delete()
                         android.media.MediaScannerConnection.scanFile(this, arrayOf(destFile.absolutePath), null, null)
+                        FileHistoryStore.getInstance(this).addRecord(
+                            fileName = fileName,
+                            direction = "RECEIVED",
+                            filePath = destFile.absolutePath,
+                            byteCount = destFile.length(),
+                            statusMessage = "Screenshot saved in Downloads"
+                        )
                         Toast.makeText(this, "Saved: $fileName", Toast.LENGTH_SHORT).show()
                     } catch (e: Exception) {
                         Toast.makeText(this, "Failed saving screenshot", Toast.LENGTH_SHORT).show()
@@ -190,14 +197,13 @@ class ClipSyncService : Service() {
                         android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                         id
                     )
-                    val peers = discoveryManager.peersList.value ?: emptyList()
+                    val rawPeers = discoveryManager.peersList.value ?: emptyList()
+                    val peers = rawPeers.distinctBy { it.id }.filter { it.id != discoveryManager.deviceId }
                     if (peers.isNotEmpty()) {
                         if (isScreenshot) {
                             Toast.makeText(this, "Screenshot detected! Sending to PC...", Toast.LENGTH_SHORT).show()
                         }
                         peers.forEach { peer ->
-                            // Never echo back to the device that captured it
-                            if (peer.id == discoveryManager.deviceId) return@forEach
                             if (isScreenshot) {
                                 this@ClipSyncService.syncEngine.sendScreenshotToPeer(contentUri, peer, discoveryManager.deviceName) { ok, fName ->
                                     if (ok) {
@@ -219,6 +225,11 @@ class ClipSyncService : Service() {
 
     private var lastSentText: String = ""
     private var lastSentTime: Long = 0L
+
+    fun markReceivedClipboard(text: String) {
+        lastSentText = text
+        lastSentTime = System.currentTimeMillis()
+    }
 
     fun showIncomingScreenshotNotification(senderName: String, fileName: String, tempFilePath: String, contentHash: String = "") {
         // Remember this screenshot was received from another device so it is not
@@ -249,6 +260,14 @@ class ClipSyncService : Service() {
                     tempFile.copyTo(destFile, overwrite = true)
                     tempFile.delete()
                     android.media.MediaScannerConnection.scanFile(this, arrayOf(destFile.absolutePath), null, null)
+                    FileHistoryStore.getInstance(this).addRecord(
+                        fileName = fileName,
+                        direction = "RECEIVED",
+                        peerName = senderName,
+                        filePath = destFile.absolutePath,
+                        byteCount = destFile.length(),
+                        statusMessage = "Auto-saved from $senderName"
+                    )
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                         android.widget.Toast.makeText(this, "\uD83D\uDCF8 Auto-saved: $fileName from $senderName", android.widget.Toast.LENGTH_SHORT).show()
                     }
@@ -333,7 +352,8 @@ class ClipSyncService : Service() {
             val item = clip.getItemAt(0)
             val text = item.text?.toString() ?: ""
             val uri = item.uri
-            val peers = discoveryManager.peersList.value ?: emptyList()
+            val rawPeers = discoveryManager.peersList.value ?: emptyList()
+            val peers = rawPeers.distinctBy { it.id }.filter { it.id != discoveryManager.deviceId }
 
             // Check if text is same as already synced or empty
             if (text.isNotBlank()) {
@@ -342,7 +362,7 @@ class ClipSyncService : Service() {
                 lastSentTime = now
 
                 peers.forEach { peer ->
-                            this@ClipSyncService.syncEngine.sendTextToPeer(text, peer, discoveryManager.deviceId, discoveryManager.deviceName) {}
+                    this@ClipSyncService.syncEngine.sendTextToPeer(text, peer, discoveryManager.deviceId, discoveryManager.deviceName) {}
                 }
                 if (showToast && peers.isNotEmpty()) {
                     Toast.makeText(this, "Synced text to ${peers.size} device(s)!", Toast.LENGTH_SHORT).show()
@@ -354,7 +374,7 @@ class ClipSyncService : Service() {
                 lastSentTime = now
 
                 peers.forEach { peer ->
-                            this@ClipSyncService.syncEngine.sendFileToPeer(uri, peer) { _, _ -> }
+                    this@ClipSyncService.syncEngine.sendFileToPeer(uri, peer) { _, _ -> }
                 }
                 if (showToast && peers.isNotEmpty()) {
                     Toast.makeText(this, "Sent copied image to ${peers.size} device(s)!", Toast.LENGTH_SHORT).show()

@@ -14,8 +14,8 @@ data class DevicePeer(
 @Serializable
 data class ClipboardPayload(
     val text: String,
-    val senderId: String,
-    val senderName: String,
+    val senderId: String = "remote",
+    val senderName: String = "Network Peer",
     val timestamp: Long = System.currentTimeMillis()
 )
 
@@ -33,4 +33,17 @@ data class MediaState(
     val title: String = "",
     val artist: String = "",
     val app: String = ""
+)
+
+@Serializable
+data class FileTransferRecord(
+    val id: String,
+    val fileName: String,
+    val direction: String, // "RECEIVED" or "SENT"
+    val peerName: String = "",
+    val filePath: String? = null,
+    val uriString: String? = null,
+    val byteCount: Long = 0L,
+    val timestamp: Long = System.currentTimeMillis(),
+    val statusMessage: String = ""
 )

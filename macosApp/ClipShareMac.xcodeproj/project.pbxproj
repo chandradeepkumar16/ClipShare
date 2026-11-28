@@ -1,0 +1,246 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		2101 /* ClipShareMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2201 /* ClipShareMacApp.swift */; };
+		2102 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2204 /* Models.swift */; };
+		2103 /* ActivityLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2205 /* ActivityLogger.swift */; };
+		2104 /* PreferencesAndStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2206 /* PreferencesAndStorage.swift */; };
+		2105 /* FileValidationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2207 /* FileValidationService.swift */; };
+		2106 /* MacFileStorageService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2208 /* MacFileStorageService.swift */; };
+		2107 /* MacMediaAndInputService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2209 /* MacMediaAndInputService.swift */; };
+		2108 /* MacNetworkDiscoveryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2210 /* MacNetworkDiscoveryManager.swift */; };
+		2109 /* MacClipboardSyncEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2211 /* MacClipboardSyncEngine.swift */; };
+		2110 /* MacNotificationsAndWatchers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2212 /* MacNotificationsAndWatchers.swift */; };
+		2111 /* ClipShareMacViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2213 /* ClipShareMacViewModel.swift */; };
+		2112 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2214 /* SettingsView.swift */; };
+		2113 /* NotchOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2215 /* NotchOverlayView.swift */; };
+		2114 /* MainDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2216 /* MainDashboardView.swift */; };
+		2115 /* TransferDeduplicationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2218 /* TransferDeduplicationService.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		2201 /* ClipShareMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipShareMacApp.swift; sourceTree = "<group>"; };
+		2202 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		2203 /* ClipShare.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ClipShare.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		2204 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		2205 /* ActivityLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityLogger.swift; sourceTree = "<group>"; };
+		2206 /* PreferencesAndStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreferencesAndStorage.swift; sourceTree = "<group>"; };
+		2207 /* FileValidationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileValidationService.swift; sourceTree = "<group>"; };
+		2208 /* MacFileStorageService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacFileStorageService.swift; sourceTree = "<group>"; };
+		2209 /* MacMediaAndInputService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacMediaAndInputService.swift; sourceTree = "<group>"; };
+		2210 /* MacNetworkDiscoveryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNetworkDiscoveryManager.swift; sourceTree = "<group>"; };
+		2211 /* MacClipboardSyncEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacClipboardSyncEngine.swift; sourceTree = "<group>"; };
+		2212 /* MacNotificationsAndWatchers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNotificationsAndWatchers.swift; sourceTree = "<group>"; };
+		2213 /* ClipShareMacViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipShareMacViewModel.swift; sourceTree = "<group>"; };
+		2214 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		2215 /* NotchOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchOverlayView.swift; sourceTree = "<group>"; };
+		2216 /* MainDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainDashboardView.swift; sourceTree = "<group>"; };
+		2217 /* ClipShareMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ClipShareMac.entitlements; sourceTree = "<group>"; };
+		2218 /* TransferDeduplicationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferDeduplicationService.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		2301 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		2401 = {
+			isa = PBXGroup;
+			children = (
+				2201 /* ClipShareMacApp.swift */,
+				2204 /* Models.swift */,
+				2205 /* ActivityLogger.swift */,
+				2206 /* PreferencesAndStorage.swift */,
+				2207 /* FileValidationService.swift */,
+				2208 /* MacFileStorageService.swift */,
+				2209 /* MacMediaAndInputService.swift */,
+				2210 /* MacNetworkDiscoveryManager.swift */,
+				2211 /* MacClipboardSyncEngine.swift */,
+				2212 /* MacNotificationsAndWatchers.swift */,
+				2213 /* ClipShareMacViewModel.swift */,
+				2214 /* SettingsView.swift */,
+				2215 /* NotchOverlayView.swift */,
+				2216 /* MainDashboardView.swift */,
+				2218 /* TransferDeduplicationService.swift */,
+				2202 /* Info.plist */,
+				2217 /* ClipShareMac.entitlements */,
+				2402 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		2402 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				2203 /* ClipShare.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		2501 /* ClipShareMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2601 /* Build configuration list for PBXNativeTarget "ClipShareMac" */;
+			buildPhases = (
+				2801 /* Sources */,
+				2301 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ClipShareMac;
+			productName = ClipShare;
+			productReference = 2203 /* ClipShare.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		2901 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+			};
+			buildConfigurationList = 2602 /* Build configuration list for PBXProject "ClipShareMac" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+			);
+			mainGroup = 2401;
+			productRefGroup = 2402 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				2501 /* ClipShareMac */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		2801 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2101 /* ClipShareMacApp.swift in Sources */,
+				2102 /* Models.swift in Sources */,
+				2103 /* ActivityLogger.swift in Sources */,
+				2104 /* PreferencesAndStorage.swift in Sources */,
+				2105 /* FileValidationService.swift in Sources */,
+				2106 /* MacFileStorageService.swift in Sources */,
+				2107 /* MacMediaAndInputService.swift in Sources */,
+				2108 /* MacNetworkDiscoveryManager.swift in Sources */,
+				2109 /* MacClipboardSyncEngine.swift in Sources */,
+				2110 /* MacNotificationsAndWatchers.swift in Sources */,
+				2111 /* ClipShareMacViewModel.swift in Sources */,
+				2112 /* SettingsView.swift in Sources */,
+				2113 /* NotchOverlayView.swift in Sources */,
+				2114 /* MainDashboardView.swift in Sources */,
+				2115 /* TransferDeduplicationService.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		3001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CODE_SIGN_ENTITLEMENTS = ClipShareMac.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.clipshare.macos;
+				PRODUCT_NAME = ClipShare;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		3002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CODE_SIGN_ENTITLEMENTS = ClipShareMac.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.clipshare.macos;
+				PRODUCT_NAME = ClipShare;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		3003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		3004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		2601 /* Build configuration list for PBXNativeTarget "ClipShareMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3001 /* Debug */,
+				3002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		2602 /* Build configuration list for PBXProject "ClipShareMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3003 /* Debug */,
+				3004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 2901 /* Project object */;
+}

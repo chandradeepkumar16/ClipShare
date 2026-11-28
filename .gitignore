@@ -29,3 +29,9 @@ Thumbs.db
 ClipShare.exe
 ClipShare-Windows.zip
 ClipShare-Android.apk
+macosApp/dist/
+
+# Xcode / macOS local user state
+xcuserdata/
+*.xcuserstate
+DerivedData/
