@@ -1,0 +1,706 @@
+package com.clipshare.app
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+
+    private val _livePeers = MutableStateFlow<List<DevicePeer>>(emptyList())
+    private val _mediaState = MutableStateFlow(MediaState())
+    private var syncService: ClipSyncService? = null
+    private var isBound = false
+    private val clipboardManager by lazy { getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(className: ComponentName, service: IBinder) {
+            val binder = service as ClipSyncService.LocalBinder
+            val s = binder.getService()
+            syncService = s
+            isBound = true
+
+            runOnUiThread {
+                s.discoveryManager.peersList.observe(this@MainActivity) { peerList ->
+                    _livePeers.value = peerList
+                }
+            }
+
+            lifecycleScope.launch {
+                s.syncEngine.incomingFiles.collect { fileName ->
+                    runOnUiThread {
+                        Toast.makeText(this@MainActivity, "📥 Received file: $fileName in Downloads", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+
+        override fun onServiceDisconnected(arg0: ComponentName) {
+            isBound = false
+            syncService = null
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Poll media state from Windows peer every 2.5s
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            while (true) {
+                try {
+                    val peer = _livePeers.value.firstOrNull { it.os.contains("win", true) } ?: _livePeers.value.firstOrNull()
+                    if (peer != null) {
+                        val url = java.net.URL("http://${peer.host}:${peer.port}/api/media")
+                        val conn = url.openConnection() as java.net.HttpURLConnection
+                        conn.connectTimeout = 1500
+                        conn.readTimeout = 1500
+                        if (conn.responseCode == 200) {
+                            val stream = conn.inputStream.bufferedReader().use { it.readText() }
+                            val json = org.json.JSONObject(stream)
+                            _mediaState.value = MediaState(
+                                hasMedia = json.optBoolean("hasMedia", false),
+                                playing = json.optBoolean("playing", false),
+                                status = json.optString("status", "Idle"),
+                                title = json.optString("title", ""),
+                                artist = json.optString("artist", ""),
+                                app = json.optString("app", "")
+                            )
+                        }
+                        conn.disconnect()
+                    }
+                } catch (e: Exception) {}
+                kotlinx.coroutines.delay(2500)
+            }
+        }
+
+        val permissionsToRequest = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                permissionsToRequest.add(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+            if (checkSelfPermission(android.Manifest.permission.READ_MEDIA_IMAGES) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                permissionsToRequest.add(android.Manifest.permission.READ_MEDIA_IMAGES)
+            }
+        } else {
+            if (checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                permissionsToRequest.add(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+        }
+        if (permissionsToRequest.isNotEmpty()) {
+            requestPermissions(permissionsToRequest.toTypedArray(), 101)
+        }
+
+        val serviceIntent = Intent(this, ClipSyncService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(serviceIntent)
+        } else {
+            startService(serviceIntent)
+        }
+        bindService(serviceIntent, connection, Context.BIND_AUTO_CREATE)
+
+        var initialText = ""
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            initialText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: ""
+        }
+
+        setContent {
+            // Apple Dynamic Island Dark Glassmorphism Theme
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Color(0xFF0A84FF),
+                    onPrimary = Color.White,
+                    primaryContainer = Color(0xFF0071E3),
+                    background = Color(0xFF05070D),
+                    surface = Color(0xFF0E0E12),
+                    surfaceVariant = Color(0xFF16161C),
+                    onSurface = Color(0xFFF5F5F7)
+                )
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    val peersState by _livePeers.collectAsState()
+                    val mediaState by _mediaState.collectAsState()
+
+                    ModernClipScreen(
+                        initialText = initialText,
+                        peers = peersState,
+                        media = mediaState,
+                        onSendToPeer = { peer, text -> sendText(peer, text) },
+                        onSendFileToPeer = { peer, uri -> sendFile(peer, uri) },
+                        onBroadcast = { text -> broadcastText(text) },
+                        onAddManualIp = { ip -> syncService?.discoveryManager?.addManualPeer(ip) },
+                        onReadClipboard = {
+                            val clip = clipboardManager.primaryClip
+                            if (clip != null && clip.itemCount > 0) {
+                                clip.getItemAt(0).text?.toString() ?: ""
+                            } else ""
+                        },
+                        onOpenTouchpad = { openTouchpad() },
+                        onOpenMirror = { openScreenMirror() },
+                        onMediaControl = { act -> controlMedia(act) }
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val serviceIntent = Intent(this, ClipSyncService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(serviceIntent)
+        } else {
+            startService(serviceIntent)
+        }
+        syncService?.triggerClipboardBroadcast()
+    }
+
+    private fun sendText(peer: DevicePeer, text: String) {
+        val s = syncService ?: return
+        s.syncEngine.sendTextToPeer(text, peer, s.discoveryManager.deviceId, s.discoveryManager.deviceName) { ok ->
+            runOnUiThread {
+                Toast.makeText(this, if (ok) "Sent to ${peer.name}!" else "Failed sending", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun openTouchpad() {
+        val peers = _livePeers.value
+        val target = peers.firstOrNull { it.os.equals("windows", ignoreCase = true) } ?: peers.firstOrNull()
+        if (target != null) {
+            val intent = Intent(this, TouchpadActivity::class.java).apply {
+                putExtra("peerHost", target.host)
+                putExtra("peerPort", target.port)
+            }
+            startActivity(intent)
+        } else {
+            Toast.makeText(this, "No device connected", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openScreenMirror() {
+        val peers = _livePeers.value
+        val target = peers.firstOrNull { it.os.equals("windows", ignoreCase = true) } ?: peers.firstOrNull()
+        if (target != null) {
+            val intent = Intent(this, ScreenMirrorActivity::class.java).apply {
+                putExtra("peerHost", target.host)
+                putExtra("peerPort", target.port)
+            }
+            startActivity(intent)
+        } else {
+            Toast.makeText(this, "No device connected", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun sendFile(peer: DevicePeer, uri: Uri) {
+        val s = syncService ?: return
+        s.syncEngine.sendFileToPeer(uri, peer) { ok, name ->
+            runOnUiThread {
+                Toast.makeText(this, if (ok) "Sent $name to ${peer.name}!" else "Failed sending file", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun broadcastText(text: String) {
+        val peers = _livePeers.value
+        if (peers.isEmpty()) {
+            Toast.makeText(this, "No devices connected on Wi-Fi", Toast.LENGTH_SHORT).show()
+            return
+        }
+        for (peer in peers) sendText(peer, text)
+    }
+
+    private fun controlMedia(action: String) {
+        val peer = _livePeers.value.firstOrNull { it.os.contains("win", true) } ?: _livePeers.value.firstOrNull() ?: return
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val url = java.net.URL("http://${peer.host}:${peer.port}/api/media/control")
+                val conn = url.openConnection() as java.net.HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.doOutput = true
+                conn.connectTimeout = 1500
+                conn.outputStream.use { os ->
+                    os.write("{\"action\":\"$action\"}".toByteArray())
+                }
+                if (conn.responseCode == 200) {
+                    val stream = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = org.json.JSONObject(stream)
+                    val m = json.optJSONObject("media")
+                    if (m != null) {
+                        _mediaState.value = MediaState(
+                            hasMedia = m.optBoolean("hasMedia", false),
+                            playing = m.optBoolean("playing", false),
+                            status = m.optString("status", "Idle"),
+                            title = m.optString("title", ""),
+                            artist = m.optString("artist", ""),
+                            app = m.optString("app", "")
+                        )
+                    }
+                }
+                conn.disconnect()
+            } catch (e: Exception) {}
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isBound) {
+            unbindService(connection)
+            isBound = false
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ModernClipScreen(
+    initialText: String,
+    peers: List<DevicePeer>,
+    media: MediaState,
+    onSendToPeer: (DevicePeer, String) -> Unit,
+    onSendFileToPeer: (DevicePeer, Uri) -> Unit,
+    onBroadcast: (String) -> Unit,
+    onAddManualIp: (String) -> Unit,
+    onReadClipboard: () -> String,
+    onOpenTouchpad: () -> Unit,
+    onOpenMirror: () -> Unit,
+    onMediaControl: (String) -> Unit
+) {
+    var textInput by remember { mutableStateOf(initialText) }
+    var showIpDialog by remember { mutableStateOf(false) }
+    var manualIpText by remember { mutableStateOf("") }
+    var selectedPeerForFile by remember { mutableStateOf<DevicePeer?>(null) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty() && selectedPeerForFile != null) {
+            uris.forEach { uri ->
+                onSendFileToPeer(selectedPeerForFile!!, uri)
+            }
+        }
+    }
+
+    if (showIpDialog) {
+        AlertDialog(
+            onDismissRequest = { showIpDialog = false },
+            containerColor = Color(0xFF0E0E14),
+            title = { Text("Connect to Device IP", fontWeight = FontWeight.SemiBold, color = Color.White) },
+            text = {
+                OutlinedTextField(
+                    value = manualIpText,
+                    onValueChange = { manualIpText = it },
+                    placeholder = { Text("192.168.1.10", color = Color(0xFF636366)) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color(0xFF0A84FF),
+                        unfocusedBorderColor = Color(0x33FFFFFF)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (manualIpText.isNotBlank()) {
+                            onAddManualIp(manualIpText.trim())
+                            showIpDialog = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF))
+                ) { Text("Connect") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showIpDialog = false }) { Text("Cancel", color = Color(0xFF86868B)) }
+            }
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            // Apple Dynamic Island Capsule Top Header
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xE60E0E14))
+                        .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF30D158))
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        "ClipShare",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = Color.White,
+                        letterSpacing = (-0.3).sp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0x1430D158))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            "${peers.size} connected",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF30D158)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    // Remote Control icon button (Apple Blue)
+                    IconButton(
+                        onClick = { onOpenMirror() },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Default.Computer, contentDescription = "Mirror", tint = Color(0xFF0A84FF), modifier = Modifier.size(20.dp))
+                    }
+                    // Trackpad icon button
+                    IconButton(
+                        onClick = { onOpenTouchpad() },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Default.PhoneAndroid, contentDescription = "Trackpad", tint = Color(0xFF86868B), modifier = Modifier.size(19.dp))
+                    }
+                    // Add IP button
+                    IconButton(
+                        onClick = { showIpDialog = true },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Add IP", tint = Color(0xFF86868B), modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        },
+        containerColor = Color(0xFF05070D)
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            // Live Media Island Card (ONLY when audio/video is actively playing or paused)
+            AnimatedVisibility(visible = media.hasMedia && media.title.isNotEmpty() && (media.playing || media.status == "Playing" || media.status == "Paused")) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xFF14141C))
+                        .border(1.dp, Color(0x330A84FF), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0x220A84FF)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color(0xFF0A84FF), modifier = Modifier.size(20.dp))
+                        }
+
+                        Spacer(modifier = Modifier.width(10.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                media.title,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                            Text(
+                                if (media.artist.isNotEmpty()) media.artist else (if (media.app.isNotEmpty()) media.app else "Windows Media"),
+                                fontSize = 11.sp,
+                                color = Color(0xFF86868B),
+                                maxLines = 1
+                            )
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { onMediaControl("prev") }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = Color(0xFFF5F5F7), modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = { onMediaControl("playpause") },
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF0A84FF))
+                            ) {
+                                Icon(
+                                    imageVector = if (media.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = "Play/Pause",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(onClick = { onMediaControl("next") }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color(0xFFF5F5F7), modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Dynamic Island Input Card
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xE60E0E14))
+                    .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(22.dp))
+                    .padding(14.dp)
+            ) {
+                Column {
+                    OutlinedTextField(
+                        value = textInput,
+                        onValueChange = { textInput = it },
+                        placeholder = { Text("Share text, links, or prompts instantly...", color = Color(0xFF636366), fontSize = 14.sp) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedTextColor = Color(0xFFF5F5F7),
+                            unfocusedTextColor = Color(0xFFF5F5F7)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(100.dp)
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                val current = onReadClipboard()
+                                if (current.isNotEmpty()) textInput = current
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = Color(0x1AFFFFFF),
+                                contentColor = Color(0xFFF5F5F7)
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Paste", fontSize = 12.sp)
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        Button(
+                            onClick = { onBroadcast(textInput) },
+                            enabled = textInput.isNotBlank(),
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF)),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Send to All", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // Nearby devices header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Devices, contentDescription = null, tint = Color(0xFF0A84FF), modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        "Connected Devices",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = Color(0xFFF5F5F7)
+                    )
+                }
+                TextButton(onClick = { showIpDialog = true }) {
+                    Text("+ Add IP", color = Color(0xFF0A84FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            if (peers.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(42.dp), tint = Color(0xFF2C2C32))
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text("Looking for devices on your Wi-Fi...", color = Color(0xFF636366), fontSize = 13.sp)
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(peers) { peer ->
+                        AnimatedVisibility(visible = true, enter = fadeIn() + slideInVertically()) {
+                            DeviceTile(
+                                peer = peer,
+                                onSend = { onSendToPeer(peer, textInput) },
+                                onSendFile = {
+                                    selectedPeerForFile = peer
+                                    filePicker.launch("*/*")
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DeviceTile(peer: DevicePeer, onSend: () -> Unit, onSendFile: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xE60E0E14))
+            .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(18.dp))
+            .padding(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x1A0A84FF)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (peer.os.contains("win", true) || peer.os.contains("mac", true) || peer.os.contains("linux", true)) {
+                        Icons.Default.Computer
+                    } else {
+                        Icons.Default.PhoneAndroid
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = Color(0xFF0A84FF)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(peer.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color.White)
+                Text(
+                    "${peer.os.uppercase()} • ${peer.host}",
+                    fontSize = 11.5.sp,
+                    color = Color(0xFF86868B)
+                )
+            }
+
+            IconButton(onClick = onSendFile, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Default.AttachFile, contentDescription = "Send File", tint = Color(0xFFA1A1A6), modifier = Modifier.size(18.dp))
+            }
+
+            Spacer(modifier = Modifier.width(4.dp))
+
+            Button(
+                onClick = onSend,
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF)),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text("Send", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}

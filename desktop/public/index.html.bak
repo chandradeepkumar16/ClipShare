@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ClipShare Desktop — Dynamic Island</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: "SF Pro Display", "SF Pro Text", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  html, body { background: #05070d; color: #f5f5f7; min-height: 100vh; }
+  body { padding: 0; }
+
+  /* Top-anchored integrated bar */
+  .island-wrap { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); width: min(960px, 94vw); z-index: 1000; display: flex; flex-direction: column; gap: 10px; }
+
+  /* Sleek rectangular pill with organic corner radii */
+  .island { position: relative; background: linear-gradient(180deg, rgba(18,18,22,0.92), rgba(10,10,14,0.88)); backdrop-filter: blur(40px) saturate(1.25); -webkit-backdrop-filter: blur(40px) saturate(1.25); border: 1px solid rgba(255,255,255,0.08); border-radius: 28px; box-shadow: 0 20px 50px rgba(0,0,0,0.6), 0 0 0 0.5px rgba(255,255,255,0.04) inset; overflow: hidden; transition: all 0.35s cubic-bezier(0.22, 1, 0.36, 1); }
+  .island.collapsed { border-radius: 999px; }
+  .island.collapsed .island-search, .island.collapsed .island-tabs, .island.collapsed .island-body, .island.collapsed .island-clear { display: none; }
+  .island.collapsed .btn-ghost:not(#btnMinimize), .island.collapsed .btn-primary { display: none; }
+  .island.collapsed .island-bar { border-bottom: none; padding: 10px 18px; }
+
+  .island-bar { padding: 14px 20px; display: flex; align-items: center; gap: 14px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+  .island-dot { width: 9px; height: 9px; border-radius: 50%; background: #30d158; box-shadow: 0 0 12px #30d158; flex-shrink: 0; transition: transform 0.2s ease; }
+  .island-dot.pulse { animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.25); opacity: 0.7; } }
+
+  .island-title { font-size: 15px; font-weight: 600; letter-spacing: -0.3px; color: #f5f5f7; flex: 1; }
+  .island-meta { font-size: 12px; color: #86868b; padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); white-space: nowrap; }
+
+  .island-actions { display: flex; gap: 6px; flex-shrink: 0; }
+  .btn { border: none; border-radius: 999px; font-weight: 500; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; padding: 7px 14px; transition: all 0.2s cubic-bezier(0.22,1,0.36,1); white-space: nowrap; }
+  .btn:active { transform: scale(0.96); }
+  .btn-primary { background: #0a84ff; color: #fff; }
+  .btn-primary:hover { background: #409cff; }
+  .btn-ghost { background: rgba(255,255,255,0.06); color: #f5f5f7; border: 1px solid rgba(255,255,255,0.10); }
+  .btn-ghost:hover { background: rgba(255,255,255,0.10); }
+  .btn-danger { background: rgba(255,69,58,0.18); color: #ff453a; border: 1px solid rgba(255,69,58,0.30); }
+  .btn-danger:hover { background: rgba(255,69,58,0.28); }
+
+  .island-search { padding: 10px 20px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid rgba(255,255,255,0.04); background: rgba(0,0,0,0.25); }
+  .island-search .icon { color: #86868b; font-size: 13px; }
+  .island-search input { flex: 1; background: transparent; border: none; color: #f5f5f7; padding: 6px 4px; font-size: 13px; outline: none; }
+  .island-search input::placeholder { color: #636366; }
+
+  .island-tabs { display: flex; gap: 4px; padding: 8px 20px; overflow-x: auto; scrollbar-width: none; }
+  .island-tabs::-webkit-scrollbar { display: none; }
+  .island-tab { flex-shrink: 0; font-size: 12px; font-weight: 500; color: #86868b; background: transparent; border: none; border-radius: 999px; padding: 6px 12px; cursor: pointer; transition: all 0.2s ease; white-space: nowrap; }
+  .island-tab:hover { color: #f5f5f7; background: rgba(255,255,255,0.05); }
+  .island-tab.active { color: #fff; background: rgba(255,255,255,0.12); }
+  .island-tab .count { margin-left: 6px; font-size: 11px; opacity: 0.7; }
+
+  .island-body { padding: 14px 20px 44px; overflow-y: auto; max-height: 52vh; display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+  .island-chip { position: relative; border-radius: 16px; border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.03); overflow: hidden; aspect-ratio: 1; cursor: pointer; transition: all 0.25s cubic-bezier(0.22,1,0.36,1); display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .island-chip:hover { border-color: rgba(10,132,255,0.5); background: rgba(10,132,255,0.08); transform: translateY(-3px) scale(1.02); }
+  .island-chip.selected { border-color: #0a84ff; background: rgba(10,132,255,0.15); box-shadow: 0 0 0 2px rgba(10,132,255,0.25); }
+  .island-chip .chip-type { position: absolute; top: 8px; left: 8px; font-size: 8px; font-weight: 600; color: #0a84ff; text-transform: uppercase; letter-spacing: 0.4px; padding: 2px 6px; border-radius: 6px; background: rgba(10,132,255,0.12); border: 1px solid rgba(10,132,255,0.25); }
+  .island-chip .chip-media { width: 44px; height: 44px; border-radius: 10px; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: center; font-size: 20px; overflow: hidden; margin-bottom: 8px; transition: transform 0.25s ease; }
+  .island-chip:hover .chip-media { transform: scale(1.08); }
+  .island-chip .chip-media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .island-chip .chip-time { position: absolute; top: 8px; right: 8px; font-size: 8px; color: #636366; background: rgba(0,0,0,0.5); padding: 1px 5px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.08); }
+  .island-chip .chip-preview { font-size: 10.5px; color: #a1a1a6; text-align: center; line-height: 1.3; padding: 0 6px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .island-empty { grid-column: 1 / -1; text-align: center; color: #636366; font-size: 13px; padding: 36px 0; }
+  .island-clear { position: absolute; right: 20px; bottom: 14px; font-size: 11.5px; color: #86868b; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 5px 12px; cursor: pointer; transition: all 0.2s ease; z-index: 10; pointer-events: auto; }
+  .island-clear:hover { color: #f5f5f7; border-color: rgba(255,255,255,0.3); background: rgba(255,69,58,0.18); }
+  .island-clear:hover { color: #f5f5f7; border-color: rgba(255,255,255,0.25); background: rgba(255,255,255,0.05); }
+
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: rgba(20,20,24,0.9); color: #30d158; padding: 10px 18px; border-radius: 999px; border: 1px solid rgba(48,209,88,0.3); font-size: 13px; z-index: 2000; pointer-events: none; white-space: nowrap; backdrop-filter: blur(20px); }
+
+  .screenshot-card { display: none; position: fixed; top: 96px; left: 50%; transform: translateX(-50%); width: min(440px, 92vw); background: rgba(18,18,22,0.92); backdrop-filter: blur(30px); border: 1px solid rgba(255,255,255,0.10); border-radius: 20px; padding: 18px; z-index: 1100; box-shadow: 0 30px 70px rgba(0,0,0,0.6); }
+  .screenshot-card.open { display: block; animation: scaleIn 0.25s cubic-bezier(0.22,1,0.36,1); }
+  @keyframes scaleIn { from { opacity: 0; transform: translateX(-50%) scale(0.94); } to { opacity: 1; transform: translateX(-50%) scale(1); } }
+</style>
+</head>
+<body>
+  <div class="island-wrap">
+    <div class="island">
+      <div class="island-bar">
+        <div class="island-dot pulse" id="statusDot"></div>
+        <div class="island-title">ClipShare</div>
+        <div class="island-meta" id="deviceMeta">Connecting...</div>
+        <div class="island-actions">
+          <button class="btn btn-ghost" id="btnMinimize">Minimize</button>
+          <button class="btn btn-ghost" id="btnSave">Save</button>
+          <button class="btn btn-primary" id="btnDownload">Download</button>
+        </div>
+      </div>
+      <div class="island-search">
+        <span class="icon">&#128269;</span>
+        <input type="text" id="islandSearch" placeholder="Search clipboard history...">
+      </div>
+      <div class="island-tabs" id="islandTabs">
+        <button class="island-tab active" data-tab="history">History <span class="count" id="tabCountHistory">0</span></button>
+        <button class="island-tab" data-tab="prompts">Prompts <span class="count" id="tabCountPrompts">0</span></button>
+        <button class="island-tab" data-tab="colors">Colors <span class="count" id="tabCountColors">0</span></button>
+        <button class="island-tab" data-tab="assets">Assets <span class="count" id="tabCountAssets">0</span></button>
+        <button class="island-tab" data-tab="inspirations">Inspirations <span class="count" id="tabCountInspirations">0</span></button>
+      </div>
+      <div class="island-body" id="islandBody"></div>
+      <button class="island-clear" id="islandClear" title="Clear history">Clear history</button>
+    </div>
+    <div class="toast" id="toast"></div>
+  </div>
+  <div class="screenshot-card" id="screenshotCard">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <div>
+        <div style="font-weight:600;color:#f5f5f7;font-size:15px;" id="ssTitle">New Screenshot Detected</div>
+        <div style="font-size:13px;color:#a1a1a6;margin-top:4px;" id="ssSub">Accept screenshot from phone?</div>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-primary" onclick="resolveScreenshot(true)">Download</button>
+        <button class="btn btn-ghost" onclick="resolveScreenshot(false)">Dismiss</button>
+      </div>
+    </div>
+  </div>
+  <script>
+    let clipHistory = [];
+    let activeScreenshot = null;
+    const STORAGE_KEY = "clipshare_history";
+    let activeTab = "history";
+    function loadHistory() { try { clipHistory = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); } catch (e) { clipHistory = []; } renderIsland(); }
+    function saveHistory() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(clipHistory)); } catch (e) {} }
+    function addHistoryItem(item) { if (!item.category) { item.category = item.type === "image" ? "assets" : "prompts"; } clipHistory.unshift(item); if (clipHistory.length > 50) clipHistory.length = 50; saveHistory(); renderIsland(); updateEmpty(); }
+    function removeHistoryItem(index) { clipHistory.splice(index, 1); saveHistory(); renderIsland(); updateEmpty(); }
+    function timeAgo(ms) { const sec = Math.floor((Date.now() - ms) / 1000); if (sec < 5) return "just now"; if (sec < 60) return sec + "s ago"; const min = Math.floor(sec / 60); if (min < 60) return min + "m ago"; const h = Math.floor(min / 60); if (h < 24) return h + "h ago"; return Math.floor(h / 24) + "d ago"; }
+    function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" })[c]); }
+    function updateEmpty() { const body = document.getElementById("islandBody"); const empty = document.getElementById("islandEmpty"); if (empty) empty.remove(); const filtered = clipHistory.filter(i => activeTab === "history" || i.category === activeTab); if (filtered.length === 0) { const e = document.createElement("div"); e.id = "islandEmpty"; e.className = "island-empty"; e.textContent = activeTab === "history" ? "No clipboard history yet. Copy something to get started." : "No " + activeTab + " yet."; body.appendChild(e); } }
+    function renderIsland() { const body = document.getElementById("islandBody"); body.innerHTML = ""; const filtered = clipHistory.filter(i => activeTab === "history" || i.category === activeTab); filtered.slice(0, 24).forEach((item, idx) => { const isImage = item.type === "image"; const textPreview = escapeHtml((item.preview || item.text || "").slice(0, 40)); const media = isImage ? "<img src=\"/api/pending-screenshot/" + item.id + "\" alt=\"preview\" loading=\"lazy\" onerror=\"this.style.display='none';this.parentElement.textContent='🖼️'\">" : "<div class=\"chip-media\" style=\"font-size:11px;color:#a1a1a6;padding:4px;text-align:center;word-break:break-word;\">" + (textPreview || "📄") + "</div>"; const chip = document.createElement("div"); chip.className = "island-chip"; chip.onclick = (e) => { e.stopPropagation(); openExpanded(idx); }; chip.innerHTML = "<div class=\"chip-type\">" + (isImage ? "image" : "text") + "</div>" + (isImage ? "<div class=\"chip-media\">" + media + "</div>" : media) + "<div class=\"chip-time\">" + timeAgo(item.time) + "</div><div class=\"chip-preview\">" + escapeHtml(item.preview || "") + "</div>"; body.appendChild(chip); }); updateCounts(); updateEmpty(); }
+    function updateCounts() { if (document.getElementById("tabCountHistory")) document.getElementById("tabCountHistory").textContent = clipHistory.length; if (document.getElementById("tabCountPrompts")) document.getElementById("tabCountPrompts").textContent = clipHistory.filter(i => i.type !== "image").length; if (document.getElementById("tabCountColors")) document.getElementById("tabCountColors").textContent = 0; if (document.getElementById("tabCountAssets")) document.getElementById("tabCountAssets").textContent = clipHistory.filter(i => i.type === "image").length; if (document.getElementById("tabCountInspirations")) document.getElementById("tabCountInspirations").textContent = 0; }
+    document.getElementById("islandTabs").onclick = (e) => { const tab = e.target.closest(".island-tab"); if (!tab) return; document.querySelectorAll(".island-tab").forEach(t => t.classList.remove("active")); tab.classList.add("active"); activeTab = tab.dataset.tab; renderIsland(); };
+    document.getElementById("islandClear").onclick = () => { clipHistory = []; saveHistory(); renderIsland(); showToast("History cleared"); };
+    document.getElementById("btnMinimize").onclick = async () => {
+      const island = document.querySelector(".island");
+      const collapsed = island.classList.toggle("collapsed");
+      document.getElementById("btnMinimize").textContent = collapsed ? "Expand" : "Minimize";
+      try {
+        if (collapsed) {
+          await fetch("/api/window/minimize", { method: "POST" });
+        } else {
+          await fetch("/api/window/restore", { method: "POST" });
+        }
+      } catch (e) {}
+    };
+
+    async function loadClipboardHistory() { try { const list = await fetch("/api/clipboard-history").then(r => r.json()); if (!Array.isArray(list)) return; list.forEach(h => { const exists = clipHistory.some(i => i.type === "text" && i.text === h.text && Math.abs((i.time || 0) - (h.time || 0)) < 2000); if (!exists) { addHistoryItem({ type: "text", text: h.text, preview: String(h.text).slice(0, 60), senderName: h.senderName, category: "prompts", time: h.time || Date.now() }); } }); } catch (e) {} }
+    document.getElementById("islandSearch").addEventListener("input", (e) => { const q = e.target.value.toLowerCase(); document.querySelectorAll(".island-chip").forEach((chip) => { const preview = chip.querySelector(".chip-preview"); const type = chip.querySelector(".chip-type"); const show = preview.textContent.toLowerCase().includes(q) || type.textContent.toLowerCase().includes(q); chip.style.display = show ? "" : "none"; }); });
+    function openExpanded(idx) { const item = clipHistory[idx]; showToast(item.type === "image" ? "Image preview" : escapeHtml(item.text || "").slice(0, 80)); }
+    function showToast(msg) { const t = document.getElementById("toast"); t.textContent = msg; t.style.display = "block"; setTimeout(() => { t.style.display = "none"; }, 3000); }
+    async function loadStatus() { try { const ping = await fetch("/api/ping").then(r => r.json()); document.getElementById("deviceMeta").textContent = (ping.name || "PC") + " . Port " + (ping.port || 52520); document.getElementById("statusDot").classList.remove("pulse"); } catch (e) { document.getElementById("deviceMeta").textContent = "Offline"; } }
+    let screenshotDismissTimer = null;
+    async function resolveScreenshot(accept) { if (screenshotDismissTimer) { clearTimeout(screenshotDismissTimer); screenshotDismissTimer = null; } if (!activeScreenshot) return; const id = activeScreenshot.id; const res = await fetch("/api/pending-screenshots/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, accept }) }).then(r => r.json()); document.getElementById("screenshotCard").classList.remove("open"); showToast(accept ? "Saved " + (res.file || "") + " to Downloads!" : "Screenshot dismissed"); setTimeout(checkPendingScreenshots, 500); }
+    async function checkPendingScreenshots() { try { const list = await fetch("/api/pending-screenshots").then(r => r.json()); const card = document.getElementById("screenshotCard");         if (list && list.length > 0) { activeScreenshot = list[0]; document.getElementById("ssTitle").textContent = "Screenshot from " + activeScreenshot.senderName; document.getElementById("ssSub").textContent = "File: " + activeScreenshot.originalName + " . Download to PC?"; card.classList.add("open"); if (screenshotDismissTimer) clearTimeout(screenshotDismissTimer); screenshotDismissTimer = setTimeout(() => { resolveScreenshot(false); }, 20000); const already = clipHistory.some(i => i.id === activeScreenshot.id && i.type === "image"); if (!already) { addHistoryItem({ type: "image", id: activeScreenshot.id, preview: activeScreenshot.originalName, category: "assets", time: activeScreenshot.time || Date.now() }); } } else { activeScreenshot = null; card.classList.remove("open"); if (screenshotDismissTimer) { clearTimeout(screenshotDismissTimer); screenshotDismissTimer = null; } } } catch (e) {} }
+    setInterval(loadStatus, 2500); setInterval(checkPendingScreenshots, 1500); setInterval(loadClipboardHistory, 2000); loadStatus(); checkPendingScreenshots(); loadClipboardHistory(); loadHistory();
+    try { window.resizeTo(960, 640); window.moveTo(Math.round((screen.width - 960) / 2), 40); } catch (e) {}
+  </script>
+</body>
+</html>

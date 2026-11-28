@@ -1,0 +1,387 @@
+package com.clipshare.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.os.Binder
+import android.os.Build
+import android.os.IBinder
+import android.widget.Toast
+import androidx.core.app.NotificationCompat
+
+class ClipSyncService : Service() {
+
+    companion object {
+        var instance: ClipSyncService? = null
+        const val ACTION_SYNC_CLIP = "com.clipshare.app.ACTION_SYNC_CLIP"
+        const val ACTION_ACCEPT_SCREENSHOT = "com.clipshare.app.ACTION_ACCEPT_SCREENSHOT"
+        const val ACTION_DISMISS_SCREENSHOT = "com.clipshare.app.ACTION_DISMISS_SCREENSHOT"
+    }
+
+    private val binder = LocalBinder()
+    lateinit var discoveryManager: NetworkDiscoveryManager
+    lateinit var syncEngine: ClipboardSyncEngine
+
+    inner class LocalBinder : Binder() {
+        fun getService(): ClipSyncService = this@ClipSyncService
+    }
+
+    override fun onBind(intent: Intent?): IBinder = binder
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val notif = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(101, notif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(101, notif)
+        }
+        val manager = getSystemService(NotificationManager::class.java)
+
+        when (intent?.action) {
+            ACTION_SYNC_CLIP -> triggerClipboardBroadcast()
+            ACTION_ACCEPT_SCREENSHOT -> {
+                val notifId = intent.getIntExtra("notifId", 0)
+                val tempPath = intent.getStringExtra("tempPath") ?: ""
+                val fileName = intent.getStringExtra("fileName") ?: "screenshot.png"
+                manager?.cancel(notifId)
+
+                val tempFile = java.io.File(tempPath)
+                if (tempFile.exists()) {
+                    val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+                    if (!downloadsDir.exists()) downloadsDir.mkdirs()
+                    val destFile = java.io.File(downloadsDir, fileName)
+                    try {
+                        tempFile.copyTo(destFile, overwrite = true)
+                        tempFile.delete()
+                        android.media.MediaScannerConnection.scanFile(this, arrayOf(destFile.absolutePath), null, null)
+                        Toast.makeText(this, "Saved: $fileName", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(this, "Failed saving screenshot", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            ACTION_DISMISS_SCREENSHOT -> {
+                val notifId = intent.getIntExtra("notifId", 0)
+                val tempPath = intent.getStringExtra("tempPath") ?: ""
+                manager?.cancel(notifId)
+                try { java.io.File(tempPath).delete() } catch (e: Exception) {}
+            }
+        }
+        return START_STICKY
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        createNotificationChannel()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(101, buildNotification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(101, buildNotification())
+        }
+
+        syncEngine = ClipboardSyncEngine(this)
+        discoveryManager = NetworkDiscoveryManager(this, syncEngine.port)
+
+        syncEngine.startServer(discoveryManager.deviceId, discoveryManager.deviceName)
+        discoveryManager.start()
+
+        val clipboardManager = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboardManager.addPrimaryClipChangedListener {
+            triggerClipboardBroadcast()
+        }
+
+        startScreenshotObserver()
+    }
+
+    private var screenshotObserver: android.database.ContentObserver? = null
+    private var lastObservedScreenshotId: Long = -1L
+    private var lastScreenshotTime: Long = 0L
+    // Tracks MediaStore IDs of screenshots already broadcast so deletion of a
+    // newer image cannot cause an already-sent (older) screenshot to be re-sent.
+    private val sentScreenshotIds = mutableSetOf<Long>()
+    private val sentPhotoIds = mutableSetOf<Long>()
+    private var lastObservedPhotoId: Long = -1L
+    // Tracks names of screenshots received from other devices so they are not
+    // re-broadcast back to the sender after being saved into Downloads/MediaStore.
+    private val receivedScreenshotNames = mutableSetOf<String>()
+
+    private fun startScreenshotObserver() {
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        screenshotObserver = object : android.database.ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) {
+                super.onChange(selfChange)
+                checkForNewScreenshot()
+            }
+            override fun onChange(selfChange: Boolean, uri: android.net.Uri?) {
+                super.onChange(selfChange, uri)
+                checkForNewScreenshot()
+            }
+        }
+        contentResolver.registerContentObserver(
+            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            true,
+            screenshotObserver!!
+        )
+    }
+
+    private fun checkForNewScreenshot() {
+        val now = System.currentTimeMillis()
+        if (now - lastScreenshotTime < 1500) return
+        lastScreenshotTime = now
+
+        val projection = arrayOf(
+            android.provider.MediaStore.Images.Media._ID,
+            android.provider.MediaStore.Images.Media.DISPLAY_NAME,
+            android.provider.MediaStore.Images.Media.DATE_ADDED
+        )
+        val sortOrder = "${android.provider.MediaStore.Images.Media.DATE_ADDED} DESC"
+
+        try {
+            contentResolver.query(
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                null,
+                null,
+                sortOrder
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media._ID)
+                    val nameCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DISPLAY_NAME)
+                    val id = cursor.getLong(idCol)
+                    val name = cursor.getString(nameCol) ?: ""
+
+                    val dateAddedCol = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.DATE_ADDED)
+                    val dateAdded = if (dateAddedCol >= 0) cursor.getLong(dateAddedCol) * 1000L else 0L
+                    val isScreenshot = name.contains("Screenshot", ignoreCase = true) || name.contains("screen", ignoreCase = true)
+                    val isRecent = dateAdded == 0L || (System.currentTimeMillis() - dateAdded) < 120_000L
+
+                    // Skip items already observed/sent
+                    if (isScreenshot) {
+                        if (id == lastObservedScreenshotId || sentScreenshotIds.contains(id)) return@use
+                    } else {
+                        if (id == lastObservedPhotoId || sentPhotoIds.contains(id)) return@use
+                    }
+
+                    // Skip items received from other devices
+                    if (receivedScreenshotNames.contains(name)) return@use
+
+                    // Only auto-sync NEW captures (within last 2 minutes) for non-screenshots,
+                    // and screenshots as before.
+                    if (!isScreenshot && !isRecent) return@use
+
+                    if (isScreenshot) {
+                        lastObservedScreenshotId = id
+                        sentScreenshotIds.add(id)
+                    } else {
+                        lastObservedPhotoId = id
+                        sentPhotoIds.add(id)
+                    }
+
+                    val contentUri = android.content.ContentUris.withAppendedId(
+                        android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        id
+                    )
+                    val peers = discoveryManager.peersList.value ?: emptyList()
+                    if (peers.isNotEmpty()) {
+                        if (isScreenshot) {
+                            Toast.makeText(this, "Screenshot detected! Sending to PC...", Toast.LENGTH_SHORT).show()
+                        }
+                        peers.forEach { peer ->
+                            // Never echo back to the device that captured it
+                            if (peer.id == discoveryManager.deviceId) return@forEach
+                            if (isScreenshot) {
+                                this@ClipSyncService.syncEngine.sendScreenshotToPeer(contentUri, peer, discoveryManager.deviceName) { ok, fName ->
+                                    if (ok) {
+                                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                            Toast.makeText(this, "Screenshot sent to ${peer.name}!", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            } else {
+                                // Silent sync for camera photos: no toast, no download prompt on PC side handling via /api/upload
+                                this@ClipSyncService.syncEngine.sendFileToPeer(contentUri, peer) { _, _ -> }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {}
+    }
+
+    private var lastSentText: String = ""
+    private var lastSentTime: Long = 0L
+
+    fun showIncomingScreenshotNotification(senderName: String, fileName: String, tempFilePath: String) {
+        // Remember this screenshot was received from another device so it is not
+        // re-broadcast back to the sender once saved into Downloads/MediaStore.
+        receivedScreenshotNames.add(fileName)
+
+        val notifId = (System.currentTimeMillis() % 100000).toInt() + 200
+
+        // Download Action
+        val acceptIntent = Intent(this, ClipSyncService::class.java).apply {
+            action = ACTION_ACCEPT_SCREENSHOT
+            putExtra("notifId", notifId)
+            putExtra("tempPath", tempFilePath)
+            putExtra("fileName", fileName)
+        }
+        val pAccept = PendingIntent.getService(
+            this,
+            notifId * 2,
+            acceptIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        // Dismiss Action
+        val dismissIntent = Intent(this, ClipSyncService::class.java).apply {
+            action = ACTION_DISMISS_SCREENSHOT
+            putExtra("notifId", notifId)
+            putExtra("tempPath", tempFilePath)
+        }
+        val pDismiss = PendingIntent.getService(
+            this,
+            notifId * 2 + 1,
+            dismissIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        // Full Screen Intent (Heads-up Dialog)
+        val dialogIntent = Intent(this, ScreenshotDialogActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("senderName", senderName)
+            putExtra("fileName", fileName)
+            putExtra("tempPath", tempFilePath)
+        }
+        val pDialog = PendingIntent.getActivity(
+            this,
+            notifId * 2 + 2,
+            dialogIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(this, "clipshare_persistent_service")
+            .setContentTitle("📸 Screenshot from $senderName")
+            .setContentText("File: $fileName - Download?")
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setFullScreenIntent(pDialog, true)
+            .setContentIntent(pDialog)
+            .setAutoCancel(true)
+            .addAction(android.R.drawable.ic_menu_save, "📥 Download", pAccept)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Dismiss", pDismiss)
+            .build()
+
+        val manager = getSystemService(NotificationManager::class.java)
+        manager?.notify(notifId, notification)
+
+        // Also attempt direct activity launch
+        try {
+            startActivity(dialogIntent)
+        } catch (e: Exception) {}
+    }
+
+    fun triggerClipboardBroadcast(showToast: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (now - lastSentTime < 800) return // Debounce rapid calls
+
+        val clipboardManager = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = clipboardManager.primaryClip
+        if (clip != null && clip.itemCount > 0) {
+            val item = clip.getItemAt(0)
+            val text = item.text?.toString() ?: ""
+            val uri = item.uri
+            val peers = discoveryManager.peersList.value ?: emptyList()
+
+            // Check if text is same as already synced or empty
+            if (text.isNotBlank()) {
+                if (text == lastSentText || text == syncEngine.lastReceivedText) return
+                lastSentText = text
+                lastSentTime = now
+
+                peers.forEach { peer ->
+                            this@ClipSyncService.syncEngine.sendTextToPeer(text, peer, discoveryManager.deviceId, discoveryManager.deviceName) {}
+                }
+                if (showToast && peers.isNotEmpty()) {
+                    Toast.makeText(this, "Synced text to ${peers.size} device(s)!", Toast.LENGTH_SHORT).show()
+                }
+            } else if (uri != null) {
+                val uriStr = uri.toString()
+                if (uriStr == lastSentText) return
+                lastSentText = uriStr
+                lastSentTime = now
+
+                peers.forEach { peer ->
+                            this@ClipSyncService.syncEngine.sendFileToPeer(uri, peer) { _, _ -> }
+                }
+                if (showToast && peers.isNotEmpty()) {
+                    Toast.makeText(this, "Sent copied image to ${peers.size} device(s)!", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        screenshotObserver?.let { contentResolver.unregisterContentObserver(it) }
+        discoveryManager.stop()
+        this@ClipSyncService.syncEngine.stop()
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                "clipshare_persistent_service",
+                "ClipShare Persistent Status",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Keeps ClipShare active and prevents notification dismissal"
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setSound(null, null)
+                enableVibration(false)
+            }
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val clickIntent = Intent(this, QuickSyncActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        }
+        val pIntent = PendingIntent.getActivity(
+            this,
+            0,
+            clickIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(this, "clipshare_persistent_service")
+            .setContentTitle("ClipShare Active")
+            .setContentText("Tap to Sync Clipboard to PC")
+            .setSmallIcon(android.R.drawable.ic_menu_share)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(pIntent)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .addAction(android.R.drawable.ic_menu_send, "📤 Send Clipboard", pIntent)
+
+        if (Build.VERSION.SDK_INT >= 34) {
+            builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+
+        val notification = builder.build()
+        notification.flags = notification.flags or Notification.FLAG_ONGOING_EVENT or Notification.FLAG_NO_CLEAR or Notification.FLAG_FOREGROUND_SERVICE
+        return notification
+    }
+}

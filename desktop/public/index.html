@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/png" href="/icon.png">
+<title>ClipShare Desktop — Dynamic Island</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  html, body { background: transparent; color: #f5f5f7; min-height: 100vh; overflow-x: hidden; }
+  body { padding: 0; background: #05070d; }
+
+  /* Top-anchored pill container */
+  .island-wrap { position: relative; top: 12px; margin: 0 auto 30px; width: min(1360px, 96vw); z-index: 1000; display: flex; flex-direction: column; gap: 14px; }
+
+  /* M4 Apple Dynamic Island aesthetic */
+  .island {
+    position: relative;
+    background: rgba(14, 14, 18, 0.94);
+    backdrop-filter: blur(50px) saturate(1.8);
+    -webkit-backdrop-filter: blur(50px) saturate(1.8);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 28px;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.06) inset;
+    overflow: hidden;
+    transition: all 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  /* Logcat / Terminal Activity Console */
+  .logcat-wrap {
+    width: 100%;
+    margin: 4px 0 24px;
+    background: rgba(13, 14, 18, 0.94);
+    backdrop-filter: blur(40px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 20px;
+    overflow: hidden;
+    box-shadow: 0 16px 40px rgba(0,0,0,0.65);
+    display: flex;
+    flex-direction: column;
+    transition: all 0.25s ease;
+  }
+  .island.notch ~ .logcat-wrap,
+  .island-wrap:has(.island.notch) ~ .logcat-wrap {
+    display: none !important;
+  }
+  .logcat-header {
+    padding: 10px 16px;
+    background: rgba(255, 255, 255, 0.04);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .logcat-title-box { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: #f5f5f7; letter-spacing: -0.2px; }
+  .logcat-badge { font-size: 10px; background: rgba(10, 132, 255, 0.16); color: #0a84ff; padding: 2px 7px; border-radius: 999px; font-weight: 600; text-transform: uppercase; }
+  .logcat-actions { display: flex; align-items: center; gap: 8px; }
+  .logcat-filter-input {
+    background: rgba(0, 0, 0, 0.4);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 11px;
+    color: #fff;
+    outline: none;
+    width: 140px;
+    transition: width 0.2s;
+  }
+  .logcat-filter-input:focus { width: 190px; border-color: #0a84ff; }
+  .logcat-btn {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    color: #8e8e93;
+    padding: 4px 10px;
+    font-size: 11px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .logcat-btn:hover { color: #fff; background: rgba(255, 255, 255, 0.12); }
+  .logcat-btn.active { color: #30d158; background: rgba(48, 209, 88, 0.12); border-color: rgba(48, 209, 88, 0.3); }
+  .logcat-content {
+    padding: 10px 14px;
+    height: 220px;
+    overflow-y: auto;
+    font-family: ui-monospace, SFMono-Regular, "Cascadia Code", "Segoe UI Mono", Menlo, Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.55;
+    background: rgba(0, 0, 0, 0.45);
+    color: #d1d1d6;
+  }
+  .logcat-line { display: flex; gap: 10px; word-break: break-all; margin-bottom: 2px; }
+  .logcat-time { color: #636366; flex-shrink: 0; font-size: 10.5px; }
+  .logcat-text { flex: 1; }
+  .logcat-line.log-error .logcat-text { color: #ff453a; }
+  .logcat-line.log-warn .logcat-text { color: #ffd60a; }
+  .logcat-line.log-info .logcat-text { color: #e5e5ea; }
+  .logcat-line.log-success .logcat-text { color: #30d158; }
+
+  /* Compact Top Notch Mode */
+  .island.notch {
+    position: fixed;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 320px;
+    margin: 0 auto;
+    border-radius: 0 0 22px 22px;
+    box-shadow: 0 12px 36px rgba(0,0,0,0.85);
+    background: #000000;
+    border: 1px solid rgba(255,255,255,0.16);
+    border-top: none;
+    cursor: pointer;
+  }
+  .island.notch .island-bar { padding: 8px 16px; border-bottom: none; justify-content: space-between; gap: 8px; }
+  .island.notch .island-title { font-size: 13px; font-weight: 600; letter-spacing: -0.2px; color: #fff; }
+  .island.notch .notch-chip { font-size: 11px; color: #30d158; background: rgba(48,209,88,0.15); padding: 2px 8px; border-radius: 999px; font-weight: 600; display: flex; align-items: center; gap: 4px; }
+  .island.notch .island-search, .island.notch .island-tabs, .island.notch .island-body, .island.notch .island-bottom-bar, .island.notch .island-meta, .island.notch .desktop-only { display: none; }
+  .island.notch #btnMinimize { background: rgba(255,255,255,0.12); border: none; color: #f5f5f7; padding: 4px 10px; font-size: 11px; border-radius: 999px; font-weight: 500; }
+  .island.notch #btnMinimize:hover { background: rgba(255,255,255,0.22); }
+
+  /* Expanded Notch on Hover / Click */
+  .island.notch.expanded {
+    width: min(720px, 94vw);
+    border-radius: 0 0 26px 26px;
+    background: rgba(10, 10, 14, 0.98);
+    box-shadow: 0 30px 80px rgba(0,0,0,0.9);
+    border: 1px solid rgba(255,255,255,0.18);
+    border-top: none;
+  }
+  .island.notch.expanded .island-bar { padding: 12px 20px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+  .island.notch.expanded .island-search, .island.notch.expanded .island-tabs, .island.notch.expanded .island-body, .island.notch.expanded .island-bottom-bar, .island.notch.expanded .island-meta, .island.notch.expanded .desktop-only { display: flex; }
+  .island.notch.expanded .island-body { display: grid; }
+  .island.notch.expanded .island-body.list-view { display: flex; }
+
+  /* Top Bar */
+  .island-bar { padding: 14px 22px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+  .island-dot { width: 8px; height: 8px; border-radius: 50%; background: #30d158; box-shadow: 0 0 10px #30d158; flex-shrink: 0; }
+  .island-dot.pulse { animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.3); opacity: 0.6; } }
+
+  .island-title { font-size: 15px; font-weight: 600; letter-spacing: -0.3px; color: #fff; }
+  .island-meta { font-size: 11.5px; color: #86868b; padding: 3px 10px; border-radius: 999px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); }
+
+  .island-actions { display: flex; gap: 8px; margin-left: auto; align-items: center; }
+  .btn { border: none; border-radius: 999px; font-weight: 500; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; transition: all 0.2s cubic-bezier(0.16,1,0.3,1); }
+  .btn:active { transform: scale(0.96); }
+  .btn-primary { background: #0a84ff; color: #fff; }
+  .btn-primary:hover { background: #0071e3; }
+  .btn-ghost { background: rgba(255,255,255,0.08); color: #f5f5f7; border: 1px solid rgba(255,255,255,0.08); }
+  .btn-ghost:hover { background: rgba(255,255,255,0.14); }
+
+  /* Visual Quick Actions Guide (Apple-style pill buttons for clear user intent) */
+  .notch-guide-bar {
+    display: flex;
+    gap: 8px;
+    padding: 10px 20px;
+    background: rgba(0,0,0,0.4);
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .guide-pill {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 12px;
+    padding: 6px 12px;
+    font-size: 11px;
+    color: #a1a1a6;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.2s;
+  }
+  .guide-pill:hover {
+    background: rgba(10,132,255,0.15);
+    border-color: rgba(10,132,255,0.4);
+    color: #fff;
+    transform: translateY(-1px);
+  }
+  .guide-pill span.icon { font-size: 13px; }
+
+  /* Search Bar */
+  .island-search { padding: 8px 20px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid rgba(255,255,255,0.04); background: rgba(0,0,0,0.25); }
+  .island-search .icon { color: #86868b; font-size: 13px; }
+  .island-search input { flex: 1; background: transparent; border: none; color: #f5f5f7; padding: 6px 0; font-size: 13px; outline: none; }
+  .island-search input::placeholder { color: #636366; }
+
+  /* Segmented Category Tabs */
+  .island-tabs { display: flex; gap: 6px; padding: 8px 20px; border-bottom: 1px solid rgba(255,255,255,0.04); overflow-x: auto; scrollbar-width: none; }
+  .island-tab { font-size: 12px; font-weight: 500; color: #86868b; background: transparent; border: none; border-radius: 999px; padding: 6px 14px; cursor: pointer; transition: all 0.2s; white-space: nowrap; }
+  .island-tab:hover { color: #fff; background: rgba(255,255,255,0.06); }
+  .island-tab.active { color: #fff; background: rgba(255,255,255,0.15); font-weight: 600; }
+  .island-tab .count { margin-left: 6px; font-size: 11px; opacity: 0.8; }
+
+  /* Content Grid */
+  .island-body { padding: 16px 24px 50px; overflow-y: auto; max-height: 48vh; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; }
+  .island-body.list-view { display: flex; flex-direction: column; gap: 8px; }
+
+  .island-chip { position: relative; border-radius: 16px; border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.03); overflow: hidden; min-height: 110px; cursor: pointer; transition: all 0.25s cubic-bezier(0.16,1,0.3,1); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 10px; }
+  .island-chip:hover { border-color: rgba(10,132,255,0.6); background: rgba(10,132,255,0.1); transform: translateY(-2px) scale(1.02); }
+  .island-chip .chip-type { position: absolute; top: 6px; left: 6px; font-size: 8.5px; font-weight: 600; color: #0a84ff; text-transform: uppercase; padding: 2px 5px; border-radius: 5px; background: rgba(10,132,255,0.14); }
+  .island-chip .chip-time { position: absolute; top: 6px; right: 6px; font-size: 8.5px; color: #636366; }
+  .island-chip .chip-media { width: 52px; height: 52px; border-radius: 12px; background: rgba(0,0,0,0.35); display: flex; align-items: center; justify-content: center; font-size: 22px; overflow: hidden; margin-bottom: 6px; }
+  .island-chip .chip-media img { width: 100%; height: 100%; object-fit: cover; }
+  .island-chip .chip-preview { font-size: 11px; color: #a1a1a6; text-align: center; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-all; }
+
+  /* Device item in List View */
+  .device-row { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; background: rgba(255,255,255,0.03); width: 100%; }
+
+  .island-empty { grid-column: 1 / -1; text-align: center; color: #636366; font-size: 13px; padding: 36px 0; }
+
+  /* Bottom status bar */
+  .island-bottom-bar { position: absolute; right: 20px; bottom: 12px; display: flex; gap: 8px; z-index: 10; }
+  .btn-action-small { font-size: 11px; color: #86868b; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 4px 10px; cursor: pointer; transition: all 0.2s; }
+  .btn-action-small:hover { color: #fff; background: rgba(255,255,255,0.12); }
+
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: rgba(20,20,24,0.92); color: #30d158; padding: 8px 18px; border-radius: 999px; border: 1px solid rgba(48,209,88,0.3); font-size: 12.5px; z-index: 2000; pointer-events: none; display: none; backdrop-filter: blur(20px); box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+
+  /* Incoming screenshot pill alert */
+  .screenshot-card { display: none; position: fixed; bottom: 20px; left: 24px; width: min(420px, 92vw); background: rgba(18,18,22,0.95); backdrop-filter: blur(30px); border: 1px solid rgba(255,255,255,0.12); border-radius: 20px; padding: 16px 20px; z-index: 1100; box-shadow: 0 20px 50px rgba(0,0,0,0.8); }
+  .screenshot-card.open { display: block; animation: scaleIn 0.25s cubic-bezier(0.16,1,0.3,1); }
+  @keyframes scaleIn { from { opacity: 0; transform: translateY(10px) scale(0.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
+</style>
+</head>
+<body>
+  <div class="island-wrap">
+    <div class="island" id="mainIsland">
+      <!-- Top header bar -->
+      <div class="island-bar">
+        <div class="island-dot pulse" id="statusDot"></div>
+        <div class="island-title">ClipShare Dynamic Island</div>
+        <span class="notch-chip" id="notchChip">● Live <span id="notchCount">0</span></span>
+        <div class="island-meta" id="deviceMeta">Connecting...</div>
+
+        <div class="island-actions">
+          <button class="btn btn-ghost" id="btnMinimize">Notch Mode</button>
+        </div>
+      </div>
+
+      <!-- Quick Guidance & Capability Bar (Apple clarity) -->
+      <div class="notch-guide-bar desktop-only" id="guideBar">
+        <div class="guide-pill" onclick="pasteQuickClip()"><span class="icon">📋</span> Paste from Clipboard</div>
+        <div class="guide-pill" onclick="switchTab('photos')"><span class="icon">📸</span> Instant Photos</div>
+        <div class="guide-pill" onclick="switchTab('devices')"><span class="icon">📱</span> Connected Devices</div>
+        <div class="guide-pill" onclick="openRemotePrompt()"><span class="icon">🖥️</span> Remote Control Active</div>
+      </div>
+
+      <!-- Live Media Island Controller (Apple Music / YouTube / Windows Now Playing) -->
+      <div id="mediaIslandCard" style="display:none;padding:12px 20px;border-bottom:1px solid rgba(255,255,255,0.06);background:linear-gradient(90deg, rgba(10,132,255,0.12), rgba(0,0,0,0.3));align-items:center;justify-content:space-between;gap:14px;">
+        <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1;">
+          <div id="mediaArtBox" style="width:38px;height:38px;border-radius:10px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.1);display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0;">🎵</div>
+          <div style="min-width:0;flex:1;">
+            <div id="mediaTitle" style="font-weight:600;font-size:13px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">No Media</div>
+            <div id="mediaArtist" style="font-size:11px;color:#86868b;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Windows Audio</div>
+          </div>
+        </div>
+        <!-- Media Controls -->
+        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+          <button class="btn btn-ghost" onclick="controlMedia('prev')" style="padding:6px 10px;font-size:13px;" title="Previous">⏮</button>
+          <button class="btn btn-primary" id="btnMediaPlay" onclick="controlMedia('playpause')" style="padding:6px 14px;font-size:14px;min-width:44px;" title="Play / Pause">▶</button>
+          <button class="btn btn-ghost" onclick="controlMedia('next')" style="padding:6px 10px;font-size:13px;" title="Next">⏭</button>
+        </div>
+      </div>
+
+      <!-- Live Search -->
+      <div class="island-search">
+        <span class="icon">&#128269;</span>
+        <input type="text" id="islandSearch" placeholder="Search synced clips, links, text...">
+      </div>
+
+      <!-- Tabs -->
+      <div class="island-tabs" id="islandTabs">
+        <button class="island-tab active" data-tab="history">History <span class="count" id="tabCountHistory">0</span></button>
+        <button class="island-tab" data-tab="photos">Photos <span class="count" id="tabCountPhotos">0</span></button>
+        <button class="island-tab" data-tab="devices">Devices <span class="count" id="tabCountDevices">0</span></button>
+        <button class="island-tab" data-tab="prompts">Snippets <span class="count" id="tabCountPrompts">0</span></button>
+        <button class="island-tab" data-tab="assets">Images <span class="count" id="tabCountAssets">0</span></button>
+      </div>
+
+      <!-- Body / Grid -->
+      <div class="island-body" id="islandBody"></div>
+
+      <!-- Bottom action shortcuts -->
+      <div class="island-bottom-bar" id="bottomBar">
+        <button class="btn-action-small" id="islandClear">Clear History</button>
+        <button class="btn-action-small" id="photoRefresh" style="display:none;" onclick="renderPhotos()">Refresh Photos</button>
+        <button class="btn-action-small" id="photoClear" style="display:none;" onclick="clearPhotos()">Clear Photos</button>
+      </div>
+    </div>
+
+    <!-- Integrated Terminal Activity / Logcat (Android Studio style) -->
+    <div class="logcat-wrap desktop-only" id="logcatConsole">
+      <div class="logcat-header">
+        <div class="logcat-title-box">
+          <span>📟 Terminal Activity</span>
+          <span class="logcat-badge">Live Output</span>
+          <span id="logcatCount" style="font-size:10.5px;color:#8e8e93;font-weight:normal;">0 lines</span>
+        </div>
+        <div class="logcat-actions">
+          <input type="text" class="logcat-filter-input" id="logcatFilter" placeholder="Filter logs (e.g. Sent, Copied)..." />
+          <button class="logcat-btn active" id="btnLogcatAutoScroll" title="Auto-scroll to bottom">Auto-scroll</button>
+          <button class="logcat-btn" id="btnLogcatClear">Clear</button>
+        </div>
+      </div>
+      <div class="logcat-content" id="logcatContent"></div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+  </div>
+
+  <!-- Incoming Screenshot Card -->
+  <div class="screenshot-card" id="screenshotCard">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <div>
+        <div style="font-weight:600;color:#fff;font-size:14px;" id="ssTitle">Incoming Photo from Phone</div>
+        <div style="font-size:12px;color:#a1a1a6;margin-top:2px;" id="ssSub">Download to PC Downloads?</div>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-primary" onclick="resolveScreenshot(true)">Accept</button>
+        <button class="btn btn-ghost" onclick="resolveScreenshot(false)">Dismiss</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Photo preview dialog -->
+  <div id="photoPreview" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.88);z-index:2000;align-items:center;justify-content:center;flex-direction:column;">
+    <img id="photoPreviewImg" style="max-width:88vw;max-height:75vh;border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,0.8);" />
+    <div style="margin-top:16px;display:flex;gap:10px;">
+      <button class="btn btn-primary" onclick="savePhoto()">Save to PC</button>
+      <button class="btn btn-ghost" onclick="closePhotoPreview()">Close</button>
+    </div>
+  </div>
+
+  <script>
+    let clipHistory = [];
+    let activeScreenshot = null;
+    const STORAGE_KEY = "clipshare_history";
+    let activeTab = "history";
+    const displayedPhotoIds = new Set();
+
+    function loadHistory() { try { clipHistory = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); } catch (e) { clipHistory = []; } renderIsland(); }
+    function saveHistory() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(clipHistory)); } catch (e) {} }
+    function addHistoryItem(item) {
+      if (!item.category) item.category = item.type === "image" ? "assets" : "prompts";
+      clipHistory.unshift(item);
+      if (clipHistory.length > 50) clipHistory.length = 50;
+      saveHistory();
+      renderIsland();
+      updateEmpty();
+    }
+    function timeAgo(ms) {
+      const sec = Math.floor((Date.now() - ms) / 1000);
+      if (sec < 5) return "just now";
+      if (sec < 60) return sec + "s ago";
+      const min = Math.floor(sec / 60);
+      if (min < 60) return min + "m ago";
+      const h = Math.floor(min / 60);
+      if (h < 24) return h + "h ago";
+      return Math.floor(h / 24) + "d ago";
+    }
+    function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" })[c]); }
+
+    function updateEmpty() {
+      if (activeTab === "photos" || activeTab === "devices") return;
+      const body = document.getElementById("islandBody");
+      const empty = document.getElementById("islandEmpty");
+      if (empty) empty.remove();
+      const filtered = clipHistory.filter(i => activeTab === "history" || i.category === activeTab);
+      if (filtered.length === 0) {
+        const e = document.createElement("div");
+        e.id = "islandEmpty";
+        e.className = "island-empty";
+        e.textContent = "No clips yet. Copy text on your phone or PC to sync instantly.";
+        body.appendChild(e);
+      }
+    }
+
+    function renderIsland() {
+      const body = document.getElementById("islandBody");
+      body.innerHTML = "";
+      body.classList.remove("list-view");
+      const rf = document.getElementById("photoRefresh");
+      const pc = document.getElementById("photoClear");
+      if (rf) rf.style.display = activeTab === "photos" ? "block" : "none";
+      if (pc) pc.style.display = activeTab === "photos" ? "block" : "none";
+
+      if (activeTab === "photos") { renderPhotos(); updateCounts(); return; }
+      if (activeTab === "devices") { renderDevices(); updateCounts(); return; }
+
+      const filtered = clipHistory.filter(i => activeTab === "history" || i.category === activeTab);
+      filtered.slice(0, 24).forEach((item, idx) => {
+        const isImage = item.type === "image";
+        const textPreview = escapeHtml((item.preview || item.text || "").slice(0, 40));
+        const media = isImage
+          ? "<img src=\"/api/pending-screenshot/" + item.id + "\" alt=\"preview\" loading=\"lazy\" onerror=\"this.style.display='none';this.parentElement.textContent='🖼️'\">"
+          : "<div class=\"chip-media\" style=\"font-size:11px;color:#a1a1a6;padding:4px;text-align:center;\">" + (textPreview || "📄") + "</div>";
+
+        const chip = document.createElement("div");
+        chip.className = "island-chip";
+        chip.onclick = (e) => { e.stopPropagation(); openExpanded(idx); };
+        chip.innerHTML = "<div class=\"chip-type\">" + (isImage ? "image" : "text") + "</div>"
+          + (isImage ? "<div class=\"chip-media\">" + media + "</div>" : media)
+          + "<div class=\"chip-time\">" + timeAgo(item.time) + "</div>"
+          + "<div class=\"chip-preview\">" + escapeHtml(item.preview || "") + "</div>";
+        body.appendChild(chip);
+      });
+      updateCounts();
+      updateEmpty();
+    }
+
+    async function renderPhotos() {
+      const body = document.getElementById("islandBody");
+      body.innerHTML = "";
+      displayedPhotoIds.clear();
+      try {
+        const list = await fetch("/api/recent-photos").then(r => r.json());
+        if (!Array.isArray(list) || list.length === 0) {
+          const e = document.createElement("div");
+          e.className = "island-empty";
+          e.textContent = "No recent photos received in the last 5 minutes.";
+          body.appendChild(e);
+          return;
+        }
+        list.forEach(p => { appendPhotoChip(body, p); displayedPhotoIds.add(p.id); });
+      } catch (e) {
+        const err = document.createElement("div");
+        err.className = "island-empty";
+        err.textContent = "Failed to load photos.";
+        body.appendChild(err);
+      }
+    }
+
+    function appendPhotoChip(body, p) {
+      const chip = document.createElement("div");
+      chip.className = "island-chip";
+      chip.onclick = (e) => { e.stopPropagation(); openPhotoPreview(p.id, p.name); };
+      const img = document.createElement("img");
+      img.src = "/api/recent-photos/" + p.id + "/preview";
+      img.style.cssText = "width:100%;height:100%;object-fit:cover;border-radius:12px;";
+      chip.appendChild(img);
+      const t = document.createElement("div");
+      t.className = "chip-time";
+      t.textContent = timeAgo(p.time);
+      chip.appendChild(t);
+      body.appendChild(chip);
+    }
+
+    async function renderDevices() {
+      const body = document.getElementById("islandBody");
+      body.innerHTML = "";
+      body.classList.add("list-view");
+      try {
+        const list = await fetch("/api/devices").then(r => r.json());
+        if (!Array.isArray(list) || list.length === 0) {
+          const e = document.createElement("div");
+          e.className = "island-empty";
+          e.textContent = "No nearby devices found on Wi-Fi.";
+          body.appendChild(e);
+          return;
+        }
+        list.forEach(d => {
+          const row = document.createElement("div");
+          row.className = "device-row";
+          row.innerHTML = "<div><div style='font-weight:600;color:#fff;font-size:13px;'>" + escapeHtml(d.name || d.id) + "</div><div style='font-size:11px;color:#86868b;margin-top:2px;'>" + escapeHtml(d.os || "device") + " • " + escapeHtml(d.address) + "</div></div>";
+          const actions = document.createElement("div");
+          actions.style.cssText = "display:flex;gap:6px;align-items:center;";
+
+          // Send File / PDF / Image button
+          const sendFileBtn = document.createElement("button");
+          sendFileBtn.className = "btn btn-ghost";
+          sendFileBtn.textContent = "📎 Send File";
+          sendFileBtn.title = "Send Image, PDF, or File to this device";
+          sendFileBtn.onclick = (e) => {
+            e.stopPropagation();
+            const input = document.createElement("input");
+            input.type = "file";
+            input.onchange = async () => {
+              if (input.files.length === 0) return;
+              const file = input.files[0];
+              sendFileBtn.textContent = "Sending...";
+              sendFileBtn.disabled = true;
+              const formData = new FormData();
+              formData.append("file", file);
+              formData.append("address", d.address);
+              formData.append("port", d.port || 52520);
+              try {
+                const res = await fetch("/api/send-file-to-device", { method: "POST", body: formData }).then(r => r.json());
+                if (res && res.status === "ok") {
+                  showToast("Sent " + file.name + " to " + (d.name || d.id) + "!");
+                } else {
+                  showToast("Failed to send: " + (res.error || "error"));
+                }
+              } catch (err) {
+                showToast("Send error: " + err.message);
+              }
+              sendFileBtn.textContent = "📎 Send File";
+              sendFileBtn.disabled = false;
+            };
+            input.click();
+          };
+          actions.appendChild(sendFileBtn);
+
+          const btn = document.createElement("button");
+          btn.className = "btn btn-primary";
+          btn.textContent = "Ping";
+          btn.onclick = async (e) => {
+            e.stopPropagation();
+            btn.textContent = "Pinging...";
+            try {
+              await fetch("/api/ring-device", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: d.address, port: d.port || 52520 }) });
+              showToast("Ping sent to " + (d.name || d.id));
+            } catch (err) {}
+            setTimeout(() => { btn.textContent = "Ping"; }, 1500);
+          };
+          actions.appendChild(btn);
+          row.appendChild(actions);
+          body.appendChild(row);
+        });
+      } catch (e) {}
+    }
+
+    let currentPhotoId = null;
+    function openPhotoPreview(id, name) { currentPhotoId = id; document.getElementById("photoPreviewImg").src = "/api/recent-photos/" + id + "/preview"; document.getElementById("photoPreview").style.display = "flex"; }
+    function closePhotoPreview() { document.getElementById("photoPreview").style.display = "none"; currentPhotoId = null; }
+    async function savePhoto() {
+      if (!currentPhotoId) return;
+      try {
+        const res = await fetch("/api/recent-photos/" + currentPhotoId + "/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) }).then(r => r.json());
+        showToast("Saved to Downloads folder");
+      } catch (e) { showToast("Save failed"); }
+    }
+
+    function updateCounts() {
+      if (document.getElementById("tabCountHistory")) document.getElementById("tabCountHistory").textContent = clipHistory.length;
+      if (document.getElementById("tabCountPrompts")) document.getElementById("tabCountPrompts").textContent = clipHistory.filter(i => i.type !== "image").length;
+      if (document.getElementById("tabCountAssets")) document.getElementById("tabCountAssets").textContent = clipHistory.filter(i => i.type === "image").length;
+      if (document.getElementById("notchCount")) document.getElementById("notchCount").textContent = clipHistory.length;
+      fetch("/api/recent-photos").then(r=>r.json()).then(l => { if (document.getElementById("tabCountPhotos")) document.getElementById("tabCountPhotos").textContent = Array.isArray(l)?l.length:0; }).catch(()=>{});
+      fetch("/api/devices").then(r=>r.json()).then(l => { if (document.getElementById("tabCountDevices")) document.getElementById("tabCountDevices").textContent = Array.isArray(l)?l.length:0; }).catch(()=>{});
+    }
+
+    function switchTab(name) {
+      const tab = document.querySelector(`.island-tab[data-tab="${name}"]`);
+      if (tab) tab.click();
+    }
+
+    function pasteQuickClip() {
+      navigator.clipboard.readText().then(t => {
+        if (t) {
+          addHistoryItem({ type: "text", text: t, preview: t.slice(0, 50), category: "prompts", time: Date.now() });
+          showToast("Clipboard saved into Island");
+        }
+      }).catch(() => showToast("Click here and press Ctrl+V"));
+    }
+
+    function openRemotePrompt() {
+      showToast("Ready: Connect via Android Screen Mirroring or Touchpad");
+    }
+
+    document.getElementById("islandTabs").onclick = (e) => {
+      const tab = e.target.closest(".island-tab");
+      if (!tab) return;
+      document.querySelectorAll(".island-tab").forEach(t => t.classList.remove("active"));
+      tab.classList.add("active");
+      activeTab = tab.dataset.tab;
+      renderIsland();
+    };
+
+    document.getElementById("islandClear").onclick = () => { clipHistory = []; saveHistory(); renderIsland(); showToast("History cleared"); };
+
+    const btnMinimize = document.getElementById("btnMinimize");
+    const islandEl = document.getElementById("mainIsland");
+    let isNotchMode = (location.search.indexOf("notch=1") !== -1);
+
+    if (isNotchMode) {
+      islandEl.classList.add("notch");
+      btnMinimize.textContent = "Restore";
+    }
+
+    btnMinimize.onclick = async (e) => {
+      e.stopPropagation();
+      showToast("Switched to Dynamic Notch");
+      try { await fetch("/api/window/minimize", { method: "POST" }); } catch (err) {}
+    };
+
+    // Hover-to-expand Notch
+    islandEl.addEventListener("click", (e) => {
+      if (!islandEl.classList.contains("notch")) return;
+      if (e.target.closest("#btnMinimize")) return;
+      if (islandEl.classList.contains("expanded")) return;
+      islandEl.classList.add("expanded");
+      fetch("/api/window/notch-expand", { method: "POST" }).catch(() => {});
+    });
+
+    let expandTimer = null, collapseTimer = null;
+    islandEl.addEventListener("mouseenter", () => {
+      if (!islandEl.classList.contains("notch")) return;
+      if (collapseTimer) clearTimeout(collapseTimer);
+      expandTimer = setTimeout(async () => {
+        islandEl.classList.add("expanded");
+        try { await fetch("/api/window/notch-expand", { method: "POST" }); } catch (e) {}
+      }, 120);
+    });
+
+    islandEl.addEventListener("mouseleave", () => {
+      if (!islandEl.classList.contains("notch")) return;
+      if (expandTimer) clearTimeout(expandTimer);
+      collapseTimer = setTimeout(async () => {
+        islandEl.classList.remove("expanded");
+        try { await fetch("/api/window/notch-collapse", { method: "POST" }); } catch (e) {}
+      }, 400);
+    });
+
+    async function loadClipboardHistory() {
+      try {
+        const list = await fetch("/api/clipboard-history").then(r => r.json());
+        if (!Array.isArray(list)) return;
+        list.forEach(h => {
+          const exists = clipHistory.some(i => i.type === "text" && i.text === h.text && Math.abs((i.time || 0) - (h.time || 0)) < 2000);
+          if (!exists) {
+            addHistoryItem({ type: "text", text: h.text, preview: String(h.text).slice(0, 60), senderName: h.senderName, category: "prompts", time: h.time || Date.now() });
+          }
+        });
+      } catch (e) {}
+    }
+
+    document.getElementById("islandSearch").addEventListener("input", (e) => {
+      const q = e.target.value.toLowerCase();
+      document.querySelectorAll(".island-chip").forEach(chip => {
+        const preview = chip.querySelector(".chip-preview");
+        chip.style.display = (preview && preview.textContent.toLowerCase().includes(q)) ? "" : "none";
+      });
+    });
+
+    function openExpanded(idx) {
+      const item = clipHistory[idx];
+      if (item.type === "text") {
+        navigator.clipboard.writeText(item.text || "").then(() => showToast("Copied to clipboard")).catch(() => showToast(item.preview || "Copied"));
+      }
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.style.display = "block";
+      setTimeout(() => { t.style.display = "none"; }, 2500);
+    }
+
+    async function loadStatus() {
+      try {
+        const ping = await fetch("/api/ping").then(r => r.json());
+        document.getElementById("deviceMeta").textContent = (ping.name || "PC") + " • " + (ping.port || 52520);
+        document.getElementById("statusDot").classList.remove("pulse");
+      } catch (e) {
+        document.getElementById("deviceMeta").textContent = "Offline";
+      }
+    }
+
+    async function checkPendingScreenshots() {
+      try {
+        const list = await fetch("/api/pending-screenshots").then(r => r.json());
+        const card = document.getElementById("screenshotCard");
+        if (list && list.length > 0) {
+          activeScreenshot = list[0];
+          document.getElementById("ssTitle").textContent = "Photo from " + activeScreenshot.senderName;
+          card.classList.add("open");
+        } else {
+          card.classList.remove("open");
+        }
+      } catch (e) {}
+    }
+
+    async function resolveScreenshot(accept) {
+      if (!activeScreenshot) return;
+      const id = activeScreenshot.id;
+      const res = await fetch("/api/pending-screenshots/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, accept }) }).then(r => r.json());
+      document.getElementById("screenshotCard").classList.remove("open");
+      showToast(accept ? "Saved to Downloads!" : "Dismissed");
+      setTimeout(checkPendingScreenshots, 500);
+    }
+
+    // --- Live Terminal Activity Logcat Engine ---
+    let autoScrollLogs = true;
+    let lastLogId = 0;
+    const logcatFilterEl = document.getElementById("logcatFilter");
+    const logcatContentEl = document.getElementById("logcatContent");
+    const logcatCountEl = document.getElementById("logcatCount");
+    const btnAutoScroll = document.getElementById("btnLogcatAutoScroll");
+    const btnClearLogs = document.getElementById("btnLogcatClear");
+
+    btnAutoScroll.onclick = () => {
+      autoScrollLogs = !autoScrollLogs;
+      btnAutoScroll.classList.toggle("active", autoScrollLogs);
+    };
+
+    btnClearLogs.onclick = async () => {
+      try {
+        await fetch("/api/activity-logs/clear", { method: "POST" });
+        logcatContentEl.innerHTML = "";
+        lastLogId = 0;
+        updateLogCount();
+      } catch (e) {}
+    };
+
+    logcatFilterEl.addEventListener("input", () => {
+      filterLogLines();
+    });
+
+    function filterLogLines() {
+      const q = (logcatFilterEl.value || "").toLowerCase().trim();
+      const lines = logcatContentEl.querySelectorAll(".logcat-line");
+      lines.forEach(l => {
+        l.style.display = (!q || l.textContent.toLowerCase().includes(q)) ? "" : "none";
+      });
+      updateLogCount();
+    }
+
+    function updateLogCount() {
+      const all = logcatContentEl.querySelectorAll(".logcat-line").length;
+      logcatCountEl.textContent = all + " line" + (all === 1 ? "" : "s");
+    }
+
+    async function pollActivityLogs() {
+      if (isNotchMode) return;
+      try {
+        const logs = await fetch("/api/activity-logs?since=" + lastLogId).then(r => r.json());
+        if (Array.isArray(logs) && logs.length > 0) {
+          const q = (logcatFilterEl.value || "").toLowerCase().trim();
+          logs.forEach(item => {
+            if (item.id > lastLogId) lastLogId = item.id;
+            const line = document.createElement("div");
+            line.className = "logcat-line log-" + (item.level || "info");
+            if (item.text.includes("Sent") || item.text.includes("Accepted") || item.text.includes("saved to")) {
+              line.className = "logcat-line log-success";
+            } else if (item.text.includes("Failed") || item.text.includes("Exception") || item.text.includes("Rejected")) {
+              line.className = "logcat-line log-error";
+            } else if (item.text.includes("Timeout") || item.text.includes("warn")) {
+              line.className = "logcat-line log-warn";
+            }
+            line.innerHTML = "<span class=\"logcat-time\">[" + escapeHtml(item.time) + "]</span><span class=\"logcat-text\">" + escapeHtml(item.text) + "</span>";
+            if (q && !line.textContent.toLowerCase().includes(q)) {
+              line.style.display = "none";
+            }
+            logcatContentEl.appendChild(line);
+          });
+          while (logcatContentEl.children.length > 300) {
+            logcatContentEl.removeChild(logcatContentEl.firstChild);
+          }
+          updateLogCount();
+          if (autoScrollLogs) {
+            logcatContentEl.scrollTop = logcatContentEl.scrollHeight;
+          }
+        }
+      } catch (e) {}
+    }
+
+    pollActivityLogs();
+    setInterval(pollActivityLogs, 1200);
+
+    loadHistory();
+    checkPendingScreenshots();
+    loadClipboardHistory();
+    loadStatus();
+    checkMediaStatus();
+    setInterval(checkPendingScreenshots, 1500);
+    setInterval(loadClipboardHistory, 2000);
+    setInterval(loadStatus, 3000);
+    setInterval(checkMediaStatus, 2000);
+
+    // Media controller client logic
+    let lastMediaPlaying = false;
+    async function checkMediaStatus() {
+      try {
+        const m = await fetch("/api/media").then(r => r.json());
+        const card = document.getElementById("mediaIslandCard");
+        // ONLY show card if actual media is playing or active
+        if (m && m.hasMedia && m.title && (m.playing || m.status === "Playing" || m.status === "Paused")) {
+          card.style.display = "flex";
+          document.getElementById("mediaTitle").textContent = m.title;
+          document.getElementById("mediaArtist").textContent = m.artist || m.app || "Windows Media";
+          document.getElementById("btnMediaPlay").textContent = m.playing ? "⏸" : "▶";
+          lastMediaPlaying = m.playing;
+        } else {
+          card.style.display = "none";
+        }
+      } catch (e) {}
+    }
+
+    async function controlMedia(action) {
+      try {
+        const res = await fetch("/api/media/control", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action })
+        }).then(r => r.json());
+        if (res && res.media) {
+          document.getElementById("btnMediaPlay").textContent = res.media.playing ? "⏸" : "▶";
+        }
+        setTimeout(checkMediaStatus, 300);
+      } catch (e) {
+        showToast("Media command failed");
+      }
+    }
+  </script>
+</body>
+</html>

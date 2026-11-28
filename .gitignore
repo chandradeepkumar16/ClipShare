@@ -1,0 +1,31 @@
+# Node dependencies
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Android build artifacts
+.gradle/
+build/
+app/build/
+*.apk
+*.aab
+*.ap_
+output.json
+
+# Local configuration & secrets
+local.properties
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# OS / Temporary files
+*.log
+*.tmp
+.cache/
+
+# Executables / Archives (releases belong in GitHub Releases)
+ClipShare.exe
+ClipShare-Windows.zip
+ClipShare-Android.apk
