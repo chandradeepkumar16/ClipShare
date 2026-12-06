@@ -1226,7 +1226,7 @@ $script:hoverExpandTimer.Add_Tick({
 })
 
 $script:collapseDelayTimer = New-Object System.Windows.Threading.DispatcherTimer
-$script:collapseDelayTimer.Interval = [TimeSpan]::FromMilliseconds(280)
+$script:collapseDelayTimer.Interval = [TimeSpan]::FromMilliseconds(1100)
 $script:collapseDelayTimer.Add_Tick({
     $script:collapseDelayTimer.Stop()
     if ($script:isPinnedOpen -or $script:isMenuOpen -or $script:isDialogOpen -or $script:isDragTargeted -or $script:isEditingInput) { return }

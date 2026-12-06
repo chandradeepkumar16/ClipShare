@@ -1554,10 +1554,11 @@ using System;
 using System.Runtime.InteropServices;
 public class W { [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n); }
 "@
-$all = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
+$targetPid = ${Number.isInteger(mainWindowPid) ? mainWindowPid : 0}
+$all = if ($targetPid -gt 0) { @(Get-Process -Id $targetPid -ErrorAction SilentlyContinue) } else { @(Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match 'ClipShare' }) }
 $found = $null
 foreach ($p in $all) {
-  if ($p.MainWindowTitle -match 'ClipShare') {
+  if ($p -and $p.MainWindowHandle -ne 0) {
     $found = $p.MainWindowHandle
     [W]::ShowWindow($p.MainWindowHandle, 0) | Out-Null # SW_HIDE = 0
   }
@@ -1716,7 +1717,7 @@ app.post('/api/window/minimize', (req, res) => {
   if (notchProc) return res.json({ status: 'notch' });
   const notchScript = path.join(appDir, 'notch.ps1');
   if (!fs.existsSync(notchScript)) return res.status(500).json({ error: 'Notch script missing' });
-  const proc = spawn('powershell', ['-Sta', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', notchScript], {
+  const proc = spawn('powershell', ['-Sta', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', notchScript, '-Force'], {
     detached: false, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
   });
   notchProc = proc;
