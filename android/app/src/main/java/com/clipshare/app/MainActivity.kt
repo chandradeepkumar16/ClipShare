@@ -186,6 +186,7 @@ class MainActivity : ComponentActivity() {
                         peers = peersState,
                         pairing = pairingState,
                         onBecomeAdmin = { pairingAction { PairingManager.becomeAdmin() } },
+                        onRelinquishAdmin = { pairingAction { PairingManager.relinquishAdmin() } },
                         onInvite = { peer -> pairingAction { PairingManager.invite(peer) } },
                         onAcceptInvite = { pairingAction { PairingManager.accept() } },
                         onDeclineInvite = { PairingManager.decline() },
@@ -371,6 +372,7 @@ fun ModernClipScreen(
     peers: List<DevicePeer>,
     pairing: PairingState,
     onBecomeAdmin: () -> Unit,
+    onRelinquishAdmin: () -> Unit,
     onInvite: (DevicePeer) -> Unit,
     onAcceptInvite: () -> Unit,
     onDeclineInvite: () -> Unit,
@@ -676,6 +678,7 @@ fun ModernClipScreen(
                 } else if (pairing.role == "member") {
                     TextButton(onClick = { pairing.adminId?.let(onRevoke) }) { Text("Leave group") }
                 } else {
+                    TextButton(onClick = onRelinquishAdmin) { Text("Remove admin role") }
                     pairing.outgoing.forEach { pending ->
                         Text("${pending.name}: ${pending.code ?: "waiting for approval"}", color = Color.White)
                         if (pending.code != null) TextButton(onClick = { onConfirmInvite(pending.requestId) }) {

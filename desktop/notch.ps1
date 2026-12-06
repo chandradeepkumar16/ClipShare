@@ -1,8 +1,10 @@
 ﻿param(
-    [switch]$Force
+    [switch]$Force,
+    [switch]$Prewarm
 )
 
 $ErrorActionPreference = 'Stop'
+$script:notchStartupWatch = [System.Diagnostics.Stopwatch]::StartNew()
 
 # Ensure single Notch instance across Windows session
 $createdNew = $false
@@ -846,6 +848,19 @@ $xaml = @'
 
 $reader = [System.Xml.XmlReader]::Create([System.IO.StringReader]::new($xaml))
 $win = [System.Windows.Markup.XamlReader]::Load($reader)
+[Console]::Error.WriteLine("[notch] xaml_loaded_ms=$($script:notchStartupWatch.ElapsedMilliseconds)")
+# WebClient captures the current SynchronizationContext when an async request
+# starts. Without a dispatcher context its completion events run on a CLR
+# worker thread, where PowerShell event scriptblocks have no runspace and can
+# terminate the entire notch process (GetContextFromTLS).
+[System.Threading.SynchronizationContext]::SetSynchronizationContext(
+    [System.Windows.Threading.DispatcherSynchronizationContext]::new($win.Dispatcher)
+)
+$win.Dispatcher.Add_UnhandledException({
+    param($sender, $eventArgs)
+    [Console]::Error.WriteLine("[notch] dispatcher_error=$($eventArgs.Exception.ToString())")
+    $eventArgs.Handled = $true
+})
 
 # Look up UI references cleanly
 $notchShell = $win.FindName("NotchShell")
@@ -1226,7 +1241,7 @@ $script:hoverExpandTimer.Add_Tick({
 })
 
 $script:collapseDelayTimer = New-Object System.Windows.Threading.DispatcherTimer
-$script:collapseDelayTimer.Interval = [TimeSpan]::FromMilliseconds(1100)
+$script:collapseDelayTimer.Interval = [TimeSpan]::FromMilliseconds(1800)
 $script:collapseDelayTimer.Add_Tick({
     $script:collapseDelayTimer.Stop()
     if ($script:isPinnedOpen -or $script:isMenuOpen -or $script:isDialogOpen -or $script:isDragTargeted -or $script:isEditingInput) { return }
@@ -1832,6 +1847,16 @@ function Invoke-PickAndSendFolder([string]$targetIp = "", [int]$targetPort = 525
 function Update-NotchFromServerState($state) {
     if (-not $state) { return }
 
+    if ($Prewarm) {
+        $shouldShow = [bool]$state.notchActive
+        if ($shouldShow -ne $script:notchVisible) {
+            $script:notchVisible = $shouldShow
+            $win.IsHitTestVisible = $shouldShow
+            $win.Opacity = if ($shouldShow) { 1 } else { 0 }
+            if ($shouldShow) { Update-NotchWindowPosition }
+        }
+    }
+
     # 1. Peers
     $script:connectedPeers = @($state.peers | Where-Object { $_ -and $_.address })
     Rebuild-DevicesUI $script:connectedPeers
@@ -2204,7 +2229,7 @@ function Restore-Dashboard {
         $wc = New-Object System.Net.WebClient
         $null = $wc.UploadString("$($script:baseUrl)/api/window/restore", "POST", "{}")
     } catch {}
-    $win.Close()
+    if (-not $Prewarm) { $win.Close() }
 }
 
 function Invoke-QuitClipShare {
@@ -2507,8 +2532,25 @@ $win.Add_Closed({
 Select-NotchTab "notch"
 Request-NotchStateRefresh
 
+if ($Prewarm) {
+    $script:notchVisible = $false
+    $win.ShowActivated = $false
+    $win.IsHitTestVisible = $false
+    $win.Opacity = 0
+}
+
 $win.Add_ContentRendered({
+    [Console]::Error.WriteLine("[notch] rendered_ms=$($script:notchStartupWatch.ElapsedMilliseconds)")
     [Console]::Out.WriteLine('CLIPSHARE_NOTCH_READY')
     [Console]::Out.Flush()
 })
-$win.ShowDialog() | Out-Null
+$win.Add_Closing({ [Console]::Error.WriteLine("[notch] closing_ms=$($script:notchStartupWatch.ElapsedMilliseconds)") })
+try {
+    $win.ShowDialog() | Out-Null
+    [Console]::Error.WriteLine("[notch] show_dialog_returned_ms=$($script:notchStartupWatch.ElapsedMilliseconds)")
+} catch {
+    [Console]::Error.WriteLine("[notch] show_dialog_error=$($_.Exception.ToString())")
+    throw
+} finally {
+    [Console]::Error.WriteLine("[notch] process_finally_ms=$($script:notchStartupWatch.ElapsedMilliseconds)")
+}

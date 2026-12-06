@@ -102,6 +102,12 @@ final class PairingManager {
         guard role == "unpaired" else { throw PairingFailure.invalid("Leave the existing group first") }
         role = "admin"; saveLocked(); changedState()
     }
+    func relinquishAdmin() throws {
+        lock.lock(); defer { lock.unlock() }
+        guard role == "admin" else { throw PairingFailure.invalid("This device is not the admin") }
+        guard peers.isEmpty else { throw PairingFailure.invalid("Remove or ask all trusted devices to leave before changing admin") }
+        role = "unpaired"; adminId = nil; saveLocked(); changedState()
+    }
     private func makeURL(_ host: String, _ port: Int, _ path: String) throws -> URL {
         let h = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
         guard let url = URL(string: "http://\(h):\(port)\(path)") else { throw PairingFailure.invalid("Invalid device address") }

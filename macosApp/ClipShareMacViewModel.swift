@@ -364,6 +364,10 @@ final class ClipShareMacViewModel: ObservableObject {
         do { try PairingManager.shared.becomeAdmin() } catch { showToast(error.localizedDescription) }
     }
 
+    func relinquishAdmin() {
+        do { try PairingManager.shared.relinquishAdmin() } catch { showToast(error.localizedDescription) }
+    }
+
     func invite(_ peer: DevicePeer) {
         Task { do { try await PairingManager.shared.invite(peer) } catch { showToast(error.localizedDescription) } }
     }

@@ -68,6 +68,14 @@ class PairingManager {
     this.save();
   }
 
+  relinquishAdmin() {
+    if (this.role !== 'admin') throw new Error('This device is not the admin');
+    if (this.peers.size > 0) throw new Error('Remove or ask all trusted devices to leave before changing admin');
+    this.role = 'unpaired';
+    this.adminId = null;
+    this.save();
+  }
+
   isTrusted(id) {
     return this.peers.has(id) && (this.role === 'admin' || id === this.adminId);
   }

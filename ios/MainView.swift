@@ -382,6 +382,7 @@ struct MainView: View {
                 } else if vm.pairingState.role == "member", let admin = vm.pairingState.adminId {
                     Button("Leave group") { vm.revokePair(admin) }
                 } else {
+                    Button("Remove admin role") { vm.relinquishAdmin() }
                     ForEach(vm.pairingState.outgoing, id: \.requestId) { item in
                         Text("\(item.name): \(item.code ?? "Waiting for approval")")
                             .foregroundStyle(.white)

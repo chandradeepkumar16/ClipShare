@@ -100,6 +100,11 @@ object PairingManager {
         check(role == "unpaired") { "Leave the current group first" }
         role = "admin"; persist()
     }
+    @Synchronized fun relinquishAdmin() {
+        check(role == "admin") { "This device is not the admin" }
+        check(peers.isEmpty()) { "Remove or ask all trusted devices to leave before changing admin" }
+        role = "unpaired"; adminId = null; persist()
+    }
     @Synchronized fun isTrusted(id: String) = peers.containsKey(id) && (role == "admin" || id == adminId)
     @Synchronized fun trustedPeers(candidates: List<DevicePeer>) = candidates.filter { isTrusted(it.id) }
     @Synchronized fun peerForHost(host: String): PairingPeer? = peers.values.firstOrNull { it.host == host && isTrusted(it.id) }

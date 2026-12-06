@@ -119,6 +119,8 @@
   .island.notch .island-search, .island.notch .island-tabs, .island.notch .island-body, .island.notch .island-bottom-bar, .island.notch .island-meta, .island.notch .desktop-only { display: none; }
   .island.notch #btnMinimize { background: rgba(255,255,255,0.12); border: none; color: #f5f5f7; padding: 4px 10px; font-size: 11px; border-radius: 999px; font-weight: 500; }
   .island.notch #btnMinimize:hover { background: rgba(255,255,255,0.22); }
+  .island.notch .island-actions { display:flex; }
+  .island.notch:not(.expanded) #btnMinimize { display:block; }
 
   /* Expanded Notch on Hover / Click */
   .island.notch.expanded {
@@ -546,40 +548,51 @@
         body.innerHTML = "";
         const panel = document.createElement("div");
         panel.className = "device-row";
-        panel.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;";
+        panel.style.cssText = "display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px 16px;align-items:center;";
         const title = document.createElement("strong");
+        title.style.cssText = "min-width:0;";
         title.textContent = pairingState.role === "admin" ? "Admin device" : pairingState.role === "member" ? "Connected to admin" : "Private sync is off";
         panel.appendChild(title);
-        const action = (label, route, payload) => {
+        const action = (label, route, payload, parent = panel) => {
           const button = document.createElement("button");
           button.className = "btn btn-ghost";
           button.textContent = label;
           button.onclick = () => pairAction(route, payload);
-          panel.appendChild(button);
+          parent.appendChild(button);
+        };
+        const detail = message => {
+          const info = document.createElement("div");
+          info.style.cssText = "grid-column:1 / -1;line-height:1.45;overflow-wrap:anywhere;";
+          info.textContent = message;
+          panel.appendChild(info);
+        };
+        const actions = () => {
+          const row = document.createElement("div");
+          row.style.cssText = "grid-column:1 / -1;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;";
+          panel.appendChild(row);
+          return row;
         };
         if (pairingState.role === "unpaired") {
-          action("Make this device admin", "/api/pair/admin", {});
+          if (!pairingState.incoming) action("Make this device admin", "/api/pair/admin", {});
           if (pairingState.incoming) {
-            const info = document.createElement("span");
-            info.textContent = pairingState.incoming.code
+            detail(pairingState.incoming.code
               ? "Compare code " + pairingState.incoming.code + " with the admin device. Waiting for confirmation."
-              : pairingState.incoming.adminName + " wants to join this device to its private sync group. Trust it?";
-            panel.appendChild(info);
+              : pairingState.incoming.adminName + " wants to join this device to its private sync group. Trust it?");
             if (!pairingState.incoming.code) {
-              action("Trust and show code", "/api/pair/respond", { accept: true });
-              action("Decline", "/api/pair/respond", { accept: false });
+              const row = actions();
+              action("Decline", "/api/pair/respond", { accept: false }, row);
+              action("Trust and show code", "/api/pair/respond", { accept: true }, row);
             }
           }
         } else if (pairingState.role === "member") {
           action("Leave group", "/api/pair/revoke", { peerId: pairingState.adminId });
         } else {
+          action("Remove admin role", "/api/pair/relinquish-admin", {});
           for (const pending of pairingState.outgoing || []) {
-            const info = document.createElement("span");
-            info.textContent = pending.code
+            detail(pending.code
               ? pending.peerName + " code: " + pending.code + ". Check it matches the other device."
-              : "Waiting for " + pending.peerName + " to accept...";
-            panel.appendChild(info);
-            if (pending.code) action("Codes match — connect", "/api/pair/confirm", { requestId: pending.requestId });
+              : "Waiting for " + pending.peerName + " to accept...");
+            if (pending.code) action("Codes match — connect", "/api/pair/confirm", { requestId: pending.requestId }, actions());
           }
         }
         body.appendChild(panel);
@@ -828,6 +841,10 @@
 
     btnMinimize.onclick = async (e) => {
       e.stopPropagation();
+      if (isNotchMode) {
+        try { await fetch("/api/window/restore", { method: "POST" }); } catch (err) {}
+        return;
+      }
       btnMinimize.disabled = true;
       try {
         const response = await fetch("/api/window/minimize", { method: "POST" });
@@ -850,8 +867,9 @@
       fetch("/api/window/notch-expand", { method: "POST" }).catch(() => {});
     });
 
-    let expandTimer = null, collapseTimer = null;
+    let expandTimer = null, collapseTimer = null, pointerInside = false, interactionLocked = false;
     islandEl.addEventListener("mouseenter", () => {
+      pointerInside = true;
       if (!islandEl.classList.contains("notch")) return;
       if (collapseTimer) clearTimeout(collapseTimer);
       expandTimer = setTimeout(async () => {
@@ -861,12 +879,21 @@
     });
 
     islandEl.addEventListener("mouseleave", () => {
+      pointerInside = false;
       if (!islandEl.classList.contains("notch")) return;
       if (expandTimer) clearTimeout(expandTimer);
       collapseTimer = setTimeout(async () => {
+        if (pointerInside || interactionLocked || islandEl.matches(":focus-within")) return;
         islandEl.classList.remove("expanded");
         try { await fetch("/api/window/notch-collapse", { method: "POST" }); } catch (e) {}
       }, 400);
+    });
+    islandEl.addEventListener("focusin", () => { interactionLocked = true; if (collapseTimer) clearTimeout(collapseTimer); });
+    islandEl.addEventListener("focusout", () => {
+      setTimeout(() => {
+        interactionLocked = islandEl.matches(":focus-within");
+        if (!interactionLocked && !pointerInside) islandEl.dispatchEvent(new Event("mouseleave"));
+      }, 80);
     });
 
     async function loadClipboardHistory() {

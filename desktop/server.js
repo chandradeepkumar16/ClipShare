@@ -153,10 +153,16 @@ function logActivity(text, level = 'info') {
 const origLog = console.log;
 const origError = console.error;
 const origWarn = console.warn;
+const diagnosticLogFile = process.env.CLIPSHARE_LOG_FILE;
+function writeDiagnosticLog(message) {
+  if (!diagnosticLogFile) return;
+  try { fs.appendFileSync(diagnosticLogFile, `${new Date().toISOString()} ${message}\n`); } catch (_) {}
+}
 console.log = function(...args) {
   try {
     const msg = args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a)).join(' ');
     logActivity(msg, 'info');
+    writeDiagnosticLog(msg);
   } catch (e) {}
   origLog.apply(console, args);
 };
@@ -164,6 +170,7 @@ console.error = function(...args) {
   try {
     const msg = args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a)).join(' ');
     logActivity(msg, 'error');
+    writeDiagnosticLog(`ERROR ${msg}`);
   } catch (e) {}
   origError.apply(console, args);
 };
@@ -171,6 +178,7 @@ console.warn = function(...args) {
   try {
     const msg = args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a)).join(' ');
     logActivity(msg, 'warn');
+    writeDiagnosticLog(`WARN ${msg}`);
   } catch (e) {}
   origWarn.apply(console, args);
 };
@@ -187,7 +195,7 @@ app.use(express.json({ limit: '10mb' }));
 function isLocalRequest(req) {
   return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
 }
-const LOCAL_PAIR_ROUTES = new Set(['/api/pair/state', '/api/pair/admin', '/api/pair/invite',
+const LOCAL_PAIR_ROUTES = new Set(['/api/pair/state', '/api/pair/admin', '/api/pair/relinquish-admin', '/api/pair/invite',
   '/api/pair/respond', '/api/pair/confirm']);
 const REMOTE_ROUTES = new Set(['/api/devices', '/api/ring', '/api/clipboard', '/api/upload',
   '/api/upload-screenshot', '/api/media', '/api/media/control', '/api/screen-frame',
@@ -208,6 +216,10 @@ app.use('/api', (req, res, next) => {
 app.get('/api/pair/state', (req, res) => res.json(pairing.snapshot()));
 app.post('/api/pair/admin', (req, res) => {
   try { pairing.becomeAdmin(); res.json(pairing.snapshot()); }
+  catch (error) { res.status(409).json({ error: error.message }); }
+});
+app.post('/api/pair/relinquish-admin', (req, res) => {
+  try { pairing.relinquishAdmin(); res.json(pairing.snapshot()); }
   catch (error) { res.status(409).json({ error: error.message }); }
 });
 app.post('/api/pair/invite', async (req, res) => {
@@ -1616,11 +1628,11 @@ function spawnNotchWindow(compact) {
   const edgePath = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
   const altEdge = 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe';
   const exe = fs.existsSync(edgePath) ? edgePath : (fs.existsSync(altEdge) ? altEdge : 'msedge');
-  const args = ['--app=' + url, '--user-data-dir=' + userDataDir, '--window-size=' + w + ',' + h, '--window-position=9999,6'];
+  const args = ['--no-first-run', '--disable-features=msEdgeSidebarV2', '--app=' + url, '--user-data-dir=' + userDataDir, '--window-size=' + w + ',' + h, '--window-position=9999,6'];
   const child = spawn(exe, args, { detached: false, stdio: 'ignore', windowsHide: false });
   notchProcess = child;
   setTimeout(() => {
-    const script = "Add-Type -AssemblyName System.Windows.Forms\nAdd-Type @\"\nusing System;\nusing System.Runtime.InteropServices;\npublic class W { [DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f); [DllImport(\"user32.dll\")] public static extern int SetWindowLong(IntPtr h, int n, int v); [DllImport(\"user32.dll\")] public static extern int GetWindowLong(IntPtr h, int n); }\n\"@\n$all = Get-Process msedge | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object StartTime -Descending\n$target = $all | Select-Object -First 1\nif ($target) {\n  $hh = $target.MainWindowHandle\n  [W]::SetWindowLong($hh, -16, ([W]::GetWindowLong($hh, -16) -band -bnot 0x00CF0000)) | Out-Null\n  [W]::SetWindowPos($hh, [IntPtr]-1, ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width - " + w + ")/2, 6, " + w + ", " + h + ", 0x0050) | Out-Null\n}\n";
+    const script = "Add-Type -AssemblyName System.Windows.Forms\nAdd-Type @\"\nusing System;\nusing System.Runtime.InteropServices;\npublic class W { [DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f); [DllImport(\"user32.dll\")] public static extern int SetWindowLong(IntPtr h, int n, int v); [DllImport(\"user32.dll\")] public static extern int GetWindowLong(IntPtr h, int n); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int n); }\n\"@\n$targetPid = " + child.pid + "\n$target = Get-Process -Id $targetPid -ErrorAction SilentlyContinue\nif ($target -and $target.MainWindowHandle -ne 0) {\n  $hh = $target.MainWindowHandle\n  [W]::SetWindowLong($hh, -16, ([W]::GetWindowLong($hh, -16) -band -bnot 0x00CF0000)) | Out-Null\n  [W]::SetWindowPos($hh, [IntPtr]-1, ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width - " + w + ")/2, 0, " + w + ", " + h + ", 0x0060) | Out-Null\n  [W]::ShowWindow($hh, 5) | Out-Null\n}\n";
     const tmpPath = path.join(os.tmpdir(), 'clipshare_notch_style.ps1');
     try { fs.writeFileSync(tmpPath, script, 'utf8'); } catch (e) {}
     exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000, windowsHide: true }, () => {});
@@ -1712,19 +1724,22 @@ app.post('/api/window/notch-collapse', (req, res) => {
 });
 
 let notchProc = null;
+let notchLaunchPromise = null;
 
-app.post('/api/window/minimize', (req, res) => {
-  if (notchProc) return res.json({ status: 'notch' });
+function ensureNotchReady() {
+  if (notchProc && notchProc.exitCode === null && !notchProc.killed && !notchLaunchPromise) return Promise.resolve();
+  if (notchLaunchPromise) return notchLaunchPromise;
   const notchScript = path.join(appDir, 'notch.ps1');
-  if (!fs.existsSync(notchScript)) return res.status(500).json({ error: 'Notch script missing' });
-  const proc = spawn('powershell', ['-Sta', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', notchScript, '-Force'], {
+  if (!fs.existsSync(notchScript)) return Promise.reject(new Error('Notch script missing'));
+  const proc = spawn('powershell', ['-Sta', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', notchScript, '-Force', '-Prewarm'], {
     detached: false, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
   });
   notchProc = proc;
+  const launch = new Promise((resolve, reject) => {
   let ready = false;
   let output = '';
   let errorOutput = '';
-  const timer = setTimeout(() => fail('Notch window did not become ready within 8 seconds'), 8000);
+  const timer = setTimeout(() => fail('Notch window did not become ready within 30 seconds'), 30000);
   const fail = reason => {
     if (ready) return;
     ready = true;
@@ -1732,21 +1747,23 @@ app.post('/api/window/minimize', (req, res) => {
     if (notchProc === proc) notchProc = null;
     try { proc.kill(); } catch (error) {}
     console.error(`[notch] launch failed: ${reason} ${errorOutput.trim().slice(0, 800)}`);
-    if (!res.headersSent) res.status(500).json({ error: reason, details: errorOutput.trim().slice(0, 500) });
+    reject(new Error(reason));
   };
   proc.stdout.on('data', chunk => {
     output += String(chunk);
     if (output.includes('CLIPSHARE_NOTCH_READY') && !ready) {
       ready = true;
       clearTimeout(timer);
-      notchActive = true;
-      minimizeMainWindow();
-      console.log('[notch] window ready');
-      res.json({ status: 'notch' });
+      console.log('[notch] window prewarmed');
+      resolve();
     }
     if (output.length > 2000) output = output.slice(-2000);
   });
-  proc.stderr.on('data', chunk => { errorOutput += String(chunk).slice(0, 1000); });
+  proc.stderr.on('data', chunk => {
+    errorOutput += String(chunk);
+    for (const line of String(chunk).split(/\r?\n/)) if (line.trim()) console.log(line.trim());
+    if (errorOutput.length > 4000) errorOutput = errorOutput.slice(-4000);
+  });
   proc.on('error', error => fail(error.message));
   proc.on('exit', code => {
     if (!ready) fail(`Notch process exited (${code})`);
@@ -1754,8 +1771,24 @@ app.post('/api/window/minimize', (req, res) => {
       notchProc = null;
       if (notchActive) restoreMainWindow();
       notchActive = false;
+      console.error(`[notch] window exited code=${code} ${errorOutput.trim().slice(-1200)}`);
     }
   });
+  });
+  notchLaunchPromise = launch;
+  launch.finally(() => { if (notchLaunchPromise === launch) notchLaunchPromise = null; }).catch(() => {});
+  return launch;
+}
+
+app.post('/api/window/minimize', async (req, res) => {
+  try {
+    await ensureNotchReady();
+    notchActive = true;
+    minimizeMainWindow();
+    res.json({ status: 'notch' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
 });
 
 app.post('/api/window/restore', (req, res) => {
@@ -2480,6 +2513,7 @@ udpInputServer.bind(PORT, '0.0.0.0', () => {
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`🚀 ClipShare Native Window launched on http://127.0.0.1:${PORT}`);
   launchNativeAppWindow();
+  ensureNotchReady().catch(error => console.error(`[notch] prewarm failed: ${error.message}`));
   startBonjourDiscovery();
   startClipboardMonitor();
   console.log('[discovery] manager initialized; mDNS active, subnet fallback every 120s');

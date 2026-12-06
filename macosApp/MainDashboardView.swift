@@ -577,6 +577,8 @@ struct MainDashboardView: View {
                     Spacer()
                     if vm.pairingState.role == "unpaired" {
                         Button("Make this device admin") { vm.becomeAdmin() }
+                    } else if vm.pairingState.role == "admin" {
+                        Button("Remove admin role") { vm.relinquishAdmin() }
                     } else if vm.pairingState.role == "member", let admin = vm.pairingState.adminId {
                         Button("Leave group") { vm.revokePair(admin) }
                     }
