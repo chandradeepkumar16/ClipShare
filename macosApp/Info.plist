@@ -23,7 +23,7 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>ClipShare uses Apple Events to inspect and control media playback in Music and Spotify.</string>
+	<string>ClipShare uses Apple Events to detect and control media playback in Music, Spotify, and supported web browsers.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_clipshare._tcp</string>

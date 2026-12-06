@@ -321,6 +321,7 @@ class ScreenMirrorActivity : Activity() {
                 try {
                     val url = URL("http://$peerHost:$peerPort/api/screen-frame")
                     val conn = url.openConnection() as HttpURLConnection
+                    PairingManager.signHost(peerHost, "GET", "/api/screen-frame")?.forEach { (key, value) -> conn.setRequestProperty(key, value) }
                     conn.connectTimeout = 1500
                     conn.readTimeout = 1500
                     if (conn.responseCode == 200) {
@@ -436,7 +437,7 @@ class ScreenMirrorActivity : Activity() {
         val sock = udpSocket; val addr = peerAddress
         if (sock != null && addr != null) {
             CoroutineScope(Dispatchers.IO).launch {
-                try { val b = cmd.toByteArray(Charsets.UTF_8); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {}
+                try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(Charsets.UTF_8); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {}
             }
             return
         }
@@ -447,6 +448,7 @@ class ScreenMirrorActivity : Activity() {
                     val conn = url.openConnection() as HttpURLConnection
                     conn.requestMethod = "POST"
                     conn.setRequestProperty("Content-Type", "application/json")
+                    PairingManager.signHost(peerHost, "POST", "/api/input")?.forEach { (key, value) -> conn.setRequestProperty(key, value) }
                     conn.doOutput = true
                     conn.connectTimeout = 500
                     conn.readTimeout = 500
@@ -464,7 +466,7 @@ class ScreenMirrorActivity : Activity() {
         val sock = udpSocket; val addr = peerAddress
         if (sock != null && addr != null) {
             CoroutineScope(Dispatchers.IO).launch {
-                try { val b = cmd.toByteArray(Charsets.UTF_8); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {}
+                try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(Charsets.UTF_8); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {}
             }
             return
         }
@@ -475,6 +477,7 @@ class ScreenMirrorActivity : Activity() {
                     val conn = url.openConnection() as HttpURLConnection
                     conn.requestMethod = "POST"
                     conn.setRequestProperty("Content-Type", "application/json")
+                    PairingManager.signHost(peerHost, "POST", "/api/input")?.forEach { (key, value) -> conn.setRequestProperty(key, value) }
                     conn.doOutput = true
                     val json = """{"type":"$type","x":$x,"y":$y}"""
                     conn.outputStream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
@@ -489,7 +492,7 @@ class ScreenMirrorActivity : Activity() {
         val cmd = when (type) { "move" -> "move $dx $dy"; "click" -> "click $button"; "mdown" -> "mdown $button"; "mup" -> "mup $button"; "scroll" -> "scroll ${dy * 120}"; else -> "" }
         if (cmd.isEmpty()) return
         val sock = udpSocket; val addr = peerAddress
-        if (sock != null && addr != null) { CoroutineScope(Dispatchers.IO).launch { try { val b = cmd.toByteArray(); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {} } }
+        if (sock != null && addr != null) { CoroutineScope(Dispatchers.IO).launch { try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {} } }
     }
 
     override fun onResume() {

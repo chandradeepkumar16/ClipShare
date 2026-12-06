@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -105,9 +106,10 @@ class DesktopEngine {
 
     val peers = mutableStateMapOf<String, DevicePeer>()
     var lastClip = ""
+    private var serverEngine: io.ktor.server.engine.ApplicationEngine? = null
 
     fun startServer(onClipReceived: (String, String) -> Unit) {
-        embeddedServer(Netty, port = port, host = "0.0.0.0") {
+        serverEngine = embeddedServer(Netty, port = port, host = "0.0.0.0") {
             install(io.ktor.server.plugins.contentnegotiation.ContentNegotiation) {
                 json(Json { ignoreUnknownKeys = true })
             }
@@ -128,9 +130,14 @@ class DesktopEngine {
                     call.respond(ClipboardResponse("received", payload.text.length))
                 }
             }
-        }.start(wait = false)
+        }.also { it.start(wait = false) }
 
         startSubnetSweep()
+    }
+
+    fun stopServer() {
+        try { serverEngine?.stop(200, 500) } catch (_: Exception) {}
+        try { httpClient.close() } catch (_: Exception) {}
     }
 
     fun readClipboard(): String {
@@ -225,6 +232,9 @@ fun main() = application {
     val engine = remember { DesktopEngine() }
     var textInput by remember { mutableStateOf("") }
     var statusText by remember { mutableStateOf("ClipShare Desktop Ready") }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var showUninstallConfirm by remember { mutableStateOf(false) }
+    var alsoRemoveDownloads by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         engine.startServer { sender, text ->
@@ -259,7 +269,13 @@ fun main() = application {
                             Spacer(modifier = Modifier.width(10.dp))
                             Text("ClipShare Desktop", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Color.White)
                         }
-                        Text("${engine.deviceName} • Port ${engine.port}", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${engine.deviceName} • Port ${engine.port}", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            IconButton(onClick = { showSettingsDialog = true }) {
+                                Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Color(0xFF94A3B8))
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(20.dp))
@@ -392,5 +408,77 @@ fun main() = application {
                 }
             }
         }
+    }
+
+    if (showSettingsDialog) {
+        AlertDialog(
+            onDismissRequest = { showSettingsDialog = false },
+            title = { Text("Settings › General") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Device: ${engine.deviceName}")
+                    Text("Device ID: ${engine.deviceId}", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                    Text("Server Port: ${engine.port}")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("Uninstall ClipShare", fontWeight = FontWeight.Bold, color = Color(0xFFEF4444))
+                    Text(
+                        "Stops background services, startup entries, installed files, and ClipShare configuration.",
+                        fontSize = 12.sp,
+                        color = Color(0xFF94A3B8)
+                    )
+                    Button(
+                        onClick = {
+                            alsoRemoveDownloads = false
+                            showSettingsDialog = false
+                            showUninstallConfirm = true
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                    ) {
+                        Text("Uninstall ClipShare...")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSettingsDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showUninstallConfirm) {
+        AlertDialog(
+            onDismissRequest = { showUninstallConfirm = false },
+            title = { Text("Confirm Uninstall ClipShare") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("ClipShare will close and launch the platform uninstaller to remove installed files, background services, startup entries, and preferences.")
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { alsoRemoveDownloads = !alsoRemoveDownloads }) {
+                        Checkbox(checked = alsoRemoveDownloads, onCheckedChange = { alsoRemoveDownloads = it })
+                        Text("Also remove Downloads/ClipShare (personal files stay safe)", fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showUninstallConfirm = false
+                        val res = ClipShareDesktopUninstaller.launchPlatformUninstaller(alsoRemoveDownloads) {
+                            engine.stopServer()
+                            exitApplication()
+                        }
+                        if (res.isFailure) {
+                            statusText = "Failed to launch uninstaller: ${res.exceptionOrNull()?.message}"
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                ) {
+                    Text("Quit & Uninstall")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUninstallConfirm = false }) { Text("Cancel") }
+            }
+        )
     }
 }

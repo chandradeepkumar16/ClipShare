@@ -18,7 +18,9 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
     var onIncomingFileSaved: ((FileTransferRecord) -> Void)?
     var onIncomingFileFailed: ((String, String) -> Void)?
     var onIncomingScreenshot: ((PendingScreenshot) -> Void)?
+    var onIncomingTransferProgress: ((_ id: UUID, _ title: String, _ senderName: String, _ received: Int64, _ total: Int64, _ finished: Bool) -> Void)?
     var onRingRequested: (() -> Void)?
+    var onMediaSessionsUpdated: (() -> Void)?
     var getActivePeers: (() -> [DevicePeer])?
     var onPortChanged: ((UInt16) -> Void)?
 
@@ -48,6 +50,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
     func start(deviceId: String, deviceName: String) {
         self.deviceId = deviceId
         self.deviceName = deviceName
+        PairingManager.shared.configure(deviceId: deviceId, deviceName: deviceName, port: Int(port))
         startTCPServer(attemptPort: preferredPort)
     }
 
@@ -85,6 +88,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                 switch state {
                 case .ready:
                     self.port = attemptPort
+                    PairingManager.shared.configure(deviceId: self.deviceId, deviceName: self.deviceName, port: Int(attemptPort))
                     ActivityLogger.shared.log("ClipShare HTTP server listening on port \(attemptPort)", level: .success)
                     DispatchQueue.main.async {
                         self.onPortChanged?(attemptPort)
@@ -145,7 +149,8 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
 
     private func receiveUDP(_ conn: NWConnection) {
         conn.receiveMessage { [weak self] data, _, _, error in
-            if let data, let cmd = String(data: data, encoding: .utf8) {
+            if let data, let packet = String(data: data, encoding: .utf8),
+               let cmd = PairingManager.shared.verifyUDP(packet) {
                 MacMediaAndInputService.shared.handleInputCommand(cmd)
             }
             if error == nil {
@@ -159,11 +164,15 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
     // MARK: - HTTP Connection & Parsing
 
     private final class ConnectionBuffer {
+        let transferProgressId = UUID()
         var data = Data()
         var headersParsed = false
         var hasRouted = false
+        var reportedIncomingProgress = false
+        var lastProgressEmit = Date.distantPast
         var method = ""
         var path = ""
+        var queryParams: [String: String] = [:]
         var headers: [String: String] = [:]
         var bodyStart = 0
         var isChunked = false
@@ -207,7 +216,16 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
 
                     state.method = String(parts[0]).uppercased()
                     let rawPath = String(parts[1])
-                    state.path = rawPath.split(separator: "?").first.map(String.init) ?? rawPath
+                    if let comps = URLComponents(string: rawPath) {
+                        state.path = comps.path.isEmpty ? rawPath : comps.path
+                        var q: [String: String] = [:]
+                        for item in comps.queryItems ?? [] {
+                            q[item.name] = item.value ?? ""
+                        }
+                        state.queryParams = q
+                    } else {
+                        state.path = rawPath.split(separator: "?").first.map(String.init) ?? rawPath
+                    }
 
                     var hdrs: [String: String] = [:]
                     for line in lines.dropFirst() {
@@ -230,11 +248,34 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             }
 
             if state.headersParsed && !state.hasRouted {
+                if state.method == "POST"
+                    && (state.path == "/api/upload" || state.path == "/api/upload-screenshot")
+                    && !state.isChunked
+                    && state.contentLength > 65_536 {
+                    let receivedBytes = Int64(max(0, state.data.count - state.bodyStart))
+                    let totalBytes = Int64(state.contentLength)
+                    let isFinished = receivedBytes >= totalBytes
+                    let now = Date()
+                    if !state.reportedIncomingProgress || isFinished || now.timeIntervalSince(state.lastProgressEmit) >= 0.08 {
+                        state.reportedIncomingProgress = true
+                        state.lastProgressEmit = now
+                        let hdrName = state.headers["x-clipshare-file-name"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let hdrSender = state.headers["x-clipshare-sender-name"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let title = (hdrName?.isEmpty == false ? hdrName : nil)
+                            ?? (state.path == "/api/upload-screenshot" ? "Incoming Screenshot" : "Incoming File")
+                        let sender = (hdrSender?.isEmpty == false ? hdrSender : nil) ?? "Network Peer"
+                        let tid = state.transferProgressId
+                        DispatchQueue.main.async {
+                            self.onIncomingTransferProgress?(tid, title, sender, min(receivedBytes, totalBytes), totalBytes, isFinished)
+                        }
+                    }
+                }
+
                 if state.isChunked {
                     let rawBody = state.data.subdata(in: state.bodyStart..<state.data.count)
                     if let decoded = self.decodeChunkedBodyIfComplete(rawBody) {
                         state.hasRouted = true
-                        self.routeRequest(method: state.method, path: state.path, headers: state.headers, body: decoded, connection: connection)
+                        self.routeRequest(method: state.method, path: state.path, queryParams: state.queryParams, headers: state.headers, body: decoded, connection: connection)
                         return
                     }
                 } else if state.data.count >= state.bodyStart + state.contentLength {
@@ -242,12 +283,19 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                     let body = state.contentLength > 0
                         ? state.data.subdata(in: state.bodyStart..<(state.bodyStart + state.contentLength))
                         : Data()
-                    self.routeRequest(method: state.method, path: state.path, headers: state.headers, body: body, connection: connection)
+                    self.routeRequest(method: state.method, path: state.path, queryParams: state.queryParams, headers: state.headers, body: body, connection: connection)
                     return
                 }
             }
 
             if isComplete || error != nil {
+                if state.reportedIncomingProgress && !state.hasRouted {
+                    let tid = state.transferProgressId
+                    let totalBytes = Int64(max(1, state.contentLength))
+                    DispatchQueue.main.async {
+                        self.onIncomingTransferProgress?(tid, "Receiving File", "Network Peer", totalBytes, totalBytes, true)
+                    }
+                }
                 connection.cancel()
                 return
             }
@@ -282,8 +330,47 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
 
     // MARK: - HTTP Router
 
-    private func routeRequest(method: String, path: String, headers: [String: String], body: Data, connection: NWConnection) {
+    private func remoteHost(_ connection: NWConnection) -> String {
+        if case .hostPort(let host, _) = connection.endpoint { return String(describing: host).replacingOccurrences(of: "::ffff:", with: "") }
+        return ""
+    }
+
+    private func routeRequest(method: String, path: String, queryParams: [String: String], headers: [String: String], body: Data, connection: NWConnection) {
+        if method == "OPTIONS" {
+            sendCORSPreflight(connection: connection)
+            return
+        }
+        let pairingRoute = path == "/api/pair/request" || path == "/api/pair/accept" || path == "/api/pair/finalize"
+        if path != "/api/ping" && !pairingRoute && !PairingManager.shared.verify(headers, method: method, path: path) {
+            sendJSON(["status": "error", "error": "pairing_required"], statusCode: 403, connection: connection)
+            return
+        }
         switch (method, path) {
+        case ("POST", "/api/pair/request"):
+            do {
+                let json = try JSONSerialization.jsonObject(with: body) as? [String: Any] ?? [:]
+                try PairingManager.shared.receiveRequest(json, host: remoteHost(connection))
+                sendJSON(["status": "pending_user_approval"], connection: connection)
+            } catch { sendJSON(["error": error.localizedDescription], statusCode: 409, connection: connection) }
+
+        case ("POST", "/api/pair/accept"):
+            do {
+                let json = try JSONSerialization.jsonObject(with: body) as? [String: Any] ?? [:]
+                try PairingManager.shared.receiveAccept(json, host: remoteHost(connection))
+                sendJSON(["status": "awaiting_code_confirmation"], connection: connection)
+            } catch { sendJSON(["error": error.localizedDescription], statusCode: 409, connection: connection) }
+
+        case ("POST", "/api/pair/finalize"):
+            do {
+                let json = try JSONSerialization.jsonObject(with: body) as? [String: Any] ?? [:]
+                try PairingManager.shared.finalize(json["requestId"] as? String ?? "", headers: headers)
+                sendJSON(["status": "paired"], connection: connection)
+            } catch { sendJSON(["error": error.localizedDescription], statusCode: 403, connection: connection) }
+
+        case ("POST", "/api/pair/revoke"):
+            PairingManager.shared.receiveRevoke(headers["x-clipshare-id"] ?? "")
+            sendJSON(["status": "revoked"], connection: connection)
+
         case ("GET", "/api/ping"):
             sendJSON([
                 "status": "ok",
@@ -295,7 +382,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             ], connection: connection)
 
         case ("GET", "/api/devices"):
-            let peers = (getActivePeers?() ?? []).map {
+            let peers = PairingManager.shared.trustedPeers(getActivePeers?() ?? []).map {
                 [
                     "id": $0.id,
                     "name": $0.name,
@@ -309,23 +396,44 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
 
         case ("POST", "/api/clipboard"):
             if let payload = try? JSONDecoder().decode(ClipboardPayload.self, from: body) {
+                guard payload.senderId == headers["x-clipshare-id"] else {
+                    sendJSON(["error": "sender_mismatch"], statusCode: 403, connection: connection)
+                    return
+                }
                 if !payload.senderId.isEmpty && payload.senderId == deviceId {
                     ActivityLogger.shared.log("Ignored self-originated clipboard event (senderId=\(payload.senderId))", level: .info)
                     sendJSON(["status": "received", "ignored": "self", "bytes": payload.text.utf8.count], connection: connection)
                     return
                 }
-                DispatchQueue.main.async {
+                var applied = false
+                var ignoredAsEcho = false
+                DispatchQueue.main.sync {
                     if self.shouldIgnoreIncomingClipboard?(payload) == true {
                         ActivityLogger.shared.log("Ignored echoed self-originated clipboard event from \(payload.senderName) (\(payload.text.count) chars)", level: .info)
+                        ignoredAsEcho = true
                         return
                     }
                     let pb = NSPasteboard.general
                     pb.clearContents()
-                    pb.setString(payload.text, forType: .string)
-                    self.onIncomingClipboard?(payload)
-                    ActivityLogger.shared.log("Copied clipboard from \(payload.senderName) (senderId=\(payload.senderId), \(payload.text.count) chars)", level: .success)
+                    applied = pb.setString(payload.text, forType: .string)
+                        && pb.string(forType: .string) == payload.text
+                    if applied {
+                        self.onIncomingClipboard?(payload)
+                        ActivityLogger.shared.log("Copied clipboard from \(payload.senderName) (senderId=\(payload.senderId), \(payload.text.utf8.count) bytes)", level: .success)
+                    }
                 }
-                sendJSON(["status": "received", "bytes": payload.text.utf8.count], connection: connection)
+                if applied || ignoredAsEcho {
+                    if applied && PairingManager.shared.snapshot().role == "admin" {
+                        let targets = PairingManager.shared.trustedPeers(getActivePeers?() ?? []).filter { $0.id != payload.senderId }
+                        for peer in targets { Task { _ = await self.sendClipboardText(payload.text, to: peer) } }
+                    }
+                    var result: [String: Any] = ["status": "received", "bytes": payload.text.utf8.count]
+                    if ignoredAsEcho { result["ignored"] = "echo" }
+                    sendJSON(result, connection: connection)
+                } else {
+                    ActivityLogger.shared.log("Clipboard apply failed for sender \(payload.senderName) (senderId=\(payload.senderId))", level: .error)
+                    sendJSON(["status": "error", "error": "clipboard_write_failed"], statusCode: 500, connection: connection)
+                }
             } else {
                 sendJSON(["status": "error"], statusCode: 400, connection: connection)
             }
@@ -338,6 +446,14 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             let headerTransferId = headers["x-clipshare-transfer-id"]?.trimmingCharacters(in: .whitespacesAndNewlines)
             let transferId = (headerTransferId?.isEmpty == false ? headerTransferId : nil)
                 ?? (formTransferId?.isEmpty == false ? formTransferId : nil)
+
+            let formSenderName = parts.first(where: { $0.name == "senderName" })
+                .flatMap { String(data: $0.data, encoding: .utf8) }?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let headerSenderName = headers["x-clipshare-sender-name"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedSenderName = (formSenderName?.isEmpty == false ? formSenderName : nil)
+                ?? (headerSenderName?.isEmpty == false ? headerSenderName : nil)
+                ?? "Network Peer"
 
             switch TransferDeduplicationService.shared.tryAcquire(transferId: transferId) {
             case .alreadyProcessing:
@@ -398,7 +514,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                             id: UUID(),
                             fileName: destURL.lastPathComponent,
                             direction: .received,
-                            peerName: "Network Peer",
+                            peerName: resolvedSenderName,
                             localPath: destURL.path,
                             kind: validated.kind,
                             mimeType: validated.mimeType,
@@ -437,7 +553,13 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
 
         case ("POST", "/api/upload-screenshot"):
             let parts = parseMultipart(contentType: headers["content-type"] ?? "", body: body)
-            let senderName = parts.first(where: { $0.name == "senderName" }).flatMap { String(data: $0.data, encoding: .utf8) } ?? "Device"
+            let headerSender = headers["x-clipshare-sender-name"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let formSender = parts.first(where: { $0.name == "senderName" })
+                .flatMap { String(data: $0.data, encoding: .utf8) }?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let senderName = (formSender?.isEmpty == false ? formSender : nil)
+                ?? (headerSender?.isEmpty == false ? headerSender : nil)
+                ?? "Device"
             let contentHash = parts.first(where: { $0.name == "contentHash" }).flatMap { String(data: $0.data, encoding: .utf8) } ?? ""
             let formTransferId = parts.first(where: { $0.name == "transferId" })
                 .flatMap { String(data: $0.data, encoding: .utf8) }?
@@ -493,32 +615,87 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
         case ("GET", "/api/media"):
             Task {
                 let m = await MacMediaAndInputService.shared.getMediaState()
-                self.sendJSON([
-                    "hasMedia": m.hasMedia,
-                    "playing": m.playing,
-                    "status": m.status,
-                    "title": m.title,
-                    "artist": m.artist,
-                    "app": m.app
-                ], connection: connection)
+                self.sendJSON(self.mediaStatePayload(m), connection: connection)
             }
 
         case ("POST", "/api/media/control"):
             let jsonObj = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
             let action = jsonObj["action"] as? String ?? ""
+            let sessionId = jsonObj["sessionId"] as? String
+            let value = (jsonObj["value"] as? NSNumber)?.doubleValue
+            let position = (jsonObj["position"] as? NSNumber)?.doubleValue
             Task {
-                let updated = await MacMediaAndInputService.shared.controlMedia(action: action)
+                let updated = await MacMediaAndInputService.shared.controlMedia(
+                    action: action,
+                    sessionId: sessionId,
+                    value: value,
+                    position: position
+                )
+                DispatchQueue.main.async {
+                    self.onMediaSessionsUpdated?()
+                }
                 self.sendJSON([
                     "status": "ok",
-                    "media": [
-                        "hasMedia": updated.hasMedia,
-                        "playing": updated.playing,
-                        "status": updated.status,
-                        "title": updated.title,
-                        "artist": updated.artist,
-                        "app": updated.app
-                    ]
+                    "media": self.mediaStatePayload(updated)
                 ], connection: connection)
+            }
+
+        case ("POST", "/api/media/browser-sessions"):
+            struct BrowserSessionPush: Decodable {
+                let clientId: String
+                let browserName: String?
+                let sessions: [MediaSessionItem]?
+            }
+            guard let decoded = try? JSONDecoder().decode(BrowserSessionPush.self, from: body),
+                  !decoded.clientId.isEmpty else {
+                sendJSON(["error": "Invalid browser session payload"], statusCode: 400, connection: connection)
+                return
+            }
+            let pendingCmds = MacMediaAndInputService.shared.updateBrowserSessions(
+                clientId: decoded.clientId,
+                browserName: decoded.browserName ?? "Browser",
+                sessions: decoded.sessions ?? []
+            )
+            DispatchQueue.main.async {
+                self.onMediaSessionsUpdated?()
+            }
+            sendJSON([
+                "ok": true,
+                "commands": pendingCmds
+            ], connection: connection)
+
+        case ("GET", "/api/media/browser-commands"):
+            let clientId = queryParams["clientId"] ?? ""
+            guard !clientId.isEmpty else {
+                sendJSON(["commands": []], connection: connection)
+                return
+            }
+            let rawWait = Int(queryParams["waitMs"] ?? "15000") ?? 15000
+            let waitMs = min(max(rawWait, 500), 20_000)
+            let waiterId = UUID()
+            let stateLock = NSLock()
+            var finished = false
+            let timer = DispatchSource.makeTimerSource(queue: serverQueue)
+
+            let finishWith: ([[String: Any]]) -> Void = { cmds in
+                stateLock.lock()
+                let already = finished
+                if !already { finished = true }
+                stateLock.unlock()
+                guard !already else { return }
+                timer.cancel()
+                MacMediaAndInputService.shared.cancelCommandWaiter(clientId: clientId, waiterId: waiterId)
+                self.sendJSON(["commands": cmds], connection: connection)
+            }
+
+            timer.schedule(deadline: .now() + .milliseconds(waitMs))
+            timer.setEventHandler {
+                finishWith([])
+            }
+            timer.resume()
+
+            MacMediaAndInputService.shared.registerCommandWaiter(clientId: clientId, waiterId: waiterId) { cmds in
+                finishWith(cmds)
             }
 
         case ("GET", "/api/screen-frame"):
@@ -579,6 +756,72 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
 
     // MARK: - HTTP Response Helpers
 
+    private func mediaStatePayload(_ m: MediaState) -> [String: Any] {
+        let serializedSessions: [[String: Any]] = m.sessions.map { s in
+            [
+                "sessionId": s.sessionId,
+                "sourceType": s.sourceType,
+                "browserOrApp": s.browserOrApp,
+                "siteName": s.siteName,
+                "title": s.title,
+                "artist": s.artist,
+                "status": s.status,
+                "playing": s.playing,
+                "buffering": s.buffering,
+                "currentTime": s.currentTime,
+                "duration": s.duration,
+                "volume": s.volume,
+                "muted": s.muted,
+                "artworkUrl": s.artworkUrl,
+                "tabUrl": s.tabUrl,
+                "isActiveTab": s.isActiveTab,
+                "canSeek": s.canSeek,
+                "canControlVolume": s.canControlVolume,
+                "canNextPrev": s.canNextPrev,
+                "updatedAtMs": s.updatedAtMs
+            ]
+        }
+        return [
+            "hasMedia": m.hasMedia,
+            "playing": m.playing,
+            "buffering": m.buffering,
+            "status": m.status,
+            "title": m.title,
+            "artist": m.artist,
+            "app": m.app,
+            "siteName": m.siteName,
+            "sessionId": m.sessionId,
+            "sourceType": m.sourceType,
+            "currentTime": m.currentTime,
+            "duration": m.duration,
+            "volume": m.volume,
+            "muted": m.muted,
+            "artworkUrl": m.artworkUrl,
+            "tabUrl": m.tabUrl,
+            "canSeek": m.canSeek,
+            "canControlVolume": m.canControlVolume,
+            "canNextPrev": m.canNextPrev,
+            "extensionConnected": m.extensionConnected,
+            "sessions": serializedSessions
+        ]
+    }
+
+    private func sendCORSPreflight(connection: NWConnection) {
+        let headers = [
+            "HTTP/1.1 204 No Content",
+            "Access-Control-Allow-Origin: *",
+            "Access-Control-Allow-Methods: GET, POST, OPTIONS",
+            "Access-Control-Allow-Headers: Content-Type",
+            "Access-Control-Max-Age: 86400",
+            "Connection: close",
+            "",
+            ""
+        ].joined(separator: "\r\n")
+        connection.send(content: Data(headers.utf8), completion: .contentProcessed { _ in
+            connection.cancel()
+        })
+    }
+
     private func sendJSON(_ object: [String: Any], statusCode: Int = 200, connection: NWConnection) {
         let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8)
         sendBinary(data, contentType: "application/json", statusCode: statusCode, connection: connection)
@@ -604,6 +847,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             "HTTP/1.1 \(statusCode) \(statusText)",
             "Content-Type: \(contentType)",
             "Content-Length: \(data.count)",
+            "Access-Control-Allow-Origin: *",
             "Cache-Control: no-cache, no-store, must-revalidate",
             "Connection: close",
             "",
@@ -721,6 +965,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let payload = ClipboardPayload(text: text, senderId: deviceId, senderName: deviceName)
         req.httpBody = try? JSONEncoder().encode(payload)
+        guard PairingManager.shared.authorize(&req, peerId: peer.id) else { return false }
 
         do {
             let (data, response) = try await quickSession.data(for: req)
@@ -736,6 +981,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
         guard let url = URL(string: "http://\(peer.host):\(peer.port)/api/ring") else { return false }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        guard PairingManager.shared.authorize(&req, peerId: peer.id) else { return false }
         do {
             let (_, response) = try await quickSession.data(for: req)
             return (response as? HTTPURLResponse)?.statusCode == 200
@@ -765,6 +1011,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             defer { try? outHandle.close() }
 
             var header = "--\(boundary)\r\nContent-Disposition: form-data; name=\"transferId\"\r\n\r\n\(transferId)\r\n"
+            header += "--\(boundary)\r\nContent-Disposition: form-data; name=\"senderName\"\r\n\r\n\(deviceName)\r\n"
             header += "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(staged.fileName)\"\r\nContent-Type: \(staged.mimeType)\r\n\r\n"
             let footer = "\r\n--\(boundary)--\r\n"
 
@@ -786,9 +1033,12 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
         req.httpMethod = "POST"
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         req.setValue(transferId, forHTTPHeaderField: "X-ClipShare-Transfer-Id")
+        req.setValue(deviceName, forHTTPHeaderField: "X-ClipShare-Sender-Name")
+        req.setValue(staged.fileName, forHTTPHeaderField: "X-ClipShare-File-Name")
         if totalBytes > 0 {
             req.setValue("\(totalBytes)", forHTTPHeaderField: "Content-Length")
         }
+        guard PairingManager.shared.authorize(&req, peerId: peer.id) else { return (false, "Device is not paired") }
 
         return await withCheckedContinuation { continuation in
             let task = uploadSession.uploadTask(with: req, fromFile: multipartURL) { data, response, error in
@@ -853,6 +1103,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             req.setValue(transferId, forHTTPHeaderField: "X-ClipShare-Transfer-Id")
             req.setValue("\(body.count)", forHTTPHeaderField: "Content-Length")
             req.httpBody = body
+            guard PairingManager.shared.authorize(&req, peerId: peer.id) else { continue }
             _ = try? await quickSession.data(for: req)
         }
     }

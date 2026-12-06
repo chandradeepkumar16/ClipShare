@@ -24,6 +24,7 @@
 		1115 /* FilePreviewAndExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1217 /* FilePreviewAndExport.swift */; };
 		1116 /* UploadStagingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1218 /* UploadStagingService.swift */; };
 		1117 /* PhotosPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1219 /* PhotosPickerView.swift */; };
+		1118 /* PairingManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1220 /* PairingManager.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -46,6 +47,7 @@
 		1217 /* FilePreviewAndExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilePreviewAndExport.swift; sourceTree = "<group>"; };
 		1218 /* UploadStagingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadStagingService.swift; sourceTree = "<group>"; };
 		1219 /* PhotosPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosPickerView.swift; sourceTree = "<group>"; };
+		1220 /* PairingManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../shared/PairingManager.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -79,6 +81,7 @@
 				1217 /* FilePreviewAndExport.swift */,
 				1218 /* UploadStagingService.swift */,
 				1219 /* PhotosPickerView.swift */,
+				1220 /* PairingManager.swift */,
 				1202 /* Info.plist */,
 				1402 /* Products */,
 			);
@@ -160,6 +163,7 @@
 				1115 /* FilePreviewAndExport.swift in Sources */,
 				1116 /* UploadStagingService.swift in Sources */,
 				1117 /* PhotosPickerView.swift in Sources */,
+				1118 /* PairingManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

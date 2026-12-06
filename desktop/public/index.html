@@ -237,6 +237,7 @@
         <div class="island-meta" id="deviceMeta">Connecting...</div>
 
         <div class="island-actions">
+          <button class="btn btn-ghost" id="btnSettings" onclick="openSettingsModal()">Settings</button>
           <button class="btn btn-ghost" id="btnMinimize">Notch Mode</button>
         </div>
       </div>
@@ -335,6 +336,44 @@
     </div>
   </div>
 
+  <!-- Settings & Uninstall Modal (Settings -> General -> Uninstall ClipShare) -->
+  <div id="settingsModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.72);backdrop-filter:blur(14px);z-index:2200;align-items:center;justify-content:center;">
+    <div style="width:min(460px,92vw);background:#12141a;border:1px solid rgba(255,255,255,0.12);border-radius:20px;padding:22px;box-shadow:0 24px 70px rgba(0,0,0,0.85);">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+        <div>
+          <div style="font-size:16px;font-weight:700;color:#fff;">Settings &rsaquo; General</div>
+          <div style="font-size:12px;color:#86868b;margin-top:2px;">ClipShare PC Companion</div>
+        </div>
+        <button class="btn btn-ghost" onclick="closeSettingsModal()" style="padding:5px 11px;">Close</button>
+      </div>
+
+      <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:12.5px;color:#d1d1d6;line-height:1.55;">
+        <div><strong>Device:</strong> <span id="settingsDeviceName">PC</span></div>
+        <div><strong>Server Port:</strong> 52520 (HTTP &amp; UDP Discovery)</div>
+        <div><strong>Received Files:</strong> Saved to your user Downloads folder</div>
+      </div>
+
+      <div style="background:rgba(255,69,58,0.08);border:1px solid rgba(255,69,58,0.28);border-radius:12px;padding:14px;">
+        <div style="font-size:13.5px;font-weight:600;color:#ff453a;margin-bottom:4px;">Uninstall ClipShare</div>
+        <div style="font-size:12px;color:#a1a1a6;line-height:1.45;margin-bottom:10px;">
+          Stops ClipShare, the Notch overlay, background services, startup entries, registry keys, installed files, and app data.
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#d1d1d6;margin-bottom:12px;cursor:pointer;">
+          <input type="checkbox" id="chkRemoveDownloads" />
+          Also delete received Downloads\ClipShare folder (personal Downloads files stay safe)
+        </label>
+        <div id="uninstallConfirmBox" style="display:none;background:rgba(0,0,0,0.35);border-radius:10px;padding:10px;margin-bottom:10px;font-size:12px;color:#f5f5f7;">
+          Confirm complete removal? ClipShare will close immediately and run its detached system uninstaller.
+          <div style="display:flex;gap:8px;margin-top:10px;justify-content:flex-end;">
+            <button class="btn btn-ghost" onclick="cancelUninstallConfirm()">Cancel</button>
+            <button class="btn" style="background:#ff453a;color:#fff;font-weight:600;" onclick="executeUninstall()">Confirm Uninstall</button>
+          </div>
+        </div>
+        <button id="btnStartUninstall" class="btn" style="background:rgba(255,69,58,0.18);color:#ff6961;border:1px solid rgba(255,69,58,0.4);font-weight:600;" onclick="askUninstallConfirm()">Uninstall ClipShare...</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     let clipHistory = [];
     let activeScreenshot = null;
@@ -382,6 +421,7 @@
     function renderIsland() {
       const body = document.getElementById("islandBody");
       body.innerHTML = "";
+      if (activeTab !== "devices") renderedDevicesSignature = null;
       body.classList.remove("list-view");
       const rf = document.getElementById("photoRefresh");
       const pc = document.getElementById("photoClear");
@@ -434,9 +474,51 @@
       }
     }
 
+    async function refreshPhotos() {
+      try {
+        const response = await fetch("/api/recent-photos", { cache: "no-store" });
+        if (!response.ok) return;
+        const list = await response.json();
+        if (!Array.isArray(list)) return;
+        const body = document.getElementById("islandBody");
+        const currentIds = new Set(list.map(p => String(p.id)));
+        body.querySelectorAll(".island-chip[data-photo-id]").forEach(chip => {
+          if (!currentIds.has(chip.dataset.photoId)) chip.remove();
+        });
+        const empty = body.querySelector(".island-empty");
+        if (list.length && empty) empty.remove();
+        list.forEach(photo => {
+          const id = String(photo.id);
+          if (!body.querySelector('.island-chip[data-photo-id="' + CSS.escape(id) + '"]')) appendPhotoChip(body, photo);
+        });
+        if (!list.length && !body.querySelector(".island-empty")) {
+          const message = document.createElement("div");
+          message.className = "island-empty";
+          message.textContent = "No recent photos received in the last 5 minutes.";
+          body.appendChild(message);
+        }
+        updatePhotoCount(list);
+      } catch (e) {}
+    }
+
+    async function clearPhotos() {
+      const button = document.getElementById("photoClear");
+      if (button) button.disabled = true;
+      try {
+        const response = await fetch("/api/recent-photos/clear", { method: "POST" });
+        if (!response.ok) throw new Error("Photo clear failed");
+        displayedPhotoIds.clear();
+        await renderPhotos();
+        updateCounts();
+        showToast("Photos cleared");
+      } catch (e) { showToast("Could not clear photos"); }
+      finally { if (button) button.disabled = false; }
+    }
+
     function appendPhotoChip(body, p) {
       const chip = document.createElement("div");
       chip.className = "island-chip";
+      chip.dataset.photoId = String(p.id);
       chip.onclick = (e) => { e.stopPropagation(); openPhotoPreview(p.id, p.name); };
       const img = document.createElement("img");
       img.src = "/api/recent-photos/" + p.id + "/preview";
@@ -451,14 +533,78 @@
 
     async function renderDevices() {
       const body = document.getElementById("islandBody");
-      body.innerHTML = "";
       body.classList.add("list-view");
       try {
-        const list = await fetch("/api/devices").then(r => r.json());
+        const response = await fetch("/api/devices", { cache: "no-store" });
+        if (!response.ok) throw new Error("Device service returned " + response.status);
+        const list = await response.json();
+        const pairingState = await fetch("/api/pair/state", { cache: "no-store" }).then(r => r.json());
+        if (!Array.isArray(list)) return;
+        const signature = JSON.stringify({ devices: list.map(d => [d.id, d.name, d.os, d.address, d.port, d.trusted]), pairingState });
+        if (signature === renderedDevicesSignature) return;
+        renderedDevicesSignature = signature;
+        body.innerHTML = "";
+        const panel = document.createElement("div");
+        panel.className = "device-row";
+        panel.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;";
+        const title = document.createElement("strong");
+        title.textContent = pairingState.role === "admin" ? "Admin device" : pairingState.role === "member" ? "Connected to admin" : "Private sync is off";
+        panel.appendChild(title);
+        const action = (label, route, payload) => {
+          const button = document.createElement("button");
+          button.className = "btn btn-ghost";
+          button.textContent = label;
+          button.onclick = () => pairAction(route, payload);
+          panel.appendChild(button);
+        };
+        if (pairingState.role === "unpaired") {
+          action("Make this device admin", "/api/pair/admin", {});
+          if (pairingState.incoming) {
+            const info = document.createElement("span");
+            info.textContent = pairingState.incoming.code
+              ? "Compare code " + pairingState.incoming.code + " with the admin device. Waiting for confirmation."
+              : pairingState.incoming.adminName + " wants to join this device to its private sync group. Trust it?";
+            panel.appendChild(info);
+            if (!pairingState.incoming.code) {
+              action("Trust and show code", "/api/pair/respond", { accept: true });
+              action("Decline", "/api/pair/respond", { accept: false });
+            }
+          }
+        } else if (pairingState.role === "member") {
+          action("Leave group", "/api/pair/revoke", { peerId: pairingState.adminId });
+        } else {
+          for (const pending of pairingState.outgoing || []) {
+            const info = document.createElement("span");
+            info.textContent = pending.code
+              ? pending.peerName + " code: " + pending.code + ". Check it matches the other device."
+              : "Waiting for " + pending.peerName + " to accept...";
+            panel.appendChild(info);
+            if (pending.code) action("Codes match — connect", "/api/pair/confirm", { requestId: pending.requestId });
+          }
+        }
+        body.appendChild(panel);
+        const toolbar = document.createElement("div");
+        toolbar.className = "device-row";
+        toolbar.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;";
+        const ipInput = document.createElement("input");
+        ipInput.type = "text";
+        ipInput.placeholder = "Device IP address";
+        ipInput.setAttribute("aria-label", "Device IP address");
+        ipInput.style.cssText = "flex:1;min-width:170px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.12);border-radius:9px;padding:8px 10px;color:#fff;";
+        const addButton = document.createElement("button");
+        addButton.className = "btn btn-ghost";
+        addButton.textContent = "Add IP";
+        addButton.onclick = () => addDeviceByIp(ipInput, addButton);
+        const scanButton = document.createElement("button");
+        scanButton.className = "btn btn-ghost";
+        scanButton.textContent = "Rescan";
+        scanButton.onclick = () => scanForDevices(scanButton);
+        toolbar.append(ipInput, addButton, scanButton);
+        body.appendChild(toolbar);
         if (!Array.isArray(list) || list.length === 0) {
           const e = document.createElement("div");
           e.className = "island-empty";
-          e.textContent = "No nearby devices found on Wi-Fi.";
+          e.textContent = "No ClipShare devices detected yet. Connect devices to the same local network, then rescan or add an IP address.";
           body.appendChild(e);
           return;
         }
@@ -468,6 +614,22 @@
           row.innerHTML = "<div><div style='font-weight:600;color:#fff;font-size:13px;'>" + escapeHtml(d.name || d.id) + "</div><div style='font-size:11px;color:#86868b;margin-top:2px;'>" + escapeHtml(d.os || "device") + " • " + escapeHtml(d.address) + (d.port && Number(d.port) !== 52520 ? ":" + escapeHtml(d.port) : "") + "</div></div>";
           const actions = document.createElement("div");
           actions.style.cssText = "display:flex;gap:6px;align-items:center;";
+          if (!d.trusted) {
+            const invite = document.createElement("button");
+            invite.className = "btn btn-ghost";
+            invite.textContent = pairingState.role === "admin" ? "Invite" : "Unpaired";
+            invite.disabled = pairingState.role !== "admin";
+            invite.onclick = () => pairAction("/api/pair/invite", { peerId: d.id });
+            actions.appendChild(invite);
+            row.appendChild(actions);
+            body.appendChild(row);
+            return;
+          }
+          const remove = document.createElement("button");
+          remove.className = "btn btn-ghost";
+          remove.textContent = pairingState.role === "admin" ? "Remove" : "Leave";
+          remove.onclick = () => pairAction("/api/pair/revoke", { peerId: d.id });
+          actions.appendChild(remove);
 
           // Send File / PDF / Image button
           const sendFileBtn = document.createElement("button");
@@ -520,7 +682,65 @@
           row.appendChild(actions);
           body.appendChild(row);
         });
-      } catch (e) {}
+      } catch (e) {
+        renderedDevicesSignature = null;
+        body.innerHTML = "";
+        const error = document.createElement("div");
+        error.className = "island-empty";
+        error.textContent = "Could not load devices: " + e.message;
+        const retry = document.createElement("button");
+        retry.className = "btn btn-ghost";
+        retry.textContent = "Retry";
+        retry.onclick = () => renderDevices();
+        error.appendChild(document.createElement("br"));
+        error.appendChild(retry);
+        body.appendChild(error);
+      }
+    }
+    let renderedDevicesSignature = null;
+
+    async function pairAction(route, payload) {
+      try {
+        const response = await fetch(route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Pairing failed");
+        showToast(result.status === "paired" ? "Device paired" : "Pairing updated");
+        renderedDevicesSignature = null;
+        await renderDevices();
+      } catch (error) { showToast(error.message); }
+    }
+
+    async function scanForDevices(button) {
+      if (button) { button.disabled = true; button.textContent = "Scanning..."; }
+      try {
+        const response = await fetch("/api/scan", { method: "POST" });
+        if (!response.ok) throw new Error("Scan request failed");
+        const result = await response.json();
+        showToast(result.status === "scanning" ? "Looking for ClipShare devices on this network" : "Device scan is already running or was run recently");
+        setTimeout(() => { if (activeTab === "devices") renderDevices(); }, 1800);
+      } catch (e) { showToast("Could not start device scan"); }
+      finally { if (button) { button.disabled = false; button.textContent = "Rescan"; } }
+    }
+
+    async function addDeviceByIp(input, button) {
+      const address = (input.value || "").trim();
+      if (!address) { showToast("Enter the other device's IP address"); return; }
+      if (button) { button.disabled = true; button.textContent = "Checking..."; }
+      try {
+        const response = await fetch("/api/devices/add", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ address })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Device probe failed");
+        showToast(result.status === "found" ? "Connected to " + address : "No ClipShare device answered at " + address);
+        input.value = "";
+        for (const delay of [500, 1200, 1800]) {
+          setTimeout(() => { if (activeTab === "devices") renderDevices(); }, delay);
+        }
+      } catch (e) { showToast("Could not add device: " + e.message); }
+      finally { if (button) { button.disabled = false; button.textContent = "Add IP"; } }
     }
 
     let currentPhotoId = null;
@@ -541,6 +761,18 @@
       if (document.getElementById("notchCount")) document.getElementById("notchCount").textContent = clipHistory.length;
       fetch("/api/recent-photos").then(r=>r.json()).then(l => { if (document.getElementById("tabCountPhotos")) document.getElementById("tabCountPhotos").textContent = Array.isArray(l)?l.length:0; }).catch(()=>{});
       fetch("/api/devices").then(r=>r.json()).then(l => { if (document.getElementById("tabCountDevices")) document.getElementById("tabCountDevices").textContent = Array.isArray(l)?l.length:0; }).catch(()=>{});
+    }
+
+    let refreshInProgress = false;
+    async function refreshActiveTab() {
+      if (refreshInProgress || document.hidden) return;
+      refreshInProgress = true;
+      try {
+        if (activeTab === "photos") await refreshPhotos();
+        else if (activeTab === "devices") await renderDevices();
+        else await loadClipboardHistory();
+        updateCounts();
+      } finally { refreshInProgress = false; }
     }
 
     function switchTab(name) {
@@ -567,10 +799,23 @@
       document.querySelectorAll(".island-tab").forEach(t => t.classList.remove("active"));
       tab.classList.add("active");
       activeTab = tab.dataset.tab;
+      document.getElementById("islandSearch").value = "";
       renderIsland();
     };
 
-    document.getElementById("islandClear").onclick = () => { clipHistory = []; saveHistory(); renderIsland(); showToast("History cleared"); };
+    document.getElementById("islandClear").onclick = async () => {
+      const button = document.getElementById("islandClear");
+      button.disabled = true;
+      try {
+        const response = await fetch("/api/clipboard-history/clear", { method: "POST" });
+        if (!response.ok) throw new Error("History clear failed");
+        clipHistory = [];
+        saveHistory();
+        renderIsland();
+        showToast("History cleared");
+      } catch (e) { showToast("Could not clear history"); }
+      finally { button.disabled = false; }
+    };
 
     const btnMinimize = document.getElementById("btnMinimize");
     const islandEl = document.getElementById("mainIsland");
@@ -583,8 +828,17 @@
 
     btnMinimize.onclick = async (e) => {
       e.stopPropagation();
-      showToast("Switched to Dynamic Notch");
-      try { await fetch("/api/window/minimize", { method: "POST" }); } catch (err) {}
+      btnMinimize.disabled = true;
+      try {
+        const response = await fetch("/api/window/minimize", { method: "POST" });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.details || result.error || "Notch launch failed");
+        showToast("Switched to Dynamic Notch");
+      } catch (err) {
+        showToast("Notch could not open: " + err.message);
+      } finally {
+        btnMinimize.disabled = false;
+      }
     };
 
     // Hover-to-expand Notch
@@ -620,9 +874,9 @@
         const list = await fetch("/api/clipboard-history").then(r => r.json());
         if (!Array.isArray(list)) return;
         list.forEach(h => {
-          const exists = clipHistory.some(i => i.type === "text" && i.text === h.text && Math.abs((i.time || 0) - (h.time || 0)) < 2000);
+          const exists = clipHistory.some(i => h.id ? i.id === h.id : (i.type === "text" && i.text === h.text && Math.abs((i.time || 0) - (h.time || 0)) < 2000));
           if (!exists) {
-            addHistoryItem({ type: "text", text: h.text, preview: String(h.text).slice(0, 60), senderName: h.senderName, category: "prompts", time: h.time || Date.now() });
+            addHistoryItem({ id: h.id, type: "text", text: h.text, preview: String(h.text).slice(0, 60), senderName: h.senderName, category: "prompts", time: h.time || Date.now() });
           }
         });
       } catch (e) {}
@@ -686,6 +940,7 @@
     // --- Live Terminal Activity Logcat Engine ---
     let autoScrollLogs = true;
     let lastLogId = 0;
+    let activityLogPollRunning = false;
     const logcatFilterEl = document.getElementById("logcatFilter");
     const logcatContentEl = document.getElementById("logcatContent");
     const logcatCountEl = document.getElementById("logcatCount");
@@ -725,7 +980,8 @@
     }
 
     async function pollActivityLogs() {
-      if (isNotchMode) return;
+      if (isNotchMode || activityLogPollRunning) return;
+      activityLogPollRunning = true;
       try {
         const logs = await fetch("/api/activity-logs?since=" + lastLogId).then(r => r.json());
         if (Array.isArray(logs) && logs.length > 0) {
@@ -755,7 +1011,11 @@
             logcatContentEl.scrollTop = logcatContentEl.scrollHeight;
           }
         }
-      } catch (e) {}
+      } catch (e) {
+        // The next poll retries after a temporary connection failure.
+      } finally {
+        activityLogPollRunning = false;
+      }
     }
 
     pollActivityLogs();
@@ -770,6 +1030,8 @@
     setInterval(loadClipboardHistory, 2000);
     setInterval(loadStatus, 3000);
     setInterval(checkMediaStatus, 2000);
+    updateCounts();
+    setInterval(refreshActiveTab, 2500);
 
     // Media controller client logic
     let lastMediaPlaying = false;
@@ -803,6 +1065,40 @@
         setTimeout(checkMediaStatus, 300);
       } catch (e) {
         showToast("Media command failed");
+      }
+    }
+
+    function openSettingsModal() {
+      const devMeta = document.getElementById("deviceMeta").textContent || "PC";
+      document.getElementById("settingsDeviceName").textContent = devMeta.split(".")[0].trim();
+      document.getElementById("uninstallConfirmBox").style.display = "none";
+      document.getElementById("btnStartUninstall").style.display = "inline-block";
+      document.getElementById("settingsModal").style.display = "flex";
+    }
+    function closeSettingsModal() {
+      document.getElementById("settingsModal").style.display = "none";
+    }
+    function askUninstallConfirm() {
+      document.getElementById("uninstallConfirmBox").style.display = "block";
+      document.getElementById("btnStartUninstall").style.display = "none";
+    }
+    function cancelUninstallConfirm() {
+      document.getElementById("uninstallConfirmBox").style.display = "none";
+      document.getElementById("btnStartUninstall").style.display = "inline-block";
+    }
+    async function executeUninstall() {
+      const removeDownloads = !!document.getElementById("chkRemoveDownloads").checked;
+      try {
+        showToast("Launching ClipShare Uninstaller...");
+        await fetch("/api/app/uninstall", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ removeDownloads })
+        });
+        document.getElementById("uninstallConfirmBox").innerHTML = "<div style='color:#30d158;font-weight:600;'>ClipShare is shutting down and removing all components. You may close this window.</div>";
+        setTimeout(() => { try { window.close(); } catch (e) {} }, 900);
+      } catch (e) {
+        showToast("Could not trigger uninstaller");
       }
     }
   </script>

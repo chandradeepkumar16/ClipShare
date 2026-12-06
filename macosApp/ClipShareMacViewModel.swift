@@ -6,17 +6,50 @@ import SwiftUI
 @MainActor
 final class ClipShareMacViewModel: ObservableObject {
     @Published var peers: [DevicePeer] = []
+    @Published var pairingState = PairingManager.shared.snapshot()
     @Published var clipboardHistory: [ClipboardHistoryItem] = []
     @Published var transferHistory: [FileTransferRecord] = []
     @Published var activeTransfers: [ActiveTransferProgress] = []
     @Published var recentPhotos: [RecentPhotoItem] = []
     @Published var pendingScreenshots: [PendingScreenshot] = []
     @Published var mediaState = MediaState()
+    @Published var mediaArtwork: NSImage?
+    @Published var systemVolume: Float = MacMediaAndInputService.shared.getSystemVolume().volume
+    @Published var volumeControlAvailable: Bool = MacMediaAndInputService.shared.getSystemVolume().available
+    @Published var systemMuted: Bool = MacMediaAndInputService.shared.getSystemMute()
+    @Published var mediaProgressSeconds: Double = 0
     @Published var toastMessage: String?
     @Published var isNotchMode = false
     @Published var downloadFolderPath: String = ""
     @Published var activePort: UInt16 = 52520
 
+    @Published var notchPresentation: NotchPresentationState = .hidden
+    @Published var selectedNotchTab: NotchTab = .notch
+    @Published var notchMetrics: HardwareNotchMetrics = NotchGeometryHelper.metrics()
+    @Published var notchLayout: NotchLayoutSpec = .initial
+    @Published var isNotchHovered = false
+    @Published var isNotchPinnedOpen = false
+    @Published var isNotchTucked = false
+    @Published var isFullScreenContext = false
+    @Published var isNotchHiddenByFullScreen = false
+    @Published var notchDragTargeted = false
+    @Published var notchHasOpenMenu = false
+    @Published var notchShowQuickNote = false
+    @Published var notchShowManualIP = false
+    @Published var notchClipboardPreviewLength = 0
+    @Published var notchActivity: NotchActivityAlert?
+    @Published var notchDroppedURLs: [URL] = []
+
+    @Published var alwaysShowNotch = MacPreferences.shared.alwaysShowNotch {
+        didSet { MacPreferences.shared.alwaysShowNotch = alwaysShowNotch }
+    }
+    @Published var fullScreenNotchBehavior = MacPreferences.shared.fullScreenNotchBehavior {
+        didSet {
+            MacPreferences.shared.fullScreenNotchBehavior = fullScreenNotchBehavior
+            MacNotchWindowController.shared.refreshFullScreenContext()
+            recomputeNotchLayout()
+        }
+    }
     @Published var autoSyncClipboard = MacPreferences.shared.autoSyncClipboard {
         didSet { MacPreferences.shared.autoSyncClipboard = autoSyncClipboard }
     }
@@ -36,7 +69,14 @@ final class ClipShareMacViewModel: ObservableObject {
 
     private var cancellables = Set<AnyCancellable>()
     private var toastTask: Task<Void, Never>?
+    private var notchActivityTask: Task<Void, Never>?
     private var receivedScreenshotHashes = Set<String>()
+    private var musicDistObserver: NSObjectProtocol?
+    private var spotifyDistObserver: NSObjectProtocol?
+    private var volumePollTick = 0
+    private var isScanningRecentPhotos = false
+    private var lastAutoPeekTrackKey = ""
+    private var mediaProgressTimer: Timer?
 
     init() {
         clipboardHistory = HistoryPersistenceStore.shared.loadClipboardHistory()
@@ -50,13 +90,18 @@ final class ClipShareMacViewModel: ObservableObject {
             }
             .store(in: &cancellables)
 
+        NotificationCenter.default.publisher(for: PairingManager.changed)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.pairingState = PairingManager.shared.snapshot() }
+            .store(in: &cancellables)
+
         wireCallbacks()
         startAllServices()
     }
 
     private func wireCallbacks() {
         syncEngine.getActivePeers = { [weak self] in
-            self?.peers ?? []
+            PairingManager.shared.trustedPeers(self?.peers ?? [])
         }
 
         syncEngine.onPortChanged = { [weak self] boundPort in
@@ -77,6 +122,11 @@ final class ClipShareMacViewModel: ObservableObject {
             self.watchers.markIncomingClipboard(payload.text)
             self.addClipboardEntry(text: payload.text, senderName: payload.senderName)
             self.showToast("📋 Clipboard from \(payload.senderName)")
+            self.showNotchActivity(
+                title: "Clipboard Copied",
+                subtitle: "From \(payload.senderName) (\(payload.text.count) chars)",
+                kind: .clipboard
+            )
             MacNotificationService.shared.notify(
                 title: "Clipboard Copied",
                 subtitle: "From \(payload.senderName)",
@@ -89,6 +139,12 @@ final class ClipShareMacViewModel: ObservableObject {
             self.prependTransferRecord(record)
             self.refreshRecentPhotos()
             self.showToast("📥 Saved \(record.fileName)")
+            self.showNotchActivity(
+                title: "Saved \(record.fileName)",
+                subtitle: "From \(record.peerName)",
+                kind: .success,
+                localPath: record.localPath
+            )
             MacNotificationService.shared.notify(
                 title: "File Received",
                 subtitle: record.fileName,
@@ -113,11 +169,53 @@ final class ClipShareMacViewModel: ObservableObject {
             )
             self.prependTransferRecord(failedRecord)
             self.showToast("❌ \(reason)")
+            self.showNotchActivity(
+                title: "Receive Failed",
+                subtitle: "\(name): \(reason)",
+                kind: .error
+            )
             MacNotificationService.shared.notify(
                 title: "File Receive Failed",
                 subtitle: name,
                 body: reason
             )
+        }
+
+        syncEngine.onIncomingTransferProgress = { [weak self] id, title, senderName, received, total, finished in
+            guard let self else { return }
+            if finished {
+                self.activeTransfers.removeAll { $0.id == id }
+                self.recomputeNotchLayout()
+                if self.activeTransfers.isEmpty
+                    && self.notchActivity == nil
+                    && self.notchPresentation == .peek
+                    && !self.isNotchHovered
+                    && !self.isNotchPinnedOpen {
+                    MacNotchWindowController.shared.collapseToRestingState()
+                }
+                return
+            }
+
+            let ratio = total > 0 ? min(Double(received) / Double(total), 1.0) : 0
+            if let idx = self.activeTransfers.firstIndex(where: { $0.id == id }) {
+                self.activeTransfers[idx].bytesTransferred = received
+                self.activeTransfers[idx].totalBytes = total
+                self.activeTransfers[idx].progress = ratio
+            } else {
+                self.activeTransfers.append(
+                    ActiveTransferProgress(
+                        id: id,
+                        fileName: title,
+                        peerName: senderName,
+                        direction: .received,
+                        progress: ratio,
+                        bytesTransferred: received,
+                        totalBytes: total
+                    )
+                )
+                self.presentNotchPeekIfResting()
+                self.recomputeNotchLayout()
+            }
         }
 
         syncEngine.onIncomingScreenshot = { [weak self] pending in
@@ -134,6 +232,11 @@ final class ClipShareMacViewModel: ObservableObject {
                 self.acceptScreenshot(pending, alwaysTrust: false)
             } else {
                 self.pendingScreenshots.append(pending)
+                self.showNotchActivity(
+                    title: "Incoming Screenshot",
+                    subtitle: "From \(pending.senderName)",
+                    kind: .info
+                )
                 MacNotificationService.shared.notify(
                     title: "Incoming Screenshot",
                     subtitle: "From \(pending.senderName)",
@@ -144,10 +247,23 @@ final class ClipShareMacViewModel: ObservableObject {
 
         syncEngine.onRingRequested = { [weak self] in
             self?.showToast("🔔 Ping / Ring from remote device!")
+            self?.showNotchActivity(
+                title: "Ping Received",
+                subtitle: "Nearby ClipShare device pinged this Mac",
+                kind: .info
+            )
             MacNotificationService.shared.notify(
                 title: "ClipShare Ping",
                 body: "A nearby device pinged this Mac."
             )
+        }
+
+        syncEngine.onMediaSessionsUpdated = { [weak self] in
+            guard let self else { return }
+            let merged = MacMediaAndInputService.shared.currentCachedMediaState()
+            Task { @MainActor in
+                await self.applyMediaStateUpdate(merged, allowAutoPeek: true)
+            }
         }
     }
 
@@ -156,6 +272,8 @@ final class ClipShareMacViewModel: ObservableObject {
         syncEngine.start(deviceId: discoveryManager.deviceId, deviceName: discoveryManager.deviceName)
         discoveryManager.start()
         refreshRecentPhotos()
+        registerMediaDistributedObservers()
+        pollMediaImmediate()
 
         watchers.start(
             onClipboardChanged: { [weak self] text in
@@ -177,6 +295,9 @@ final class ClipShareMacViewModel: ObservableObject {
     }
 
     func stopAllServices() {
+        mediaProgressTimer?.invalidate()
+        mediaProgressTimer = nil
+        unregisterMediaDistributedObservers()
         watchers.stop()
         discoveryManager.stop()
         syncEngine.stop()
@@ -234,10 +355,30 @@ final class ClipShareMacViewModel: ObservableObject {
         HistoryPersistenceStore.shared.saveClipboardHistory(clipboardHistory)
     }
 
-    private func deduplicatedPeers() -> [DevicePeer] {
+    func deduplicatedPeers() -> [DevicePeer] {
         var seen = Set<String>()
-        return peers.filter { $0.id != discoveryManager.deviceId && seen.insert($0.id).inserted }
+        return peers.filter { $0.id != discoveryManager.deviceId && PairingManager.shared.isTrusted($0.id) && seen.insert($0.id).inserted }
     }
+
+    func becomeAdmin() {
+        do { try PairingManager.shared.becomeAdmin() } catch { showToast(error.localizedDescription) }
+    }
+
+    func invite(_ peer: DevicePeer) {
+        Task { do { try await PairingManager.shared.invite(peer) } catch { showToast(error.localizedDescription) } }
+    }
+
+    func acceptInvite() {
+        Task { do { try await PairingManager.shared.accept() } catch { showToast(error.localizedDescription) } }
+    }
+
+    func declineInvite() { PairingManager.shared.decline() }
+
+    func confirmInvite(_ requestId: String) {
+        Task { do { try await PairingManager.shared.confirm(requestId) } catch { showToast(error.localizedDescription) } }
+    }
+
+    func revokePair(_ id: String) { Task { await PairingManager.shared.revoke(id) } }
 
     private func autoBroadcastClipboard(_ text: String) {
         let targets = deduplicatedPeers()
@@ -250,11 +391,18 @@ final class ClipShareMacViewModel: ObservableObject {
                 _ = await syncEngine.sendClipboardText(text, to: peer)
             }
         }
+        showNotchActivity(
+            title: "Clipboard Synced",
+            subtitle: "Auto-sent to \(targets.count) device(s)",
+            kind: .clipboard,
+            duration: 2.2
+        )
     }
 
     func sendText(_ text: String, to peer: DevicePeer) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, peer.id != discoveryManager.deviceId else { return }
+        guard !trimmed.isEmpty, peer.id != discoveryManager.deviceId,
+              PairingManager.shared.isTrusted(peer.id) else { return }
         watchers.recordLocalOrigin(text)
         Task {
             let ok = await syncEngine.sendClipboardText(text, to: peer)
@@ -262,9 +410,11 @@ final class ClipShareMacViewModel: ObservableObject {
                 addClipboardEntry(text: text, senderName: "Sent -> \(peer.name)")
                 ActivityLogger.shared.log("Sent clipboard to \(peer.name)", level: .success)
                 showToast("Sent to \(peer.name)!")
+                showNotchActivity(title: "Sent Text", subtitle: "To \(peer.name)", kind: .clipboard)
             } else {
                 ActivityLogger.shared.log("Failed sending clipboard to \(peer.name)", level: .error)
                 showToast("Failed sending to \(peer.name)")
+                showNotchActivity(title: "Send Failed", subtitle: "Could not reach \(peer.name)", kind: .error)
             }
         }
     }
@@ -275,6 +425,7 @@ final class ClipShareMacViewModel: ObservableObject {
         let targets = deduplicatedPeers()
         guard !targets.isEmpty else {
             showToast("No connected devices on Wi-Fi")
+            showNotchActivity(title: "No Devices Found", subtitle: "Connect a device on Wi-Fi first", kind: .error)
             return
         }
         watchers.recordLocalOrigin(text)
@@ -286,106 +437,480 @@ final class ClipShareMacViewModel: ObservableObject {
                     count += 1
                 }
             }
-            showToast(count > 0 ? "Sent to \(count) device(s)!" : "Failed sending to devices")
+            if count > 0 {
+                showToast("Sent to \(count) device(s)!")
+                showNotchActivity(title: "Clipboard Broadcast", subtitle: "Delivered to \(count) device(s)", kind: .clipboard)
+            } else {
+                showToast("Failed sending to devices")
+                showNotchActivity(title: "Broadcast Failed", subtitle: "Devices did not respond", kind: .error)
+            }
         }
     }
 
     // MARK: - File Sending (NSOpenPanel + Drag/Drop + Folders)
 
     func pickAndSendFiles(to peer: DevicePeer, allowFolders: Bool = false) {
+        presentFilePicker(
+            prompt: "Send to \(peer.name)",
+            message: allowFolders
+                ? "Select files or folders to send to \(peer.name)."
+                : "Select images, PDFs, or documents to send to \(peer.name).",
+            allowFolders: allowFolders
+        ) { [weak self] urls in
+            self?.sendURLs(urls, to: peer)
+        }
+    }
+
+    func pickAndSendFilesToAll(allowFolders: Bool = false) {
+        let targets = deduplicatedPeers()
+        guard !targets.isEmpty else {
+            showToast("No connected devices on Wi-Fi")
+            showNotchActivity(title: "No Devices Found", subtitle: "Connect a phone or PC on Wi-Fi first", kind: .error)
+            return
+        }
+        presentFilePicker(
+            prompt: "Broadcast to \(targets.count)",
+            message: "Select files to broadcast to all connected ClipShare devices.",
+            allowFolders: allowFolders
+        ) { [weak self] urls in
+            self?.sendURLsToAll(urls)
+        }
+    }
+
+    private func presentFilePicker(
+        prompt: String,
+        message: String,
+        allowFolders: Bool,
+        onSelect: ([URL]) -> Void
+    ) {
+        notchHasOpenMenu = true
+        defer { notchHasOpenMenu = false }
+        NSApp.activate(ignoringOtherApps: true)
+
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = allowFolders
         panel.allowsMultipleSelection = true
-        panel.prompt = "Send to \(peer.name)"
-        panel.message = allowFolders
-            ? "Select files or folders to send to \(peer.name)."
-            : "Select images, PDFs, or documents to send to \(peer.name)."
+        panel.prompt = prompt
+        panel.message = message
 
         if panel.runModal() == .OK, !panel.urls.isEmpty {
-            sendURLs(panel.urls, to: peer)
+            onSelect(panel.urls)
         }
     }
 
     func sendURLs(_ urls: [URL], to peer: DevicePeer) {
         guard !urls.isEmpty else { return }
         showToast("Preparing files for \(peer.name)...")
+        presentNotchPeekIfResting()
 
         Task {
             let (staged, errors) = await Task.detached(priority: .userInitiated) {
                 MacFileStorageService.shared.stageURLsForUpload(urls)
             }.value
+            defer { staged.forEach { MacFileStorageService.shared.cleanupStaged($0) } }
 
             for err in errors {
                 ActivityLogger.shared.log("Staging error: \(err)", level: .error)
             }
 
-            if staged.isEmpty {
-                showToast(errors.first ?? "No valid files selected.")
+            guard !staged.isEmpty else {
+                let errText = errors.first ?? "No valid files selected."
+                showToast(errText)
+                showNotchActivity(title: "Upload Failed", subtitle: errText, kind: .error)
                 return
             }
 
-            var sentCount = 0
-            for item in staged {
-                defer { MacFileStorageService.shared.cleanupStaged(item) }
-
-                let progressId = UUID()
-                let initialProgress = ActiveTransferProgress(
-                    id: progressId,
-                    fileName: item.fileName,
-                    peerName: peer.name,
-                    direction: .sent,
-                    progress: 0,
-                    bytesTransferred: 0,
-                    totalBytes: item.byteCount
-                )
-                activeTransfers.append(initialProgress)
-
-                let transferId = UUID().uuidString
-                ActivityLogger.shared.log("Sending \"\(item.fileName)\" to \(peer.name) (\(peer.host):\(peer.port), transferId=\(transferId))...")
-
-                let (ok, info) = await syncEngine.sendStagedFile(item, to: peer, transferId: transferId) { [weak self] sent, total in
-                    Task { @MainActor [weak self] in
-                        guard let self,
-                              let idx = self.activeTransfers.firstIndex(where: { $0.id == progressId }) else { return }
-                        self.activeTransfers[idx].bytesTransferred = sent
-                        self.activeTransfers[idx].totalBytes = total
-                        self.activeTransfers[idx].progress = total > 0 ? min(Double(sent) / Double(total), 1.0) : 0
-                    }
-                }
-
-                activeTransfers.removeAll { $0.id == progressId }
-
-                let record = FileTransferRecord(
-                    id: UUID(),
-                    fileName: item.fileName,
-                    direction: .sent,
-                    peerName: peer.name,
-                    localPath: nil,
-                    kind: item.kind,
-                    mimeType: item.mimeType,
-                    byteCount: item.byteCount,
-                    timestamp: Date(),
-                    status: ok ? .completed : .failed,
-                    statusMessage: ok ? "Sent to \(peer.name)" : info
-                )
-                prependTransferRecord(record)
-
-                if ok {
-                    sentCount += 1
-                    ActivityLogger.shared.log("Sent \"\(item.fileName)\" to \(peer.name)", level: .success)
-                } else {
-                    ActivityLogger.shared.log("Failed sending \"\(item.fileName)\" to \(peer.name): \(info)", level: .error)
-                }
-            }
-
+            let sentCount = await transmitStaged(staged, to: peer)
             if sentCount == staged.count {
-                showToast(sentCount == 1 ? "Sent \(staged[0].fileName) to \(peer.name)!" : "Sent \(sentCount) files to \(peer.name)!")
+                let msg = sentCount == 1 ? "Sent \(staged[0].fileName) to \(peer.name)!" : "Sent \(sentCount) files to \(peer.name)!"
+                showToast(msg)
+                showNotchActivity(
+                    title: sentCount == 1 ? "Sent \(staged[0].fileName)" : "Sent \(sentCount) Files",
+                    subtitle: "To \(peer.name)",
+                    kind: .success
+                )
             } else if sentCount > 0 {
                 showToast("Sent \(sentCount)/\(staged.count) files to \(peer.name)")
+                showNotchActivity(title: "Partial Send", subtitle: "\(sentCount)/\(staged.count) to \(peer.name)", kind: .error)
             } else {
                 showToast("Failed sending to \(peer.name)")
+                showNotchActivity(title: "Send Failed", subtitle: "Could not reach \(peer.name)", kind: .error)
             }
+        }
+    }
+
+    func sendURLsToAll(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let targets = deduplicatedPeers()
+        guard !targets.isEmpty else {
+            showToast("No connected devices on Wi-Fi")
+            showNotchActivity(title: "No Devices Found", subtitle: "Connect a device on Wi-Fi first", kind: .error)
+            return
+        }
+
+        showToast("Broadcasting \(urls.count) item(s) to \(targets.count) device(s)...")
+        presentNotchPeekIfResting()
+
+        Task {
+            let (staged, errors) = await Task.detached(priority: .userInitiated) {
+                MacFileStorageService.shared.stageURLsForUpload(urls)
+            }.value
+            defer { staged.forEach { MacFileStorageService.shared.cleanupStaged($0) } }
+
+            for err in errors {
+                ActivityLogger.shared.log("Staging error: \(err)", level: .error)
+            }
+
+            guard !staged.isEmpty else {
+                let errText = errors.first ?? "No valid files selected."
+                showToast(errText)
+                showNotchActivity(title: "Broadcast Failed", subtitle: errText, kind: .error)
+                return
+            }
+
+            var reachedPeers = 0
+            for peer in targets {
+                if await transmitStaged(staged, to: peer) > 0 {
+                    reachedPeers += 1
+                }
+            }
+
+            if reachedPeers > 0 {
+                showToast("Sent \(staged.count) file(s) to \(reachedPeers) device(s)!")
+                showNotchActivity(
+                    title: "Broadcast Complete",
+                    subtitle: "\(staged.count) item(s) -> \(reachedPeers) device(s)",
+                    kind: .success
+                )
+            } else {
+                showToast("Failed sending to any connected device")
+                showNotchActivity(title: "Broadcast Failed", subtitle: "Check Wi-Fi connection", kind: .error)
+            }
+        }
+    }
+
+    private func transmitStaged(_ staged: [StagedMacUpload], to peer: DevicePeer) async -> Int {
+        var sentCount = 0
+        for item in staged {
+            let progressId = UUID()
+            let initialProgress = ActiveTransferProgress(
+                id: progressId,
+                fileName: item.fileName,
+                peerName: peer.name,
+                direction: .sent,
+                progress: 0,
+                bytesTransferred: 0,
+                totalBytes: item.byteCount
+            )
+            activeTransfers.append(initialProgress)
+
+            let transferId = UUID().uuidString
+            ActivityLogger.shared.log("Sending \"\(item.fileName)\" to \(peer.name) (\(peer.host):\(peer.port), transferId=\(transferId))...")
+
+            let (ok, info) = await syncEngine.sendStagedFile(item, to: peer, transferId: transferId) { [weak self] sent, total in
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          let idx = self.activeTransfers.firstIndex(where: { $0.id == progressId }) else { return }
+                    self.activeTransfers[idx].bytesTransferred = sent
+                    self.activeTransfers[idx].totalBytes = total
+                    self.activeTransfers[idx].progress = total > 0 ? min(Double(sent) / Double(total), 1.0) : 0
+                }
+            }
+
+            activeTransfers.removeAll { $0.id == progressId }
+
+            let record = FileTransferRecord(
+                id: UUID(),
+                fileName: item.fileName,
+                direction: .sent,
+                peerName: peer.name,
+                localPath: nil,
+                kind: item.kind,
+                mimeType: item.mimeType,
+                byteCount: item.byteCount,
+                timestamp: Date(),
+                status: ok ? .completed : .failed,
+                statusMessage: ok ? "Sent to \(peer.name)" : info
+            )
+            prependTransferRecord(record)
+
+            if ok {
+                sentCount += 1
+                ActivityLogger.shared.log("Sent \"\(item.fileName)\" to \(peer.name)", level: .success)
+            } else {
+                ActivityLogger.shared.log("Failed sending \"\(item.fileName)\" to \(peer.name): \(info)", level: .error)
+            }
+        }
+        return sentCount
+    }
+
+    // MARK: - Notch Actions, Dynamic Layout, Drag & Drop, Media & Hardware Volume
+
+    func recomputeNotchLayout(animated: Bool = true) {
+        let isStealth = isFullScreenContext && fullScreenNotchBehavior == .autoAdapt
+        let next = NotchLayoutEngine.compute(
+            presentation: notchPresentation,
+            metrics: notchMetrics,
+            tab: selectedNotchTab,
+            activeTransfers: activeTransfers,
+            pendingScreenshotsCount: pendingScreenshots.count,
+            transferHistoryCount: transferHistory.count,
+            droppedURLsCount: notchDroppedURLs.count,
+            peersCount: deduplicatedPeers().count,
+            activity: notchActivity,
+            clipboardPreviewLength: notchClipboardPreviewLength,
+            showQuickNoteInput: notchShowQuickNote,
+            showManualIPInput: notchShowManualIP,
+            fullScreenStealthActive: isStealth
+        )
+        guard next != notchLayout else { return }
+        if animated {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.84, blendDuration: 0.08)) {
+                notchLayout = next
+            }
+        } else {
+            notchLayout = next
+        }
+    }
+
+    func enterNotchMode() {
+        MacNotchWindowController.shared.enterNotchMode()
+    }
+
+    func restoreFromNotchMode() {
+        MacNotchWindowController.shared.restoreDashboard()
+    }
+
+    func syncClipboardFromNotch() {
+        let text = readMacClipboard()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            showToast("Mac clipboard is empty")
+            showNotchActivity(title: "Clipboard Empty", subtitle: "Copy text on Mac first", kind: .info)
+            return
+        }
+        let targets = deduplicatedPeers()
+        guard !targets.isEmpty else {
+            showToast("No connected devices on Wi-Fi")
+            showNotchActivity(title: "No Devices Found", subtitle: "Paste copied locally; no peers online", kind: .error)
+            return
+        }
+        broadcastText(text)
+        showNotchActivity(
+            title: "Syncing Clipboard",
+            subtitle: "Sending \(text.count) chars to \(targets.count) device(s)",
+            kind: .clipboard
+        )
+    }
+
+    func handleNotchDroppedURLs(_ urls: [URL]) {
+        let valid = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !valid.isEmpty else { return }
+
+        let targets = deduplicatedPeers()
+        if targets.count == 1, let onlyPeer = targets.first {
+            notchDroppedURLs = []
+            sendURLs(valid, to: onlyPeer)
+            MacNotchWindowController.shared.expandInteractive(tab: .tray, pin: false)
+        } else {
+            notchDroppedURLs = valid
+            MacNotchWindowController.shared.expandInteractive(tab: .tray, pin: true)
+            if targets.isEmpty {
+                showNotchActivity(title: "Staged \(valid.count) item(s)", subtitle: "Connect a device to deliver", kind: .info)
+            }
+        }
+    }
+
+    func sendNotchDroppedURLs(to peer: DevicePeer?) {
+        let queued = notchDroppedURLs
+        guard !queued.isEmpty else { return }
+        notchDroppedURLs = []
+        if let peer {
+            sendURLs(queued, to: peer)
+        } else {
+            sendURLsToAll(queued)
+        }
+    }
+
+    func showNotchActivity(
+        title: String,
+        subtitle: String,
+        kind: NotchActivityAlert.Kind,
+        localPath: String? = nil,
+        duration: TimeInterval = 3.2
+    ) {
+        notchActivityTask?.cancel()
+        let alert = NotchActivityAlert(
+            title: title,
+            subtitle: subtitle,
+            kind: kind,
+            localPath: localPath
+        )
+        let shouldPeek = (alwaysShowNotch || isNotchMode)
+            && !isNotchHiddenByFullScreen
+            && notchPresentation == .collapsed
+            && !isNotchTucked
+
+        withAnimation(.spring(response: 0.33, dampingFraction: 0.84, blendDuration: 0.08)) {
+            notchActivity = alert
+            if shouldPeek {
+                notchPresentation = .peek
+            }
+        }
+        recomputeNotchLayout()
+
+        notchActivityTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                self.notchActivity = nil
+            }
+            self.recomputeNotchLayout()
+            if self.notchPresentation == .peek
+                && !self.isNotchHovered
+                && !self.isNotchPinnedOpen
+                && self.activeTransfers.isEmpty
+                && self.pendingScreenshots.isEmpty {
+                MacNotchWindowController.shared.collapseToRestingState()
+            }
+        }
+    }
+
+    private func presentNotchPeekIfResting() {
+        guard (alwaysShowNotch || isNotchMode),
+              !isNotchHiddenByFullScreen,
+              notchPresentation == .collapsed,
+              !isNotchTucked else { return }
+        withAnimation(.spring(response: 0.33, dampingFraction: 0.84, blendDuration: 0.08)) {
+            notchPresentation = .peek
+        }
+        recomputeNotchLayout()
+    }
+
+    func refreshSystemVolume() {
+        let vol = MacMediaAndInputService.shared.getSystemVolume()
+        systemVolume = vol.volume
+        volumeControlAvailable = vol.available
+        systemMuted = MacMediaAndInputService.shared.getSystemMute()
+    }
+
+    func setHardwareVolume(_ value: Float) {
+        let clamped = min(max(value, 0.0), 1.0)
+        systemVolume = clamped
+        systemMuted = clamped <= 0.005
+        MacMediaAndInputService.shared.setSystemVolume(clamped)
+    }
+
+    var effectiveDisplayVolume: Float {
+        if mediaState.hasMedia && mediaState.sourceType == "extension" {
+            return Float(min(max(mediaState.volume, 0), 1))
+        }
+        return systemVolume
+    }
+
+    var effectiveIsMuted: Bool {
+        if mediaState.hasMedia && mediaState.sourceType == "extension" {
+            return mediaState.muted
+        }
+        return systemMuted
+    }
+
+    func setEffectiveMediaVolume(_ value: Float) {
+        let clamped = min(max(value, 0), 1)
+        if mediaState.hasMedia && mediaState.sourceType == "extension" {
+            controlMedia("set_media_volume", value: Double(clamped))
+        } else {
+            setHardwareVolume(clamped)
+        }
+    }
+
+    func toggleEffectiveMute() {
+        if mediaState.hasMedia && mediaState.sourceType == "extension" {
+            controlMedia("toggle_mute")
+        } else {
+            systemMuted = MacMediaAndInputService.shared.toggleSystemMute()
+        }
+    }
+
+    func selectMediaSession(_ session: MediaSessionItem) {
+        Task {
+            let state = MacMediaAndInputService.shared.selectSession(session.sessionId)
+            await applyMediaStateUpdate(state, allowAutoPeek: false)
+        }
+    }
+
+    func seekMedia(toSeconds seconds: Double) {
+        mediaProgressSeconds = max(0, seconds)
+        controlMedia("seek_to", position: max(0, seconds))
+    }
+
+    func focusActiveMediaTab() {
+        controlMedia("focus_tab")
+    }
+
+    var activeRunningBrowserName: String? {
+        MacMediaAndInputService.shared.runningSupportedBrowserName()
+    }
+
+    func requestAndConnectBrowser() {
+        let browserName = MacMediaAndInputService.shared.runningSupportedBrowserName() ?? "Browser"
+        let granted = MacMediaAndInputService.shared.requestBrowserAutomationPermissions()
+        pollMediaImmediate()
+        if granted {
+            showToast("Automation linked for \(browserName) — scanning tabs…")
+        } else {
+            openBrowserExtensionFolder()
+            showToast("Enable Automation in Privacy settings or load unpacked extension in \(browserName)")
+        }
+    }
+
+    func openBrowserExtensionFolder() {
+        let fm = FileManager.default
+        let candidates: [URL?] = [
+            Bundle.main.resourceURL?.appendingPathComponent("browser-extension", isDirectory: true),
+            Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("browser-extension", isDirectory: true),
+            URL(fileURLWithPath: "/Users/pratishthasaxena/Documents/xcode test proj/Clipshare/browser-extension", isDirectory: true)
+        ]
+        if let found = candidates.compactMap({ $0 }).first(where: { fm.fileExists(atPath: $0.path) }) {
+            NSWorkspace.shared.open(found)
+            showToast("Load unpacked in Chrome / Brave / Edge extensions")
+        } else {
+            showToast("Extension folder: Clipshare/browser-extension")
+        }
+    }
+
+    private func registerMediaDistributedObservers() {
+        unregisterMediaDistributedObservers()
+        let dc = DistributedNotificationCenter.default()
+        musicDistObserver = dc.addObserver(
+            forName: NSNotification.Name("com.apple.Music.playerInfo"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.pollMediaImmediate()
+            }
+        }
+        spotifyDistObserver = dc.addObserver(
+            forName: NSNotification.Name("com.spotify.client.PlaybackStateChanged"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.pollMediaImmediate()
+            }
+        }
+    }
+
+    private func unregisterMediaDistributedObservers() {
+        let dc = DistributedNotificationCenter.default()
+        if let obs = musicDistObserver {
+            dc.removeObserver(obs)
+            musicDistObserver = nil
+        }
+        if let obs = spotifyDistObserver {
+            dc.removeObserver(obs)
+            spotifyDistObserver = nil
         }
     }
 
@@ -422,6 +947,12 @@ final class ClipShareMacViewModel: ObservableObject {
             refreshRecentPhotos()
             ActivityLogger.shared.log("Saved screenshot \"\(destURL.lastPathComponent)\" from \(pending.senderName)", level: .success)
             showToast("📸 Saved screenshot \(destURL.lastPathComponent)")
+            showNotchActivity(
+                title: "Saved \(destURL.lastPathComponent)",
+                subtitle: "Screenshot from \(pending.senderName)",
+                kind: .success,
+                localPath: destURL.path
+            )
         } catch {
             showToast("Failed saving screenshot: \(error.localizedDescription)")
         }
@@ -450,25 +981,115 @@ final class ClipShareMacViewModel: ObservableObject {
     }
 
     func refreshRecentPhotos() {
-        recentPhotos = MacFileStorageService.shared.scanRecentPhotos()
+        guard !isScanningRecentPhotos else { return }
+        isScanningRecentPhotos = true
+        Task { [weak self] in
+            let scanned = await Task.detached(priority: .utility) {
+                MacFileStorageService.shared.scanRecentPhotos()
+            }.value
+            guard let self else { return }
+            self.isScanningRecentPhotos = false
+            self.recentPhotos = scanned
+        }
     }
 
     func pingPeer(_ peer: DevicePeer) {
         Task {
             let ok = await syncEngine.ringPeer(peer)
             showToast(ok ? "Ping sent to \(peer.name)" : "Failed pinging \(peer.name)")
+            showNotchActivity(
+                title: ok ? "Pinged \(peer.name)" : "Ping Failed",
+                subtitle: ok ? "\(peer.host):\(peer.port)" : "Device unreachable",
+                kind: ok ? .success : .error
+            )
         }
     }
 
-    func controlMedia(_ action: String) {
+    func controlMedia(_ action: String, sessionId: String? = nil, value: Double? = nil, position: Double? = nil) {
         Task {
-            mediaState = await MacMediaAndInputService.shared.controlMedia(action: action)
+            let state = await MacMediaAndInputService.shared.controlMedia(
+                action: action,
+                sessionId: sessionId,
+                value: value,
+                position: position
+            )
+            await applyMediaStateUpdate(state, allowAutoPeek: false)
+            refreshSystemVolume()
+        }
+    }
+
+    func pollMediaImmediate() {
+        Task {
+            let state = await MacMediaAndInputService.shared.getMediaState(forceRefresh: true)
+            await applyMediaStateUpdate(state, allowAutoPeek: false)
+            refreshSystemVolume()
         }
     }
 
     private func pollMedia() {
+        volumePollTick += 1
+        if notchPresentation == .expanded || volumePollTick % 2 == 0 {
+            refreshSystemVolume()
+        }
         Task {
-            mediaState = await MacMediaAndInputService.shared.getMediaState()
+            let state = await MacMediaAndInputService.shared.getMediaState()
+            await applyMediaStateUpdate(state, allowAutoPeek: true)
+        }
+    }
+
+    private func applyMediaStateUpdate(_ state: MediaState, allowAutoPeek: Bool) async {
+        let oldHasMedia = mediaState.hasMedia
+        let oldPlaying = mediaState.playing
+        let oldTrackKey = "\(mediaState.sessionId)|\(mediaState.title)"
+
+        mediaState = state
+        mediaProgressSeconds = state.currentTime
+
+        if state.hasMedia {
+            mediaArtwork = await MacMediaAndInputService.shared.fetchArtworkIfNeeded(for: state)
+        } else if mediaArtwork != nil {
+            mediaArtwork = nil
+        }
+
+        syncMediaProgressTicker()
+
+        let newTrackKey = "\(state.sessionId)|\(state.title)"
+        if allowAutoPeek && state.hasMedia && state.playing && !state.title.isEmpty
+            && (!oldHasMedia || !oldPlaying || oldTrackKey != newTrackKey)
+            && newTrackKey != lastAutoPeekTrackKey {
+            lastAutoPeekTrackKey = newTrackKey
+            let appTag = state.siteName.isEmpty ? state.app : "\(state.siteName) • \(state.app)"
+            showNotchActivity(
+                title: state.title,
+                subtitle: appTag,
+                kind: .info,
+                duration: 2.4
+            )
+        } else if !state.hasMedia {
+            lastAutoPeekTrackKey = ""
+        }
+    }
+
+    private func syncMediaProgressTicker() {
+        let shouldTick = mediaState.hasMedia && mediaState.playing && !mediaState.buffering && mediaState.duration > 0
+        if shouldTick && mediaProgressTimer == nil {
+            mediaProgressTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          self.mediaState.hasMedia,
+                          self.mediaState.playing,
+                          !self.mediaState.buffering else { return }
+                    let dur = self.mediaState.duration
+                    if dur > 0 {
+                        self.mediaProgressSeconds = min(dur, self.mediaProgressSeconds + 1.0)
+                    } else {
+                        self.mediaProgressSeconds += 1.0
+                    }
+                }
+            }
+        } else if !shouldTick {
+            mediaProgressTimer?.invalidate()
+            mediaProgressTimer = nil
         }
     }
 
@@ -529,6 +1150,21 @@ final class ClipShareMacViewModel: ObservableObject {
         transferHistory.removeAll()
         HistoryPersistenceStore.shared.saveTransfers([])
         showToast("Transfer history cleared")
+    }
+
+    func uninstallClipShare(removeReceivedDownloads: Bool = false) {
+        stopAllServices()
+        MacNotchWindowController.shared.hidePanel()
+        let launched = ClipShareMacUninstallerEngine.launchDetachedFromMainApp(
+            removeReceivedDownloads: removeReceivedDownloads
+        )
+        if launched {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                NSApp.terminate(nil)
+            }
+        } else {
+            showToast("Could not launch ClipShare Uninstaller")
+        }
     }
 
     private func prependTransferRecord(_ record: FileTransferRecord) {

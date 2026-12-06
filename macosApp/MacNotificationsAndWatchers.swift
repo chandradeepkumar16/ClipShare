@@ -53,6 +53,7 @@ final class MacBackgroundWatchers {
     private var lastSyncedText = ""
     private var lastIncomingText = ""
     private var lastSeenScreenshotPath = ""
+    private var isCheckingScreenshot = false
     private var recentLocalHashes: [String: Date] = [:]
     private var recentIncomingBySender: [String: Date] = [:]
     private let selfOriginWindowSeconds: TimeInterval = 25.0
@@ -161,38 +162,50 @@ final class MacBackgroundWatchers {
         pendingPurgeTimer = nil
     }
 
-    private func checkForNewScreenshot(onDetected: (URL, String, String) -> Void) {
+    private func checkForNewScreenshot(onDetected: @escaping (URL, String, String) -> Void) {
+        guard !isCheckingScreenshot else { return }
+        isCheckingScreenshot = true
         let dir = resolveScreenshotDirectory()
-        let fm = FileManager.default
-        guard let items = try? fm.contentsOfDirectory(
-            at: dir,
-            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else { return }
+        let previousSeenPath = lastSeenScreenshotPath
 
-        let cutoff = Date().addingTimeInterval(-5.0)
-        let candidates = items.compactMap { url -> (url: URL, date: Date)? in
-            let name = url.lastPathComponent
-            let ext = url.pathExtension.lowercased()
-            guard ["png", "jpg", "jpeg"].contains(ext) else { return nil }
-            guard name.localizedCaseInsensitiveContains("screenshot") || name.localizedCaseInsensitiveContains("screen shot") else { return nil }
-            guard let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey]),
-                  vals.isRegularFile == true,
-                  let mod = vals.contentModificationDate,
-                  mod >= cutoff else { return nil }
-            return (url, mod)
-        }.sorted { $0.date > $1.date }
+        Task { [weak self] in
+            let match: (url: URL, hash: String)? = await Task.detached(priority: .utility) {
+                let fm = FileManager.default
+                guard let items = try? fm.contentsOfDirectory(
+                    at: dir,
+                    includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
+                    options: [.skipsHiddenFiles]
+                ) else { return nil }
 
-        guard let newest = candidates.first, newest.url.path != lastSeenScreenshotPath else { return }
-        lastSeenScreenshotPath = newest.url.path
+                let cutoff = Date().addingTimeInterval(-5.0)
+                let candidates = items.compactMap { url -> (url: URL, date: Date)? in
+                    let name = url.lastPathComponent
+                    let ext = url.pathExtension.lowercased()
+                    guard ["png", "jpg", "jpeg"].contains(ext) else { return nil }
+                    guard name.localizedCaseInsensitiveContains("screenshot") || name.localizedCaseInsensitiveContains("screen shot") else { return nil }
+                    guard let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey]),
+                          vals.isRegularFile == true,
+                          let mod = vals.contentModificationDate,
+                          mod >= cutoff else { return nil }
+                    return (url, mod)
+                }.sorted { $0.date > $1.date }
 
-        guard let data = try? Data(contentsOf: newest.url), data.count > 2000 else { return }
-        let digest = SHA256.hash(data: data)
-        let hash = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
-        if MacPreferences.shared.broadcastedScreenshotHashes.contains(hash) { return }
+                guard let newest = candidates.first, newest.url.path != previousSeenPath else { return nil }
+                guard let data = try? Data(contentsOf: newest.url), data.count > 2000 else { return nil }
+                let digest = SHA256.hash(data: data)
+                let hash = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+                return (newest.url, hash)
+            }.value
 
-        MacPreferences.shared.recordScreenshotHash(hash)
-        onDetected(newest.url, newest.url.lastPathComponent, hash)
+            guard let self else { return }
+            self.isCheckingScreenshot = false
+            guard let match, match.url.path != self.lastSeenScreenshotPath else { return }
+            self.lastSeenScreenshotPath = match.url.path
+            if MacPreferences.shared.broadcastedScreenshotHashes.contains(match.hash) { return }
+
+            MacPreferences.shared.recordScreenshotHash(match.hash)
+            onDetected(match.url, match.url.lastPathComponent, match.hash)
+        }
     }
 
     private func resolveScreenshotDirectory() -> URL {

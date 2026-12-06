@@ -298,7 +298,9 @@ struct ScreenMirrorView: View {
             guard let url = URL(string: "http://\(peer.host):\(peer.port)/api/screen-frame") else { return }
 
             while !Task.isCancelled {
-                if let (data, resp) = try? await session.data(from: url),
+                var request = URLRequest(url: url)
+                guard PairingManager.shared.authorize(&request, peerId: peer.id) else { break }
+                if let (data, resp) = try? await session.data(for: request),
                    (resp as? HTTPURLResponse)?.statusCode == 200,
                    let img = UIImage(data: data) {
                     await MainActor.run { currentFrame = img }

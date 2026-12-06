@@ -1,8 +1,18 @@
-param([string]$Action = "status", [double]$Value = -1)
+param(
+    [string]$Action = "status",
+    [string]$SessionId = "",
+    [double]$Value = -1,
+    [double]$Position = -1,
+    [switch]$WithArt
+)
 
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { 
-    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' 
+Add-Type -AssemblyName System.Drawing
+
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and
+    $_.GetParameters().Count -eq 1 -and
+    $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
 })[0]
 
 $keyScript = @'
@@ -78,8 +88,37 @@ public class CoreAudioHelper {
         } catch {}
     }
 
+    public static bool GetMute() {
+        try {
+            var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
+            IMMDevice dev;
+            if (enumerator.GetDefaultAudioEndpoint(0, 1, out dev) != 0) return false;
+            var IID_IAudioEndpointVolume = typeof(IAudioEndpointVolume).GUID;
+            object o;
+            dev.Activate(ref IID_IAudioEndpointVolume, 23, IntPtr.Zero, out o);
+            var epv = (IAudioEndpointVolume)o;
+            bool m;
+            epv.GetMute(out m);
+            return m;
+        } catch { return false; }
+    }
+
+    public static bool SetMute(bool m) {
+        try {
+            var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
+            IMMDevice dev;
+            if (enumerator.GetDefaultAudioEndpoint(0, 1, out dev) != 0) return false;
+            var IID_IAudioEndpointVolume = typeof(IAudioEndpointVolume).GUID;
+            object o;
+            dev.Activate(ref IID_IAudioEndpointVolume, 23, IntPtr.Zero, out o);
+            var epv = (IAudioEndpointVolume)o;
+            Guid ctx = Guid.Empty;
+            epv.SetMute(m, ref ctx);
+            return m;
+        } catch { return false; }
+    }
+
     [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
 
     public static void PressKey(byte vk) {
         keybd_event(vk, 0, 0, UIntPtr.Zero);
@@ -87,8 +126,52 @@ public class CoreAudioHelper {
     }
 }
 '@
+
 if (-not ([System.Management.Automation.PSTypeName]'CoreAudioHelper').Type) {
     Add-Type -TypeDefinition $keyScript
+}
+
+function Resolve-ThumbnailBase64($thumbRef) {
+    if (-not $thumbRef) { return "" }
+    $winStream = $null
+    $dotnetStream = $null
+    $srcImg = $null
+    $bmp = $null
+    $gfx = $null
+    $outMs = $null
+    try {
+        $openOp = $thumbRef.OpenReadAsync()
+        $deadline = [DateTime]::UtcNow.AddMilliseconds(600)
+        while ([int]$openOp.Status -eq 0 -and [DateTime]::UtcNow -lt $deadline) {
+            Start-Sleep -Milliseconds 10
+        }
+        if ([int]$openOp.Status -ne 1) { return "" }
+        $winStream = $openOp.GetResults()
+        if (-not $winStream) { return "" }
+
+        $dotnetStream = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($winStream)
+        $srcImg = [System.Drawing.Image]::FromStream($dotnetStream)
+
+        $size = 96
+        $bmp = New-Object System.Drawing.Bitmap($size, $size)
+        $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+        $gfx.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $gfx.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+        $gfx.DrawImage($srcImg, 0, 0, $size, $size)
+
+        $outMs = New-Object System.IO.MemoryStream
+        $bmp.Save($outMs, [System.Drawing.Imaging.ImageFormat]::Png)
+        return [Convert]::ToBase64String($outMs.ToArray())
+    } catch {
+        return ""
+    } finally {
+        if ($gfx) { $gfx.Dispose() }
+        if ($bmp) { $bmp.Dispose() }
+        if ($srcImg) { $srcImg.Dispose() }
+        if ($outMs) { $outMs.Dispose() }
+        if ($dotnetStream) { $dotnetStream.Dispose() }
+        if ($winStream) { $winStream.Dispose() }
+    }
 }
 
 $mgr = $null
@@ -100,18 +183,46 @@ try {
     $mgr = $task.GetAwaiter().GetResult()
 } catch {}
 
-$curr = $null
+function Normalize-AppLabel([string]$rawApp) {
+    if ($rawApp -match "Spotify") { return "Spotify" }
+    if ($rawApp -match "AppleMusic|AppleInc\.AppleMusic") { return "Apple Music" }
+    if ($rawApp -match "brave") { return "Brave" }
+    if ($rawApp -match "chrome") { return "Chrome" }
+    if ($rawApp -match "msedge") { return "Edge" }
+    if ($rawApp -match "firefox") { return "Firefox" }
+    if ($rawApp -match "vlc") { return "VLC" }
+    if ($rawApp -match "Music|ZuneMusic") { return "Media Player" }
+    if ($rawApp) { return (($rawApp -split '!' | Select-Object -First 1) -replace '\.exe$', '') }
+    return "Windows Media"
+}
+
+$allSessions = @()
 if ($mgr) {
-    $curr = $mgr.GetCurrentSession()
-    if (-not $curr) {
-        $sessions = $mgr.GetSessions()
-        if ($sessions -and $sessions.Count -gt 0) {
-            $curr = $sessions[0]
+    try {
+        $rawSessions = $mgr.GetSessions()
+        if ($rawSessions) {
+            foreach ($s in $rawSessions) { $allSessions += $s }
+        }
+    } catch {}
+}
+
+$curr = $null
+if ($SessionId -and $allSessions.Count -gt 0) {
+    foreach ($s in $allSessions) {
+        $sid = "smtc:" + ([string]$s.SourceAppUserModelId)
+        if ($sid -eq $SessionId -or [string]$s.SourceAppUserModelId -eq $SessionId) {
+            $curr = $s
+            break
         }
     }
 }
+if (-not $curr -and $mgr) {
+    $curr = $mgr.GetCurrentSession()
+    if (-not $curr -and $allSessions.Count -gt 0) {
+        $curr = $allSessions[0]
+    }
+}
 
-# Perform Action
 if ($Action -and $Action -ne "status") {
     $mBool = $asTask.MakeGenericMethod([bool])
 
@@ -124,95 +235,189 @@ if ($Action -and $Action -ne "status") {
             } catch {}
         }
         if (-not $handled) {
-            [CoreAudioHelper]::PressKey(0xCD)
+            [CoreAudioHelper]::PressKey(0xB3) # VK_MEDIA_PLAY_PAUSE
         }
-    } elseif ($Action -eq "next" -or $Action -eq "prev") {
+    } elseif ($Action -eq "play" -and $curr) {
+        try {
+            $pTask = $mBool.Invoke($null, @($curr.TryPlayAsync()))
+            $null = $pTask.GetAwaiter().GetResult()
+        } catch {}
+    } elseif ($Action -eq "pause" -and $curr) {
+        try {
+            $pTask = $mBool.Invoke($null, @($curr.TryPauseAsync()))
+            $null = $pTask.GetAwaiter().GetResult()
+        } catch {}
+    } elseif ($Action -eq "next") {
+        $handled = $false
+        if ($curr) {
+            try {
+                $pTask = $mBool.Invoke($null, @($curr.TrySkipNextAsync()))
+                $handled = $pTask.GetAwaiter().GetResult()
+            } catch {}
+        }
+        if (-not $handled) {
+            [CoreAudioHelper]::PressKey(0xB0) # VK_MEDIA_NEXT_TRACK
+        }
+    } elseif ($Action -eq "prev") {
+        $handled = $false
+        if ($curr) {
+            try {
+                $pTask = $mBool.Invoke($null, @($curr.TrySkipPreviousAsync()))
+                $handled = $pTask.GetAwaiter().GetResult()
+            } catch {}
+        }
+        if (-not $handled) {
+            [CoreAudioHelper]::PressKey(0xB1) # VK_MEDIA_PREV_TRACK
+        }
+    } elseif ($Action -eq "seek_-10" -or $Action -eq "seek_10") {
         $seekHandled = $false
         if ($curr) {
             try {
                 $tl = $curr.GetTimelineProperties()
                 if ($tl -and $tl.Position) {
-                    $delta = if ($Action -eq "next") { 10 } else { -10 }
+                    $delta = if ($Action -eq "seek_10") { 10 } else { -10 }
                     $newTicks = [Math]::Max(0L, $tl.Position.Ticks + ($delta * 10000000L))
                     $pTask = $mBool.Invoke($null, @($curr.TryChangePlaybackPositionAsync($newTicks)))
                     $seekHandled = $pTask.GetAwaiter().GetResult()
                 }
             } catch {}
         }
-
         if (-not $seekHandled) {
-            try {
-                $browsers = Get-Process chrome, msedge, brave, opera, vlc -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }
-                $targetWin = $browsers | Select-Object -First 1
-                if ($targetWin) {
-                    [CoreAudioHelper]::SetForegroundWindow($targetWin.MainWindowHandle) | Out-Null
-                    Start-Sleep -Milliseconds 50
-                }
-            } catch {}
-
-            $vk = if ($Action -eq "next") { 0x27 } else { 0x25 }
-            [CoreAudioHelper]::PressKey($vk)
-            Start-Sleep -Milliseconds 40
+            $vk = if ($Action -eq "seek_10") { 0x27 } else { 0x25 }
             [CoreAudioHelper]::PressKey($vk)
         }
-    } elseif ($Action -eq "setvol" -and $Value -ge 0) {
-        [CoreAudioHelper]::SetVolume([float]$Value)
+    } elseif ($Action -eq "seek_to" -and $Position -ge 0) {
+        if ($curr) {
+            try {
+                $newTicks = [long]([Math]::Max(0, $Position) * 10000000L)
+                $pTask = $mBool.Invoke($null, @($curr.TryChangePlaybackPositionAsync($newTicks)))
+                $null = $pTask.GetAwaiter().GetResult()
+            } catch {}
+        }
+    } elseif (($Action -eq "setvol" -or $Action -eq "set_media_volume") -and $Value -ge 0) {
+        $scalar = if ($Value -gt 1.0) { [float]($Value / 100.0) } else { [float]$Value }
+        [CoreAudioHelper]::SetVolume($scalar)
+        if ($scalar -gt 0.01 -and [CoreAudioHelper]::GetMute()) {
+            $null = [CoreAudioHelper]::SetMute($false)
+        }
+    } elseif ($Action -eq "toggle_mute") {
+        $null = [CoreAudioHelper]::SetMute(-not [CoreAudioHelper]::GetMute())
     }
-    Start-Sleep -Milliseconds 100
+    Start-Sleep -Milliseconds 90
 }
 
 $volLevel = [int]([Math]::Round([CoreAudioHelper]::GetVolume() * 100))
+$isMuted = [bool]([CoreAudioHelper]::GetMute())
+$mProp = $asTask.MakeGenericMethod([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
 
-# Query State
-if ($curr) {
+$sessionPayloads = @()
+$primaryPayload = $null
+foreach ($sess in $allSessions) {
     try {
-        $mProp = $asTask.MakeGenericMethod([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
-        $pOp = $curr.TryGetMediaPropertiesAsync()
+        $pOp = $sess.TryGetMediaPropertiesAsync()
         $pTask = $mProp.Invoke($null, @($pOp))
         $props = $pTask.GetAwaiter().GetResult()
-        $info = $curr.GetPlaybackInfo()
+        $info = $sess.GetPlaybackInfo()
         $isPlaying = ($info.PlaybackStatus -eq [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus]::Playing)
-        $hasActualMedia = ($props.Title -and $props.Title.Trim() -ne "" -and ($isPlaying -or $info.PlaybackStatus -eq [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus]::Paused))
+        $isPaused = ($info.PlaybackStatus -eq [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus]::Paused)
+        if (-not $props.Title -or (-not $isPlaying -and -not $isPaused)) { continue }
 
-        $cleanTitle = ""
-        if ($props.Title) {
-            $t = $props.Title.Normalize([System.Text.NormalizationForm]::FormD)
-            $t = [regex]::Replace($t, "\p{Mn}+", "")
-            $t = [regex]::Replace($t, "[^\x20-\x7E]+|\?+", " ").Trim()
-            $t = [regex]::Replace($t, "\s+", " ")
-            $t = [regex]::Replace($t, "[\s\|:\-]+$", "")
+        $t = $props.Title.Normalize([System.Text.NormalizationForm]::FormD)
+        $t = [regex]::Replace($t, "\p{Mn}+", "")
+        $t = [regex]::Replace($t, "[^\x20-\x7E]+|\?+", " ").Trim()
+        $t = [regex]::Replace($t, "\s+", " ")
+        $cleanTitle = [regex]::Replace($t, "[\s\|:\-]+$", "")
+        if ($cleanTitle.Length -gt 52) { $cleanTitle = $cleanTitle.Substring(0, 52).Trim() }
 
-            $words = $t.Split(" ")
-            if ($words.Length -gt 5) {
-                $cleanTitle = ($words[0..4] -join " ")
-            } else {
-                $cleanTitle = $t
+        $rawApp = if ($sess.SourceAppUserModelId) { [string]$sess.SourceAppUserModelId } else { "" }
+        $friendlyApp = Normalize-AppLabel $rawApp
+
+        $curTime = 0.0
+        $durTime = 0.0
+        try {
+            $tl = $sess.GetTimelineProperties()
+            if ($tl) {
+                if ($tl.Position) { $curTime = [Math]::Round($tl.Position.TotalSeconds, 1) }
+                if ($tl.EndTime) { $durTime = [Math]::Round($tl.EndTime.TotalSeconds, 1) }
             }
-            if ($cleanTitle.Length -gt 24) {
-                $cleanTitle = $cleanTitle.Substring(0, 24).Trim()
-            }
-            $cleanTitle = [regex]::Replace($cleanTitle, "[\s\|:\-]+$", "")
+        } catch {}
+
+        $isPrimary = ($curr -and $sess.SourceAppUserModelId -eq $curr.SourceAppUserModelId)
+        $artB64 = ""
+        if ($WithArt -and $isPrimary -and $props.Thumbnail) {
+            $artB64 = Resolve-ThumbnailBase64 $props.Thumbnail
         }
 
-        [PSCustomObject]@{
-            hasMedia = [bool]$hasActualMedia
+        $itemObj = [PSCustomObject]@{
+            sessionId = "smtc:$rawApp"
+            sourceType = "smtc"
+            browserOrApp = $friendlyApp
+            siteName = $friendlyApp
+            hasMedia = $true
             playing = [bool]$isPlaying
+            buffering = $false
             status = $info.PlaybackStatus.ToString()
-            title = if ($cleanTitle) { $cleanTitle } else { "YouTube Media" }
-            artist = if ($props.Artist) { [regex]::Replace($props.Artist, "[^\x20-\x7E]+|\?+", " ").Trim() } else { "Active Media" }
-            app = if ($curr.SourceAppUserModelId) { $curr.SourceAppUserModelId } else { "" }
-            volume = $volLevel
-        } | ConvertTo-Json -Compress
-        exit 0
+            title = if ($cleanTitle) { $cleanTitle } else { "Active Media" }
+            artist = if ($props.Artist) { [regex]::Replace($props.Artist, "[^\x20-\x7E]+|\?+", " ").Trim() } else { $friendlyApp }
+            app = $friendlyApp
+            currentTime = $curTime
+            duration = $durTime
+            volume = [Math]::Round(($volLevel / 100.0), 2)
+            muted = $isMuted
+            canSeek = ($durTime -gt 0)
+            canControlVolume = $true
+            canNextPrev = $true
+            artworkUrl = ""
+            artworkBase64 = $artB64
+            updatedAtMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        }
+        $sessionPayloads += $itemObj
+        if ($isPrimary -or -not $primaryPayload) {
+            $primaryPayload = $itemObj
+        }
     } catch {}
+}
+
+if ($primaryPayload) {
+    [PSCustomObject]@{
+        hasMedia = $true
+        playing = $primaryPayload.playing
+        buffering = $false
+        status = $primaryPayload.status
+        title = $primaryPayload.title
+        artist = $primaryPayload.artist
+        app = $primaryPayload.app
+        siteName = $primaryPayload.siteName
+        sessionId = $primaryPayload.sessionId
+        sourceType = "smtc"
+        currentTime = $primaryPayload.currentTime
+        duration = $primaryPayload.duration
+        volume = $volLevel
+        muted = $isMuted
+        canSeek = $primaryPayload.canSeek
+        canControlVolume = $true
+        canNextPrev = $true
+        artworkBase64 = $primaryPayload.artworkBase64
+        sessions = $sessionPayloads
+    } | ConvertTo-Json -Depth 5 -Compress
+    exit 0
 }
 
 [PSCustomObject]@{
     hasMedia = $false
     playing = $false
+    buffering = $false
     status = "Idle"
     title = ""
     artist = ""
     app = ""
+    siteName = ""
+    sessionId = ""
+    sourceType = ""
+    currentTime = 0
+    duration = 0
     volume = $volLevel
-} | ConvertTo-Json -Compress
+    muted = $isMuted
+    artworkBase64 = ""
+    sessions = @()
+} | ConvertTo-Json -Depth 4 -Compress

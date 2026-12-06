@@ -56,7 +56,8 @@ final class RemoteInputClient {
 
     private func sendUDP(_ command: String) {
         guard let conn = udpConnection else { return }
-        let data = Data(command.utf8)
+        guard let signed = PairingManager.shared.signedUDP(host: peerHost, command: command) else { return }
+        let data = Data(signed.utf8)
         conn.send(content: data, completion: .contentProcessed { _ in })
     }
 }

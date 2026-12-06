@@ -236,7 +236,7 @@ class TouchpadActivity : Activity() {
         val sock = udpSocket; val addr = peerAddress
         if (sock != null && addr != null) {
             CoroutineScope(Dispatchers.IO).launch {
-                try { val b = cmd.toByteArray(Charsets.UTF_8); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {}
+                try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(Charsets.UTF_8); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {}
             }
             return
         }
@@ -247,6 +247,7 @@ class TouchpadActivity : Activity() {
                     val conn = url.openConnection() as HttpURLConnection
                     conn.requestMethod = "POST"
                     conn.setRequestProperty("Content-Type", "application/json")
+                    PairingManager.signHost(peerHost, "POST", "/api/input")?.forEach { (key, value) -> conn.setRequestProperty(key, value) }
                     conn.doOutput = true
                     conn.connectTimeout = 500
                     conn.readTimeout = 500
@@ -310,7 +311,7 @@ class TouchpadActivity : Activity() {
         val cmd = when (type) { "move" -> "move $dx $dy"; "click" -> "click $button"; "mdown" -> "mdown $button"; "mup" -> "mup $button"; "scroll" -> "scroll ${dy * 120}"; else -> "" }
         if (cmd.isEmpty()) return
         val sock = udpSocket; val addr = peerAddress
-        if (sock != null && addr != null) { CoroutineScope(Dispatchers.IO).launch { try { val b = cmd.toByteArray(); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {} } }
+        if (sock != null && addr != null) { CoroutineScope(Dispatchers.IO).launch { try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {} } }
     }
 
     override fun onResume() { super.onResume(); if (udpSocket == null || udpSocket?.isClosed == true || peerAddress == null) initUdp() }

@@ -5,30 +5,32 @@ const fs = require('fs');
 const path = require('path');
 const { exec, execFile, spawn } = require('child_process');
 // Clipboard helpers (avoids pkg C:\snapshot\...\clipboard_x86_64.exe ENOENT)
+let clipboardMonitorText = null;
 function readClipboard() {
+  if (clipboardMonitorText !== null) return Promise.resolve(clipboardMonitorText);
   return new Promise((resolve) => {
-    execFile('powershell', ['-NoProfile', '-Command', 'Get-Clipboard -Raw'], { timeout: 2500, windowsHide: true }, (err, stdout) => {
+    const command = '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); Get-Clipboard -Raw';
+    execFile('powershell', ['-NoProfile', '-Command', command], { timeout: 2500, windowsHide: true, encoding: 'utf8' }, (err, stdout) => {
+      if (err) console.warn(`[clipboard] read failed: ${err.message}`);
       resolve(err ? '' : (stdout || '').replace(/\r\n$/, ''));
     });
   });
 }
 function writeClipboard(text) {
   return new Promise((resolve, reject) => {
-    const p = spawn('powershell', ['-NoProfile', '-Command', '$input | Set-Clipboard'], { windowsHide: true });
+    const command = '$stream = [Console]::OpenStandardInput(); $buffer = New-Object System.IO.MemoryStream; $stream.CopyTo($buffer); $value = [System.Text.Encoding]::Unicode.GetString($buffer.ToArray()); Set-Clipboard -Value $value; $actual = Get-Clipboard -Raw; if ($actual -cne $value) { exit 2 }';
+    const p = spawn('powershell', ['-Sta', '-NoProfile', '-Command', command], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+    let errorOutput = '';
+    p.stderr.on('data', chunk => { errorOutput += String(chunk).slice(0, 1000); });
     p.on('error', reject);
-    p.on('close', (code) => (code === 0 ? resolve() : reject(new Error('Set-Clipboard failed'))));
-    p.stdin.write(String(text));
-    p.stdin.end();
+    p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`Set-Clipboard failed (exit ${code}): ${errorOutput.trim()}`))));
+    p.stdin.end(Buffer.from(String(text), 'utf16le'));
   });
 }
 const http = require('http');
 const dgram = require('dgram');
 const crypto = require('crypto');
-
-// Automatically hide the terminal / cmd window in production EXE mode so only the clean app UI runs
-if (process.platform === 'win32') {
-  exec('powershell -NoProfile -ExecutionPolicy Bypass -Command "Add-Type @\'\nusing System;\nusing System.Runtime.InteropServices;\npublic class WinCon { [DllImport(\\\"kernel32.dll\\\")] public static extern IntPtr GetConsoleWindow(); [DllImport(\\\"user32.dll\\\")] public static extern bool ShowWindow(IntPtr h, int n); }\n\'@; [WinCon]::ShowWindow([WinCon]::GetConsoleWindow(), 0)"', { windowsHide: true }, () => {});
-}
+const { PairingManager } = require('./pairing');
 
 const PORT = 52520;
 
@@ -48,10 +50,77 @@ try {
 
 const DEVICE_NAME = os.hostname() + " (PC)";
 const OS_TYPE = 'windows';
+const pairing = new PairingManager(path.join(os.homedir(), '.clipshare_pairing.json'), DEVICE_ID, DEVICE_NAME, PORT);
 
 // Deduplicate strictly by IP Address to prevent ghost devices
 const discoveredPeers = new Map();
 let lastCopiedText = "";
+let latestClipboardText = "";
+let latestClipboardSource = "This PC";
+
+// Persistent trusted screenshot senders & transfer history for notch parity
+const TRUSTED_SENDERS_FILE = path.join(os.homedir(), '.clipshare_trusted.json');
+const TRANSFERS_HISTORY_FILE = path.join(os.homedir(), '.clipshare_transfers.json');
+const trustedSenders = new Set();
+let transferHistory = [];
+const activeTransfers = new Map();
+let activitySeq = 0;
+let latestActivity = null;
+
+try {
+  if (fs.existsSync(TRUSTED_SENDERS_FILE)) {
+    const arr = JSON.parse(fs.readFileSync(TRUSTED_SENDERS_FILE, 'utf8'));
+    if (Array.isArray(arr)) arr.forEach(s => { if (s) trustedSenders.add(String(s)); });
+  }
+} catch (e) {}
+
+function saveTrustedSenders() {
+  try {
+    fs.writeFileSync(TRUSTED_SENDERS_FILE, JSON.stringify(Array.from(trustedSenders)), 'utf8');
+  } catch (e) {}
+}
+
+try {
+  if (fs.existsSync(TRANSFERS_HISTORY_FILE)) {
+    const arr = JSON.parse(fs.readFileSync(TRANSFERS_HISTORY_FILE, 'utf8'));
+    if (Array.isArray(arr)) transferHistory = arr.slice(0, 60);
+  }
+} catch (e) {}
+
+function saveTransferHistory() {
+  try {
+    fs.writeFileSync(TRANSFERS_HISTORY_FILE, JSON.stringify(transferHistory.slice(0, 60)), 'utf8');
+  } catch (e) {}
+}
+
+function recordTransfer(entry) {
+  transferHistory.unshift({
+    id: entry.id || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    fileName: entry.fileName || 'file',
+    direction: entry.direction || 'RECEIVED',
+    peerName: entry.peerName || 'Network Peer',
+    localPath: entry.localPath || null,
+    byteCount: Number(entry.byteCount) || 0,
+    timestamp: entry.timestamp || Date.now(),
+    status: entry.status || 'COMPLETED',
+    statusMessage: entry.statusMessage || ''
+  });
+  if (transferHistory.length > 60) transferHistory.length = 60;
+  saveTransferHistory();
+}
+
+function emitNotchActivity({ title, subtitle = '', kind = 'info', localPath = null }) {
+  activitySeq += 1;
+  latestActivity = {
+    seq: activitySeq,
+    id: String(activitySeq),
+    title: String(title || ''),
+    subtitle: String(subtitle || ''),
+    kind: String(kind || 'info'),
+    localPath: localPath || null,
+    time: Date.now()
+  };
+}
 
 // Content-hash dedup: prevents broadcasting the same screenshot twice
 function computeFileHash(filePath) {
@@ -62,13 +131,21 @@ function computeFileHash(filePath) {
 const broadcastedHashes = new Set();
 
 const app = express();
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-ClipShare-Id, X-ClipShare-Time, X-ClipShare-Nonce, X-ClipShare-Signature');
+  if (req.method === 'OPTIONS') return res.status(204).end();
+  next();
+});
 
 // In-memory terminal activity ring buffer for in-app Logcat / Activity Console
 const activityLogs = [];
 const MAX_ACTIVITY_LOGS = 300;
+let activityLogSequence = 0;
 function logActivity(text, level = 'info') {
   const time = new Date().toLocaleTimeString('en-GB', { hour12: false });
-  const entry = { id: Date.now() + Math.random(), time, text, level };
+  const entry = { id: ++activityLogSequence, time, text, level };
   activityLogs.push(entry);
   if (activityLogs.length > MAX_ACTIVITY_LOGS) activityLogs.shift();
 }
@@ -106,6 +183,68 @@ process.on('unhandledRejection', (reason) => {
 const Bonjour = require('bonjour-service');
 const bonjour = new Bonjour();
 app.use(express.json({ limit: '10mb' }));
+
+function isLocalRequest(req) {
+  return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+}
+const LOCAL_PAIR_ROUTES = new Set(['/api/pair/state', '/api/pair/admin', '/api/pair/invite',
+  '/api/pair/respond', '/api/pair/confirm']);
+const REMOTE_ROUTES = new Set(['/api/devices', '/api/ring', '/api/clipboard', '/api/upload',
+  '/api/upload-screenshot', '/api/media', '/api/media/control', '/api/screen-frame',
+  '/api/screen-info', '/api/input', '/api/pc-clipboard', '/api/pair/revoke']);
+app.use('/api', (req, res, next) => {
+  const route = req.originalUrl.split('?')[0];
+  if (req.method === 'GET' && route === '/api/ping') return next();
+  if (req.method === 'POST' && ['/api/pair/request', '/api/pair/accept'].includes(route)) return next();
+  if (LOCAL_PAIR_ROUTES.has(route)) return isLocalRequest(req) ? next() : res.status(403).json({ error: 'Local pairing UI only' });
+  if (req.method === 'POST' && route === '/api/pair/finalize') return next();
+  if (isLocalRequest(req)) return next();
+  if (!REMOTE_ROUTES.has(route)) return res.status(403).json({ error: 'Local app action only' });
+  if (!pairing.verify(req.headers, req.method, route)) return res.status(403).json({ error: 'Device is not paired or request proof is invalid' });
+  req.pairedDeviceId = String(req.headers['x-clipshare-id']);
+  next();
+});
+
+app.get('/api/pair/state', (req, res) => res.json(pairing.snapshot()));
+app.post('/api/pair/admin', (req, res) => {
+  try { pairing.becomeAdmin(); res.json(pairing.snapshot()); }
+  catch (error) { res.status(409).json({ error: error.message }); }
+});
+app.post('/api/pair/invite', async (req, res) => {
+  const peer = discoveredPeers.get(String(req.body && req.body.peerId));
+  try { res.json({ requestId: await pairing.invite(peer), status: 'waiting_for_acceptance' }); }
+  catch (error) { res.status(409).json({ error: error.message }); }
+});
+app.post('/api/pair/request', (req, res) => {
+  try { pairing.receiveRequest(req.body, req.socket.remoteAddress); res.json({ status: 'pending_user_approval' }); }
+  catch (error) { res.status(409).json({ error: error.message }); }
+});
+app.post('/api/pair/respond', async (req, res) => {
+  try {
+    if (req.body && req.body.accept === false) { pairing.decline(); return res.json({ status: 'declined' }); }
+    res.json({ status: 'waiting_for_admin', code: await pairing.accept() });
+  } catch (error) { res.status(409).json({ error: error.message }); }
+});
+app.post('/api/pair/accept', (req, res) => {
+  try { pairing.receiveAccept(req.body, req.socket.remoteAddress); res.json({ status: 'awaiting_code_confirmation' }); }
+  catch (error) { res.status(409).json({ error: error.message }); }
+});
+app.post('/api/pair/confirm', async (req, res) => {
+  try { await pairing.confirm(String(req.body && req.body.requestId)); res.json({ status: 'paired' }); }
+  catch (error) { res.status(409).json({ error: error.message }); }
+});
+app.post('/api/pair/finalize', (req, res) => {
+  try { pairing.finalize(String(req.body && req.body.requestId), req.headers); res.json({ status: 'paired' }); }
+  catch (error) { res.status(403).json({ error: error.message }); }
+});
+app.post('/api/pair/revoke', async (req, res) => {
+  try {
+    const id = isLocalRequest(req) ? String(req.body && req.body.peerId) : req.pairedDeviceId;
+    if (isLocalRequest(req)) await pairing.revoke(id);
+    else pairing.receiveRevoke(id);
+    res.json({ status: 'revoked' });
+  } catch (error) { res.status(400).json({ error: error.message }); }
+});
 
 app.get('/api/activity-logs', (req, res) => {
   const since = Number(req.query.since) || 0;
@@ -177,6 +316,12 @@ function showNativeToast(opts) {
   }
 }
 
+function toastIfNotNotch(opts) {
+  if (!notchActive) {
+    showNativeToast(opts);
+  }
+}
+
 // --- Notification text formatters (200-400 char bodies) ---
 
 function formatTextNotificationBody(senderName, text) {
@@ -219,20 +364,55 @@ app.get('/icon.png', (req, res) => {
   }
 });
 
-function getAllSubnetPrefixes() {
-  const prefixes = new Set();
+function ipv4ToNumber(address) {
+  const parts = String(address || '').split('.').map(Number);
+  if (parts.length !== 4 || parts.some(part => !Number.isInteger(part) || part < 0 || part > 255)) return null;
+  return parts.reduce((value, part) => ((value * 256) + part) >>> 0, 0) >>> 0;
+}
+
+function numberToIPv4(value) {
+  const n = value >>> 0;
+  return `${(n >>> 24) & 255}.${(n >>> 16) & 255}.${(n >>> 8) & 255}.${n & 255}`;
+}
+
+function getLocalIPv4Targets() {
+  const targets = new Set();
   const interfaces = os.networkInterfaces();
   for (const name of Object.keys(interfaces)) {
+    // Virtual tunnel adapters commonly expose large subnets but are not the
+    // local Wi-Fi/Ethernet segment where ClipShare peers are advertised.
+    if (/^(vEthernet|vgate|VMware|VirtualBox|Loopback|Docker|WSL|Tailscale|WireGuard)/i.test(name)) continue;
     for (const net of interfaces[name]) {
-      if (net.family === 'IPv4' && !net.internal) {
-        const parts = net.address.split('.');
-        if (parts.length === 4) {
-          prefixes.add(`${parts[0]}.${parts[1]}.${parts[2]}`);
-        }
+      if ((net.family !== 'IPv4' && net.family !== 4) || net.internal || String(net.address).startsWith('169.254.')) continue;
+      const address = ipv4ToNumber(net.address);
+      const rawMask = ipv4ToNumber(net.netmask) ?? 0xffffff00;
+      if (address === null) continue;
+      const network = (address & rawMask) >>> 0;
+      const broadcast = (network | (~rawMask)) >>> 0;
+      let hostCount = broadcast - network - 1;
+
+      // mDNS handles large routed LANs. For subnet probing, cap work and scan
+      // the /24 containing this adapter instead of flooding a /16 network.
+      let firstHost = network + 1;
+      let lastHost = broadcast - 1;
+      if (hostCount > 1022 || hostCount < 1) {
+        const local24 = (address & 0xffffff00) >>> 0;
+        firstHost = local24 + 1;
+        lastHost = local24 + 254;
+        hostCount = 254;
+      }
+
+      for (let host = firstHost; host <= lastHost; host++) {
+        const ip = numberToIPv4(host);
+        if (ip === net.address) continue;
+        for (const port of CANDIDATE_PORTS) targets.add(`${ip}:${port}`);
       }
     }
   }
-  return Array.from(prefixes);
+  return Array.from(targets, value => {
+    const splitAt = value.lastIndexOf(':');
+    return [value.slice(0, splitAt), Number(value.slice(splitAt + 1))];
+  });
 }
 
 const CANDIDATE_PORTS = [52520, 52521, 52522];
@@ -245,80 +425,86 @@ function removePeerByEndpoint(ip, port) {
   }
 }
 
-function probeHost(ip, port = 52520, retries = 1) {
-  const attempt = (n) => {
-    const req = http.get({
-      hostname: ip,
-      port: port,
-      path: '/api/ping',
-      timeout: 1500
-    }, (res) => {
-      if (res.statusCode === 200) {
-        let data = '';
-        res.on('data', chunk => data += chunk);
-        res.on('end', () => {
+const activeDiscoveryRequests = new Set();
+function probeHost(ip, port = 52520, retries = 0) {
+  return new Promise((resolve) => {
+    const attempt = (remaining) => {
+      let completed = false;
+      let request;
+      const finish = (found) => {
+        if (completed) return;
+        completed = true;
+        activeDiscoveryRequests.delete(request);
+        if (!found && remaining > 0) attempt(remaining - 1);
+        else resolve(found);
+      };
+      request = http.get({ hostname: ip, port, path: '/api/ping', timeout: 900 }, (response) => {
+        if (response.statusCode !== 200) { response.resume(); finish(false); return; }
+        let body = '';
+        response.on('data', chunk => { if (body.length < 4096) body += chunk; });
+        response.on('end', () => {
           try {
-            const info = JSON.parse(data);
-            if (info.id && info.id !== DEVICE_ID) {
-              const peerPort = Number(info.port) || port;
-              discoveredPeers.set(info.id, {
-                id: info.id,
-                name: info.name || `Device (${ip})`,
-                os: info.os || 'unknown',
-                address: ip,
-                port: peerPort
-              });
-            }
-          } catch (e) {}
+            const info = JSON.parse(body);
+            if (!info.id || info.id === DEVICE_ID) { finish(false); return; }
+            discoveredPeers.set(String(info.id), {
+              id: String(info.id), name: info.name || `Device (${ip})`,
+              os: info.os || 'unknown', address: ip, port: Number(info.port) || port,
+              lastSeen: Date.now()
+            });
+            finish(true);
+          } catch (error) { finish(false); }
         });
-      }
-    });
-    req.on('error', () => {
-      if (n > 0) { attempt(n - 1); return; }
-      removePeerByEndpoint(ip, port);
-    });
-    req.on('timeout', () => {
-      req.destroy();
-      if (n > 0) { attempt(n - 1); return; }
-      removePeerByEndpoint(ip, port);
-    });
-  };
-  attempt(retries);
+        response.on('error', () => finish(false));
+      });
+      activeDiscoveryRequests.add(request);
+      request.on('error', () => finish(false));
+      request.on('timeout', () => { request.destroy(); finish(false); });
+    };
+    attempt(retries);
+  });
 }
 
 let scanInProgress = false;
-function scanLocalSubnet() {
-  if (scanInProgress) return;
+let lastSubnetScan = 0;
+let discoveryStopped = false;
+let rescanAfterCurrent = false;
+let discoveryGeneration = 0;
+const SUBNET_SCAN_INTERVAL = 120000;
+async function scanLocalSubnet(force = false) {
+  if (discoveryStopped || scanInProgress) return false;
+  if (Date.now() - lastSubnetScan < (force ? 15000 : SUBNET_SCAN_INTERVAL)) return false;
   scanInProgress = true;
-  const prefixes = getAllSubnetPrefixes();
-  const targets = [];
-  for (const prefix of prefixes) {
-    for (const port of CANDIDATE_PORTS) {
-      for (let i = 1; i <= 254; i++) {
-        targets.push([`${prefix}.${i}`, port]);
+  lastSubnetScan = Date.now();
+  const generation = discoveryGeneration;
+  const start = Date.now();
+  const targets = getLocalIPv4Targets();
+  const initialCount = discoveredPeers.size;
+  let discovered = 0;
+  let failures = 0;
+  let cursor = 0;
+  console.log(`[discovery] scan started interfaces=${Object.keys(os.networkInterfaces()).length} targets=${targets.length}`);
+  try {
+    const workers = Array.from({ length: Math.min(32, targets.length) }, async () => {
+      while (!discoveryStopped && generation === discoveryGeneration && cursor < targets.length) {
+        const [ip, port] = targets[cursor++];
+        if (await probeHost(ip, port)) discovered++;
+        else failures++;
       }
+    });
+    await Promise.all(workers);
+    console.log(`[discovery] scan ${discoveryStopped || generation !== discoveryGeneration ? 'cancelled' : 'completed'} targets=${cursor} responses=${discovered} devices=${discoveredPeers.size} new=${Math.max(0, discoveredPeers.size - initialCount)} timeouts_or_failures=${failures} duration_ms=${Date.now() - start}`);
+  } catch (error) {
+    console.error(`[discovery] scan failed reason=${error.message}`);
+  } finally {
+    scanInProgress = false;
+    if (rescanAfterCurrent && !discoveryStopped) {
+      rescanAfterCurrent = false;
+      lastSubnetScan = 0;
+      setImmediate(() => scanLocalSubnet());
     }
   }
-  const chunkSize = 48;
-  let offset = 0;
-  function nextChunk() {
-    const end = Math.min(offset + chunkSize, targets.length);
-    for (let k = offset; k < end; k++) {
-      probeHost(targets[k][0], targets[k][1]);
-    }
-    offset = end;
-    if (offset < targets.length) {
-      setTimeout(nextChunk, 90);
-    } else {
-      scanInProgress = false;
-    }
-  }
-  nextChunk();
+  return true;
 }
-
-// Initial and recurring sweep
-scanLocalSubnet();
-setInterval(scanLocalSubnet, 6000);
 
 // --- REST Endpoints ---
 app.get('/api/ping', (req, res) => {
@@ -333,7 +519,37 @@ app.get('/api/ping', (req, res) => {
 });
 
 app.get('/api/devices', (req, res) => {
-  res.json(Array.from(discoveredPeers.values()));
+  const nearby = Array.from(discoveredPeers.values());
+  res.json((isLocalRequest(req) ? nearby : nearby.filter(p => pairing.isTrusted(p.id)))
+    .map(p => ({ ...p, trusted: pairing.isTrusted(p.id) })));
+});
+
+app.post('/api/devices/add', async (req, res) => {
+  const { address, port } = req.body || {};
+  const trimmed = String(address || '').trim();
+  if (!trimmed) return res.status(400).json({ error: 'Missing IP address' });
+  const parts = trimmed.match(/^([^:]+)(?::(\d{1,5}))?$/);
+  if (!parts || ipv4ToNumber(parts[1]) === null) return res.status(400).json({ error: 'Enter a valid IPv4 address, optionally followed by :port' });
+  const ports = parts[2] ? [Number(parts[2])] : (port ? [Number(port)] : CANDIDATE_PORTS);
+  if (ports.some(p => p < 1 || p > 65535)) return res.status(400).json({ error: 'Invalid port' });
+  const found = await Promise.all(ports.map(p => probeHost(parts[1], p, 1)));
+  emitNotchActivity({ title: found.some(Boolean) ? 'Device Found' : 'Device Not Found', subtitle: parts[1], kind: found.some(Boolean) ? 'info' : 'error' });
+  res.json({ status: found.some(Boolean) ? 'found' : 'not_found', address: parts[1], ports });
+});
+
+app.post('/api/ring', (req, res) => {
+  console.log('🔔 Ping / Ring received from network peer!');
+  emitNotchActivity({ title: 'Ping Received', subtitle: 'Nearby ClipShare device pinged this PC', kind: 'info' });
+  toastIfNotNotch({
+    label: 'CLIPSHARE PING',
+    title: 'ClipShare',
+    body: 'A nearby ClipShare device pinged this PC.',
+    glyph: 'E7E7',
+    width: 380,
+    height: 96,
+    duration: 4500
+  });
+  res.json({ status: 'ok' });
 });
 
 // Proxy ring request to target device (bypasses browser CORS / fetch restrictions)
@@ -342,21 +558,33 @@ app.post('/api/ring-device', (req, res) => {
   const targetAddress = address || targetIp;
   if (!targetAddress) return res.status(400).json({ error: 'Missing address' });
   const targetPort = port || 52520;
-  const postData = '';
+  const peerObj = Array.from(discoveredPeers.values()).find(p => p.address === targetAddress);
+  if (!peerObj || !pairing.isTrusted(peerObj.id)) return res.status(403).json({ error: 'Pair with this device first' });
+  const label = peerObj ? peerObj.name : targetAddress;
   const clientReq = http.request({
     hostname: targetAddress,
     port: targetPort,
     path: '/api/ring',
     method: 'POST',
     timeout: 3000,
-    headers: { 'Content-Length': 0 }
+    headers: { 'Content-Length': 0, ...pairing.sign(peerObj.id, 'POST', '/api/ring') }
   }, (clientRes) => {
     let data = '';
     clientRes.on('data', chunk => data += chunk);
-    clientRes.on('end', () => res.json({ status: 'ok', deviceResponse: data }));
+    clientRes.on('end', () => {
+      emitNotchActivity({ title: `Pinged ${label}`, subtitle: `${targetAddress}:${targetPort}`, kind: 'success' });
+      res.json({ status: 'ok', deviceResponse: data });
+    });
   });
-  clientReq.on('error', (e) => res.status(500).json({ status: 'failed', error: e.message }));
-  clientReq.on('timeout', () => { clientReq.destroy(); res.status(504).json({ status: 'failed', error: 'timeout' }); });
+  clientReq.on('error', (e) => {
+    emitNotchActivity({ title: 'Ping Failed', subtitle: `Could not reach ${label}`, kind: 'error' });
+    res.status(500).json({ status: 'failed', error: e.message });
+  });
+  clientReq.on('timeout', () => {
+    clientReq.destroy();
+    emitNotchActivity({ title: 'Ping Timeout', subtitle: `${label} did not respond`, kind: 'error' });
+    res.status(504).json({ status: 'failed', error: 'timeout' });
+  });
   clientReq.end();
 });
 
@@ -420,6 +648,10 @@ app.post('/api/input', (req, res) => {
 app.get('/api/pc-clipboard', async (req, res) => {
   try {
     const text = await readClipboard();
+    if (text && normalizeClipText(text) !== normalizeClipText(latestClipboardText)) {
+      latestClipboardText = text;
+      latestClipboardSource = 'This PC';
+    }
     res.json({ text });
   } catch (e) {
     res.json({ text: '' });
@@ -429,19 +661,61 @@ app.get('/api/pc-clipboard', async (req, res) => {
 app.post('/api/send-direct', async (req, res) => {
   const { address, port, text } = req.body;
   if (!address || !text) return res.status(400).json({ error: 'Missing parameters' });
-  const success = await sendToSinglePeer({ address, port: port || 52520, name: address }, text);
+  latestClipboardText = text;
+  latestClipboardSource = 'This PC';
+  lastCopiedText = normalizeClipText(text);
+  const peerObj = Array.from(discoveredPeers.values()).find(p => p.address === address);
+  if (!peerObj || !pairing.isTrusted(peerObj.id)) return res.status(403).json({ error: 'Pair with this device first' });
+  const label = peerObj ? peerObj.name : address;
+  const success = await sendToSinglePeer({ ...peerObj, port: port || peerObj.port }, text);
+  emitNotchActivity({
+    title: success ? 'Sent Text' : 'Send Failed',
+    subtitle: success ? `To ${label}` : `Could not reach ${label}`,
+    kind: success ? 'clipboard' : 'error'
+  });
   res.json({ success });
 });
 
 app.post('/api/send-all', async (req, res) => {
-  const { text } = req.body;
-  if (!text) return res.status(400).json({ error: 'Empty text' });
+  let text = req.body && req.body.text;
+  if (!text || (req.body && req.body.syncPcClipboard)) {
+    text = await readClipboard();
+  }
+  if (!text || !String(text).trim()) {
+    emitNotchActivity({ title: 'Clipboard Empty', subtitle: 'Copy text on PC first', kind: 'info' });
+    return res.status(400).json({ error: 'Empty text' });
+  }
+  latestClipboardText = String(text);
+  latestClipboardSource = 'This PC';
+  lastCopiedText = normalizeClipText(text);
+  const targets = deduplicatedPeerList();
+  if (targets.length === 0) {
+    emitNotchActivity({ title: 'No Devices Found', subtitle: 'Connect a phone or Mac on Wi-Fi', kind: 'error' });
+    return res.json({ sent: 0 });
+  }
   let sent = 0;
-  for (const peer of discoveredPeers.values()) {
+  for (const peer of targets) {
     if (await sendToSinglePeer(peer, text)) sent++;
   }
+  emitNotchActivity({
+    title: sent > 0 ? 'Clipboard Broadcast' : 'Broadcast Failed',
+    subtitle: sent > 0 ? `Delivered to ${sent} device(s)` : 'Devices did not respond',
+    kind: sent > 0 ? 'clipboard' : 'error'
+  });
   res.json({ sent });
 });
+
+function deduplicatedPeerList() {
+  const seenIds = new Set();
+  const list = [];
+  for (const peer of discoveredPeers.values()) {
+    if (peer.id !== DEVICE_ID && pairing.isTrusted(peer.id) && !seenIds.has(peer.id)) {
+      seenIds.add(peer.id);
+      list.push(peer);
+    }
+  }
+  return list;
+}
 
 const multer = require('multer');
 const downloadsDir = path.join(os.homedir(), 'Downloads');
@@ -450,13 +724,13 @@ try { if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true }); }
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, downloadsDir),
-  filename: (req, file, cb) => cb(null, file.originalname)
+  filename: (req, file, cb) => cb(null, path.basename(file.originalname || 'file'))
 });
 const upload = multer({ storage });
 
 const pendingStorage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, tempDir),
-  filename: (req, file, cb) => cb(null, `${Date.now()}_${file.originalname}`)
+  filename: (req, file, cb) => cb(null, `${Date.now()}_${path.basename(file.originalname || 'screenshot.png')}`)
 });
 const uploadScreenshot = multer({ storage: pendingStorage });
 
@@ -493,8 +767,43 @@ function checkDuplicateUploadTransfer(req, res, next) {
   next();
 }
 
-app.post('/api/upload', checkDuplicateUploadTransfer, upload.single('file'), (req, res) => {
+function trackIncomingUploadProgress(req, res, next) {
+  const contentLength = Number(req.headers['content-length']) || 0;
+  const sock = req.socket;
+  if (contentLength > 16384 && sock) {
+    const tid = `in-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const startBytes = sock.bytesRead || 0;
+    activeTransfers.set(tid, {
+      id: tid,
+      fileName: 'Incoming File',
+      peerName: 'Network Peer',
+      direction: 'RECEIVED',
+      progress: 0,
+      bytesTransferred: 0,
+      totalBytes: contentLength,
+      startedAt: Date.now()
+    });
+    const timer = setInterval(() => {
+      const received = Math.max(0, (sock.bytesRead || startBytes) - startBytes);
+      const entry = activeTransfers.get(tid);
+      if (entry) {
+        entry.bytesTransferred = Math.min(received, contentLength);
+        entry.progress = Math.min(1, entry.bytesTransferred / contentLength);
+      }
+    }, 80);
+    const cleanup = () => {
+      clearInterval(timer);
+      activeTransfers.delete(tid);
+    };
+    res.once('finish', cleanup);
+    res.once('close', cleanup);
+  }
+  next();
+}
+
+app.post('/api/upload', checkDuplicateUploadTransfer, trackIncomingUploadProgress, upload.single('file'), (req, res) => {
   const transferId = String(req.headers['x-clipshare-transfer-id'] || (req.body && req.body.transferId) || '').trim();
+  const senderName = String((req.body && req.body.senderName) || 'Network Peer').trim();
   if (req.file) {
     if (transferId) {
       completedTransfers.set(transferId, { file: req.file.originalname, time: Date.now() });
@@ -503,7 +812,26 @@ app.post('/api/upload', checkDuplicateUploadTransfer, upload.single('file'), (re
         completedTransfers.delete(firstKey);
       }
     }
+    let fileSize = req.file.size || 0;
+    try { fileSize = fs.statSync(req.file.path).size; } catch (e) {}
     console.log(`📥 Received file: "${req.file.originalname}" saved to ${downloadsDir}`);
+
+    recordTransfer({
+      fileName: req.file.originalname,
+      direction: 'RECEIVED',
+      peerName: senderName,
+      localPath: req.file.path,
+      byteCount: fileSize,
+      status: 'COMPLETED',
+      statusMessage: `Saved to ${path.basename(downloadsDir)}`
+    });
+    emitNotchActivity({
+      title: `Saved ${req.file.originalname}`,
+      subtitle: `From ${senderName}`,
+      kind: 'success',
+      localPath: req.file.path
+    });
+
     const ext = path.extname(req.file.originalname || '').toLowerCase();
     if (PHOTO_EXTENSIONS.has(ext)) {
       // Register received image immediately so the Photos tab reflects it
@@ -515,10 +843,10 @@ app.post('/api/upload', checkDuplicateUploadTransfer, upload.single('file'), (re
           recentPhotos.unshift(entry);
         }
       } catch (e) {}
-      showNativeToast({
+      toastIfNotNotch({
         label: 'IMAGE RECEIVED',
         title: 'ClipShare',
-        body: `Received image "${req.file.originalname}" from phone. Saved to Downloads.`,
+        body: `Received image "${req.file.originalname}" from ${senderName}. Saved to Downloads.`,
         glyph: 'E722',
         width: 420,
         height: 96,
@@ -527,6 +855,19 @@ app.post('/api/upload', checkDuplicateUploadTransfer, upload.single('file'), (re
     }
     return res.json({ status: 'saved', file: req.file.originalname });
   }
+  recordTransfer({
+    fileName: 'Incoming File',
+    direction: 'RECEIVED',
+    peerName: senderName,
+    byteCount: 0,
+    status: 'FAILED',
+    statusMessage: 'No file payload received'
+  });
+  emitNotchActivity({
+    title: 'Receive Failed',
+    subtitle: 'No file payload received',
+    kind: 'error'
+  });
   res.status(400).json({ status: 'failed' });
 });
 
@@ -534,18 +875,50 @@ app.post('/api/upload', checkDuplicateUploadTransfer, upload.single('file'), (re
 app.post('/api/upload-screenshot', uploadScreenshot.single('file'), (req, res) => {
   if (req.file) {
     const id = Date.now().toString();
+    const senderName = String((req.body && req.body.senderName) || 'Remote Device').trim();
+    if (trustedSenders.has(senderName)) {
+      const finalPath = path.join(downloadsDir, path.basename(req.file.originalname));
+      try {
+        fs.copyFileSync(req.file.path, finalPath);
+        fs.unlinkSync(req.file.path);
+        const stat = fs.statSync(finalPath);
+        recordTransfer({
+          fileName: path.basename(finalPath),
+          direction: 'RECEIVED',
+          peerName: senderName,
+          localPath: finalPath,
+          byteCount: stat.size,
+          status: 'COMPLETED',
+          statusMessage: `Trusted screenshot from ${senderName}`
+        });
+        emitNotchActivity({
+          title: `Saved ${path.basename(finalPath)}`,
+          subtitle: `Screenshot from ${senderName}`,
+          kind: 'success',
+          localPath: finalPath
+        });
+        console.log(`📸 Auto-saved trusted screenshot from ${senderName} to ${finalPath}`);
+        return res.json({ status: 'saved', id, trusted: true });
+      } catch (e) {}
+    }
+
     const item = {
       id,
       originalName: req.file.originalname,
       tempPath: req.file.path,
-      senderName: req.body.senderName || 'Android Phone',
+      senderName,
       time: Date.now()
     };
     pendingScreenshots.push(item);
     console.log(`📸 Received pending screenshot from ${item.senderName}: "${item.originalName}"`);
-    
-    // Native Windows toast prompt (borderless, transparent, bottom-right)
-    showNativeToast({
+    emitNotchActivity({
+      title: 'Incoming Screenshot',
+      subtitle: `From ${item.senderName}`,
+      kind: 'info'
+    });
+
+    // Native Windows toast prompt only when not inside the hardware notch UI
+    toastIfNotNotch({
       label: 'INCOMING SCREENSHOT',
       title: item.senderName,
       body: formatScreenshotNotificationBody(item.senderName, item.originalName),
@@ -575,9 +948,15 @@ app.get('/api/clipboard-history', (req, res) => {
   res.json(receivedClipboardHistory);
 });
 
+app.post('/api/clipboard-history/clear', (req, res) => {
+  receivedClipboardHistory = [];
+  res.json({ status: 'cleared' });
+});
+
 app.post('/api/scan', (req, res) => {
-  scanLocalSubnet();
-  res.json({ status: 'scanning' });
+  const started = !scanInProgress && Date.now() - lastSubnetScan >= 15000;
+  if (started) scanLocalSubnet(true);
+  res.json({ status: started ? 'scanning' : 'already_running_or_recent' });
 });
 
 // Endpoint to send a local file/image/pdf from PC to connected devices (broadcasts to all if no address specified)
@@ -604,20 +983,118 @@ app.post('/api/send-file-to-device', (req, res) => {
   dispatchFile(filePath, path.basename(filePath), targetAddress, targetPort, res, false);
 });
 
-function dispatchFile(absPath, originalName, targetAddress, targetPort, res, shouldDelete) {
-  const peers = Array.from(discoveredPeers.values());
-  let targets = [];
+function collectFilesRecursively(inputPath, outList) {
+  try {
+    if (!fs.existsSync(inputPath)) return;
+    const stat = fs.statSync(inputPath);
+    if (stat.isFile()) {
+      outList.push(inputPath);
+    } else if (stat.isDirectory()) {
+      for (const entry of fs.readdirSync(inputPath)) {
+        if (entry.startsWith('.')) continue;
+        collectFilesRecursively(path.join(inputPath, entry), outList);
+      }
+    }
+  } catch (e) {}
+}
 
+function resolveDispatchTargets(targetAddress, targetPort) {
   if (targetAddress && !targetAddress.includes('mscorlib') && !targetAddress.includes('Address(')) {
-    targets.push({ address: targetAddress, port: targetPort || PORT });
-  } else if (peers.length > 0) {
-    const seenIds = new Set();
-    targets = peers
-      .filter(p => p.id !== DEVICE_ID && !seenIds.has(p.id) && seenIds.add(p.id))
-      .map(p => ({ address: p.address, port: p.port || PORT }));
-  } else {
+    const peerObj = Array.from(discoveredPeers.values()).find(p => p.address === targetAddress);
+    if (!peerObj || !pairing.isTrusted(peerObj.id)) return [];
+    return [{
+      id: peerObj.id,
+      address: targetAddress,
+      port: targetPort || (peerObj ? peerObj.port : PORT) || PORT,
+      name: peerObj ? peerObj.name : targetAddress
+    }];
+  }
+  return deduplicatedPeerList().map(p => ({
+    id: p.id,
+    address: p.address,
+    port: p.port || PORT,
+    name: p.name || p.address
+  }));
+}
+
+function sendChunkedHttpUpload(target, body, fileName, transferId) {
+  return new Promise((resolve) => {
+    const progressId = `out-${transferId}`;
+    const totalBytes = body.length;
+    activeTransfers.set(progressId, {
+      id: progressId,
+      fileName,
+      peerName: target.name || target.address,
+      direction: 'SENT',
+      progress: 0,
+      bytesTransferred: 0,
+      totalBytes,
+      startedAt: Date.now()
+    });
+
+    const boundary = body.__boundary;
+    const request = http.request({
+      hostname: target.address,
+      port: target.port,
+      path: '/api/upload',
+      method: 'POST',
+      headers: {
+        'Content-Type': `multipart/form-data; boundary=${boundary}`,
+        'Content-Length': totalBytes,
+        'X-ClipShare-Transfer-Id': transferId,
+        ...pairing.sign(target.id, 'POST', '/api/upload')
+      },
+      timeout: 30000
+    }, (response) => {
+      response.resume();
+      activeTransfers.delete(progressId);
+      const ok = response.statusCode >= 200 && response.statusCode < 300;
+      console.log(`${ok ? '✅ Sent' : '⚠️ Rejected'} "${fileName}" to ${target.address} (HTTP ${response.statusCode})`);
+      resolve({ ok, status: response.statusCode, error: ok ? '' : `HTTP ${response.statusCode}` });
+    });
+
+    request.on('error', (err) => {
+      activeTransfers.delete(progressId);
+      console.error(`❌ Failed sending "${fileName}" to ${target.address}: ${err.message}`);
+      resolve({ ok: false, status: 0, error: err.message });
+    });
+
+    request.on('timeout', () => {
+      activeTransfers.delete(progressId);
+      console.error(`⏱ Timeout sending "${fileName}" to ${target.address}`);
+      request.destroy();
+      resolve({ ok: false, status: 0, error: 'Timeout' });
+    });
+
+    const CHUNK_SIZE = 65536;
+    let offset = 0;
+    function writeNext() {
+      while (offset < totalBytes) {
+        const end = Math.min(offset + CHUNK_SIZE, totalBytes);
+        const slice = body.subarray(offset, end);
+        offset = end;
+        const entry = activeTransfers.get(progressId);
+        if (entry) {
+          entry.bytesTransferred = offset;
+          entry.progress = totalBytes > 0 ? Math.min(1, offset / totalBytes) : 1;
+        }
+        const canContinue = request.write(slice);
+        if (!canContinue) {
+          request.once('drain', writeNext);
+          return;
+        }
+      }
+      request.end();
+    }
+    writeNext();
+  });
+}
+
+async function dispatchFileAsync(absPath, originalName, targetAddress, targetPort, shouldDelete) {
+  const targets = resolveDispatchTargets(targetAddress, targetPort);
+  if (targets.length === 0) {
     if (shouldDelete) try { fs.unlinkSync(absPath); } catch (e) {}
-    return res.status(400).json({ error: 'No connected devices found on Wi-Fi' });
+    return { status: 'no_targets', okCount: 0, targetCount: 0, error: 'No connected devices found on Wi-Fi' };
   }
 
   try {
@@ -625,106 +1102,435 @@ function dispatchFile(absPath, originalName, targetAddress, targetPort, res, sho
     const fileData = fs.readFileSync(absPath);
     const header = Buffer.from(
       `--${boundary}\r\n` +
+      `Content-Disposition: form-data; name="senderName"\r\n\r\n${DEVICE_NAME}\r\n` +
+      `--${boundary}\r\n` +
       `Content-Disposition: form-data; name="file"; filename="${originalName}"\r\n` +
       `Content-Type: application/octet-stream\r\n\r\n`
     );
     const footer = Buffer.from(`\r\n--${boundary}--\r\n`);
     const body = Buffer.concat([header, fileData, footer]);
+    body.__boundary = boundary;
 
-    let completed = 0;
-    let responded = false;
-    const finish = () => {
-      if (responded) return;
-      responded = true;
-      if (shouldDelete) try { fs.unlinkSync(absPath); } catch (e) {}
-      res.json({ status: 'ok', file: originalName, targetCount: targets.length });
-    };
-    targets.forEach(t => {
+    let okCount = 0;
+    for (const t of targets) {
       const transferId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       console.log(`📤 Dispatching "${originalName}" to ${t.address}:${t.port} (transferId=${transferId})`);
-      const request = http.request({
-        hostname: t.address,
-        port: t.port,
-        path: '/api/upload',
-        method: 'POST',
-        headers: {
-          'Content-Type': `multipart/form-data; boundary=${boundary}`,
-          'Content-Length': body.length,
-          'X-ClipShare-Transfer-Id': transferId
-        },
-        timeout: 15000
-      }, (response) => {
-        response.resume(); // consume response to free socket
-        console.log(`✅ Sent "${originalName}" to ${t.address} (HTTP ${response.statusCode})`);
-        completed++;
-        if (completed === targets.length) finish();
+      const resInfo = await sendChunkedHttpUpload(t, body, originalName, transferId);
+      recordTransfer({
+        fileName: originalName,
+        direction: 'SENT',
+        peerName: t.name || t.address,
+        localPath: shouldDelete ? null : absPath,
+        byteCount: fileData.length,
+        status: resInfo.ok ? 'COMPLETED' : 'FAILED',
+        statusMessage: resInfo.ok ? `Sent to ${t.name || t.address}` : resInfo.error
       });
+      if (resInfo.ok) okCount++;
+    }
 
-      request.on('error', (err) => {
-        console.error(`❌ Failed sending "${originalName}" to ${t.address}: ${err.message}`);
-        completed++;
-        if (completed === targets.length) finish();
+    if (shouldDelete) try { fs.unlinkSync(absPath); } catch (e) {}
+
+    if (okCount > 0) {
+      emitNotchActivity({
+        title: `Sent ${originalName}`,
+        subtitle: targets.length === 1 ? `To ${targets[0].name}` : `Delivered to ${okCount}/${targets.length} device(s)`,
+        kind: 'success'
       });
-
-      request.on('timeout', () => {
-        console.error(`⏱ Timeout sending "${originalName}" to ${t.address}`);
-        request.destroy();
+    } else {
+      emitNotchActivity({
+        title: `Failed ${originalName}`,
+        subtitle: targets.length === 1 ? `Could not reach ${targets[0].name}` : 'No target accepted upload',
+        kind: 'error'
       });
-
-      request.write(body);
-      request.end();
-    });
+    }
+    return { status: okCount > 0 ? 'ok' : 'failed', okCount, targetCount: targets.length };
   } catch (err) {
     if (shouldDelete) try { fs.unlinkSync(absPath); } catch (e) {}
-    res.status(500).json({ error: err.message });
+    emitNotchActivity({ title: 'Send Failed', subtitle: err.message, kind: 'error' });
+    return { status: 'error', okCount: 0, targetCount: targets.length, error: err.message };
   }
 }
 
-// --- Dynamic Island Media Controller Endpoints ---
-const MEDIA_PS_SCRIPT = path.join(appDir, 'media_control.ps1');
-let cachedMediaState = { hasMedia: false, playing: false, status: 'Idle', title: '', artist: '', app: '', updated: 0 };
-let mediaPollingActive = false;
+function dispatchFile(absPath, originalName, targetAddress, targetPort, res, shouldDelete) {
+  dispatchFileAsync(absPath, originalName, targetAddress, targetPort, shouldDelete).then((result) => {
+    if (result.status === 'no_targets') {
+      return res.status(400).json({ error: result.error });
+    }
+    if (result.status === 'error') {
+      return res.status(500).json({ error: result.error });
+    }
+    res.json({ status: 'ok', file: originalName, targetCount: result.targetCount, okCount: result.okCount });
+  });
+}
 
-function queryMediaState(action = 'status', value = -1) {
-  return new Promise((resolve) => {
+// Send multiple files and/or folders selected or dropped onto the Windows notch
+app.post('/api/send-paths', async (req, res) => {
+  const { paths, address, port } = req.body || {};
+  const rawPaths = Array.isArray(paths) ? paths : [];
+  const files = [];
+  for (const p of rawPaths) {
+    if (typeof p === 'string' && p.trim()) {
+      collectFilesRecursively(p.trim(), files);
+    }
+  }
+  const uniqueFiles = Array.from(new Set(files));
+  if (uniqueFiles.length === 0) {
+    emitNotchActivity({ title: 'No Valid Files', subtitle: 'Selected path contained no files', kind: 'error' });
+    return res.status(400).json({ error: 'No valid files found' });
+  }
+  const targets = resolveDispatchTargets(address, Number(port) || PORT);
+  if (targets.length === 0) {
+    emitNotchActivity({ title: 'No Devices Found', subtitle: 'Connect a device on Wi-Fi first', kind: 'error' });
+    return res.status(400).json({ error: 'No connected devices found on Wi-Fi' });
+  }
+
+  let sentFiles = 0;
+  for (const fp of uniqueFiles) {
+    const r = await dispatchFileAsync(fp, path.basename(fp), address, Number(port) || PORT, false);
+    if (r.okCount > 0) sentFiles++;
+  }
+
+  if (uniqueFiles.length > 1) {
+    emitNotchActivity({
+      title: sentFiles > 0 ? `Sent ${sentFiles}/${uniqueFiles.length} Files` : 'Batch Send Failed',
+      subtitle: targets.length === 1 ? `To ${targets[0].name}` : `Across ${targets.length} device(s)`,
+      kind: sentFiles > 0 ? 'success' : 'error'
+    });
+  }
+  res.json({ status: sentFiles > 0 ? 'ok' : 'failed', fileCount: uniqueFiles.length, sentFiles, targetCount: targets.length });
+});
+
+app.post('/api/files/open', (req, res) => {
+  const targetPath = String((req.body && req.body.path) || '').trim();
+  if (!targetPath || !fs.existsSync(targetPath)) return res.status(404).json({ error: 'File not found' });
+  try {
+    spawn('cmd', ['/c', 'start', '', targetPath], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+    res.json({ status: 'ok' });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/files/reveal', (req, res) => {
+  const targetPath = String((req.body && req.body.path) || '').trim();
+  if (!targetPath || !fs.existsSync(targetPath)) return res.status(404).json({ error: 'File not found' });
+  try {
+    spawn('explorer.exe', [`/select,${path.resolve(targetPath)}`], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+    res.json({ status: 'ok' });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/files/open-downloads', (req, res) => {
+  try {
+    spawn('explorer.exe', [downloadsDir], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
+    res.json({ status: 'ok' });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// --- Dynamic Island Media Controller + Cross-Browser Extension Bridge ---
+const MEDIA_PS_SCRIPT = path.join(appDir, 'media_control.ps1');
+let cachedMediaState = {
+  hasMedia: false, playing: false, buffering: false, status: 'Idle', title: '', artist: '', app: '',
+  siteName: '', sessionId: '', sourceType: '', currentTime: 0, duration: 0, volume: 50, muted: false,
+  artworkBase64: '', artworkUrl: '', extensionConnected: false, sessions: [], updated: 0
+};
+let cachedArtworkKey = '';
+let cachedArtworkBase64 = '';
+let selectedMediaSessionId = '';
+const browserClients = new Map();       // clientId -> { browserName, sessions, lastSeen }
+const sessionOwnerClient = new Map();   // sessionId -> clientId
+const browserCommandQueues = new Map(); // clientId -> [cmd]
+const browserLongPollWaiters = new Map(); // clientId -> Set<resolveFn>
+
+function pruneStaleBrowserClients() {
+  const now = Date.now();
+  for (const [cid, bucket] of browserClients.entries()) {
+    if (now - bucket.lastSeen > 14000) {
+      browserClients.delete(cid);
+      for (const [sid, owner] of sessionOwnerClient.entries()) {
+        if (owner === cid) sessionOwnerClient.delete(sid);
+      }
+    }
+  }
+}
+
+function enqueueBrowserMediaCommand(clientId, sessionId, action, value, position) {
+  const cmd = { sessionId, action, value, position, issuedAtMs: Date.now() };
+  const waiters = browserLongPollWaiters.get(clientId);
+  if (waiters && waiters.size > 0) {
+    browserLongPollWaiters.delete(clientId);
+    for (const resolve of waiters) {
+      try { resolve([cmd]); } catch (e) {}
+    }
+    return;
+  }
+  const q = browserCommandQueues.get(clientId) || [];
+  q.push(cmd);
+  if (q.length > 20) q.shift();
+  browserCommandQueues.set(clientId, q);
+}
+
+function mergeMediaSessions(smtcData) {
+  pruneStaleBrowserClients();
+  const extSessions = [];
+  const extBrowsers = new Set();
+  for (const bucket of browserClients.values()) {
+    if (bucket.browserName) extBrowsers.add(String(bucket.browserName).toLowerCase());
+    for (const s of (bucket.sessions || [])) {
+      if (s && s.title) extSessions.push(s);
+    }
+  }
+
+  const smtcList = Array.isArray(smtcData && smtcData.sessions) ? smtcData.sessions : [];
+  const filteredSmtc = smtcList.filter(s => {
+    const appName = String(s.browserOrApp || s.app || '').toLowerCase();
+    return !extBrowsers.has(appName);
+  });
+
+  const merged = [...extSessions, ...filteredSmtc].sort((a, b) => {
+    if (Boolean(a.playing) !== Boolean(b.playing)) return a.playing ? -1 : 1;
+    if ((a.sourceType || '') !== (b.sourceType || '')) {
+      if (a.sourceType === 'extension') return -1;
+      if (b.sourceType === 'extension') return 1;
+    }
+    if (Boolean(a.isActiveTab) !== Boolean(b.isActiveTab)) return a.isActiveTab ? -1 : 1;
+    return (Number(b.updatedAtMs) || 0) - (Number(a.updatedAtMs) || 0);
+  });
+
+  if (merged.length === 0) {
+    cachedArtworkKey = '';
+    cachedArtworkBase64 = '';
+    cachedMediaState = {
+      hasMedia: false,
+      playing: false,
+      buffering: false,
+      status: 'Idle',
+      title: '',
+      artist: '',
+      app: '',
+      siteName: '',
+      sessionId: '',
+      sourceType: '',
+      currentTime: 0,
+      duration: 0,
+      volume: (smtcData && typeof smtcData.volume === 'number') ? smtcData.volume : cachedMediaState.volume,
+      muted: Boolean(smtcData && smtcData.muted),
+      artworkBase64: '',
+      artworkUrl: '',
+      extensionConnected: browserClients.size > 0,
+      sessions: [],
+      updated: Date.now()
+    };
+    return cachedMediaState;
+  }
+
+  const primary = merged.find(s => s.sessionId === selectedMediaSessionId) || merged[0];
+  selectedMediaSessionId = primary.sessionId;
+  const trackKey = `${primary.app || primary.browserOrApp || ''}|${primary.title || ''}|${primary.artist || ''}`;
+
+  cachedMediaState = {
+    hasMedia: true,
+    playing: Boolean(primary.playing),
+    buffering: Boolean(primary.buffering),
+    status: primary.status || (primary.playing ? 'Playing' : 'Paused'),
+    title: primary.title || 'Media',
+    artist: primary.artist || primary.siteName || primary.browserOrApp || '',
+    app: primary.browserOrApp || primary.app || 'Media',
+    siteName: primary.siteName || '',
+    sessionId: primary.sessionId,
+    sourceType: primary.sourceType || 'smtc',
+    currentTime: Number(primary.currentTime || 0),
+    duration: Number(primary.duration || 0),
+    volume: primary.sourceType === 'extension'
+      ? Math.round((Number(primary.volume ?? 1) * 100))
+      : ((smtcData && typeof smtcData.volume === 'number') ? smtcData.volume : cachedMediaState.volume),
+    muted: primary.sourceType === 'extension' ? Boolean(primary.muted) : Boolean(smtcData && smtcData.muted),
+    artworkUrl: primary.artworkUrl || '',
+    artworkBase64: (primary.sourceType !== 'extension' && trackKey === cachedArtworkKey) ? cachedArtworkBase64 : '',
+    tabUrl: primary.tabUrl || '',
+    canSeek: Boolean(primary.canSeek),
+    canControlVolume: primary.canControlVolume !== false,
+    canNextPrev: primary.canNextPrev !== false,
+    extensionConnected: browserClients.size > 0,
+    sessions: merged,
+    updated: Date.now()
+  };
+  return cachedMediaState;
+}
+
+let mediaQueryInFlight = null;
+let mediaRetryAfter = 0;
+function queryMediaState(action = 'status', value = -1, forceArt = false, sessionId = '', position = -1) {
+  if (action === 'status' && mediaQueryInFlight) return mediaQueryInFlight;
+  if (action === 'status' && Date.now() < mediaRetryAfter) return Promise.resolve(cachedMediaState);
+  const query = new Promise((resolve) => {
+    if (action === 'select_session' && sessionId) {
+      selectedMediaSessionId = sessionId;
+      return resolve(mergeMediaSessions({ volume: cachedMediaState.volume, muted: cachedMediaState.muted, sessions: cachedMediaState.sessions.filter(s => s.sourceType === 'smtc') }));
+    }
+
+    pruneStaleBrowserClients();
+    const targetSid = sessionId || selectedMediaSessionId || cachedMediaState.sessionId;
+    if (action && action !== 'status' && targetSid && sessionOwnerClient.has(targetSid)) {
+      const cid = sessionOwnerClient.get(targetSid);
+      const normAction = action === 'setvol' ? 'set_media_volume' : action;
+      const extVal = (normAction === 'set_media_volume' && value > 1) ? value / 100.0 : value;
+      enqueueBrowserMediaCommand(cid, targetSid, normAction, extVal >= 0 ? extVal : null, position >= 0 ? position : null);
+      return resolve(mergeMediaSessions({ volume: cachedMediaState.volume, muted: cachedMediaState.muted, sessions: cachedMediaState.sessions.filter(s => s.sourceType === 'smtc') }));
+    }
+
     if (!fs.existsSync(MEDIA_PS_SCRIPT)) return resolve(cachedMediaState);
-    const valArg = value >= 0 ? ` -Value ${value}` : '';
-    exec(`powershell -NoProfile -ExecutionPolicy Bypass -File "${MEDIA_PS_SCRIPT}" -Action ${action}${valArg}`, { timeout: 3500, windowsHide: true }, (err, stdout) => {
+    const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', MEDIA_PS_SCRIPT, '-Action', action];
+    if (sessionId) args.push('-SessionId', sessionId);
+    if (value >= 0) args.push('-Value', String(value));
+    if (position >= 0) args.push('-Position', String(position));
+    if (forceArt) args.push('-WithArt');
+    execFile('powershell', args, { timeout: 4500, windowsHide: true, encoding: 'utf8' }, (err, stdout) => {
       if (!err && stdout && stdout.trim()) {
         try {
           const parsed = JSON.parse(stdout.trim());
-          cachedMediaState = { ...parsed, updated: Date.now() };
-          return resolve(cachedMediaState);
+          mediaRetryAfter = 0;
+          const trackKey = parsed.hasMedia && parsed.title ? `${parsed.app || ''}|${parsed.title}|${parsed.artist || ''}` : '';
+          if (parsed.artworkBase64) {
+            cachedArtworkKey = trackKey;
+            cachedArtworkBase64 = parsed.artworkBase64;
+          } else if (!trackKey) {
+            cachedArtworkKey = '';
+            cachedArtworkBase64 = '';
+          } else if (trackKey !== cachedArtworkKey && !forceArt) {
+            cachedArtworkKey = trackKey;
+            cachedArtworkBase64 = '';
+            setTimeout(() => { queryMediaState('status', -1, true, sessionId); }, 50);
+          }
+          return resolve(mergeMediaSessions(parsed));
         } catch (e) {}
+      }
+      if (action === 'status') {
+        mediaRetryAfter = Date.now() + 15000;
+        cachedMediaState.updated = Date.now();
+        console.warn(`[media] status query failed: ${err ? err.message : 'invalid response'}; retrying in 15s`);
       }
       resolve(cachedMediaState);
     });
   });
+  if (action !== 'status') return query;
+  mediaQueryInFlight = query.finally(() => { mediaQueryInFlight = null; });
+  return mediaQueryInFlight;
 }
 
-// Background auto-poller every 2.5s so client queries are instantaneous
+// One background media sample serves the dashboard and the notch. The WPF
+// helper takes several seconds on some machines, so UI requests never spawn it.
 setInterval(() => {
-  if (Date.now() - cachedMediaState.updated > 2000) {
+  if (Date.now() - cachedMediaState.updated > 5000) {
     queryMediaState('status');
   }
-}, 2500);
+}, 6000);
 
-app.get('/api/media', async (req, res) => {
-  if (Date.now() - cachedMediaState.updated > 1500) {
-    const fresh = await queryMediaState('status');
-    return res.json(fresh);
+app.post('/api/media/browser-sessions', (req, res) => {
+  const { clientId, browserName, sessions } = req.body || {};
+  if (!clientId) return res.status(400).json({ error: 'clientId required' });
+
+  const list = (Array.isArray(sessions) ? sessions : []).filter(s => s && s.status !== 'Ended');
+  browserClients.set(String(clientId), {
+    browserName: browserName || 'Browser',
+    sessions: list,
+    lastSeen: Date.now()
+  });
+  for (const [sid, owner] of sessionOwnerClient.entries()) {
+    if (owner === clientId) sessionOwnerClient.delete(sid);
   }
+  for (const s of list) {
+    if (s && s.sessionId) sessionOwnerClient.set(s.sessionId, clientId);
+  }
+
+  const queued = browserCommandQueues.get(clientId) || [];
+  browserCommandQueues.delete(clientId);
+
+  mergeMediaSessions({
+    volume: cachedMediaState.volume,
+    muted: cachedMediaState.muted,
+    sessions: (cachedMediaState.sessions || []).filter(s => s.sourceType === 'smtc')
+  });
+
+  res.json({ ok: true, commands: queued });
+});
+
+app.get('/api/media/browser-commands', (req, res) => {
+  const clientId = String(req.query.clientId || '');
+  if (!clientId) return res.json({ commands: [] });
+
+  const queued = browserCommandQueues.get(clientId);
+  if (queued && queued.length > 0) {
+    browserCommandQueues.delete(clientId);
+    return res.json({ commands: queued });
+  }
+
+  const waitMs = Math.min(Math.max(parseInt(req.query.waitMs || '15000', 10) || 15000, 500), 20000);
+  let resolved = false;
+  let timer = null;
+  const finish = (cmds) => {
+    if (resolved) return;
+    resolved = true;
+    if (timer) clearTimeout(timer);
+    const set = browserLongPollWaiters.get(clientId);
+    if (set) {
+      set.delete(finish);
+      if (set.size === 0) browserLongPollWaiters.delete(clientId);
+    }
+    res.json({ commands: cmds || [] });
+  };
+
+  if (!browserLongPollWaiters.has(clientId)) browserLongPollWaiters.set(clientId, new Set());
+  browserLongPollWaiters.get(clientId).add(finish);
+  req.on('close', () => finish([]));
+  timer = setTimeout(() => finish([]), waitMs);
+});
+
+app.get('/api/media', (req, res) => {
   res.json(cachedMediaState);
 });
 
 app.post('/api/media/control', async (req, res) => {
-  const action = req.body && req.body.action; // 'playpause' | 'next' | 'prev' | 'setvol'
+  const action = req.body && req.body.action;
   const value = req.body && typeof req.body.value === 'number' ? req.body.value : -1;
-  if (['playpause', 'next', 'prev', 'setvol'].includes(action)) {
-    const updated = await queryMediaState(action, value);
+  const position = req.body && typeof req.body.position === 'number' ? req.body.position : -1;
+  const sessionId = req.body && typeof req.body.sessionId === 'string' ? req.body.sessionId : '';
+  const allowed = ['playpause', 'play', 'pause', 'next', 'prev', 'seek_-10', 'seek_10', 'seek_to', 'setvol', 'set_media_volume', 'toggle_mute', 'select_session', 'focus_tab'];
+  if (allowed.includes(action)) {
+    const updated = await queryMediaState(action, value, false, sessionId, position);
     return res.json({ status: 'ok', media: updated });
   }
   res.status(400).json({ error: 'invalid action' });
+});
+
+app.get('/api/notch-state', (req, res) => {
+  const clipPreview = latestClipboardText
+    ? (latestClipboardText.length > 260 ? latestClipboardText.slice(0, 260) : latestClipboardText)
+    : '';
+  res.json({
+    deviceName: DEVICE_NAME,
+    port: PORT,
+    notchActive,
+    downloadsDir,
+    peers: deduplicatedPeerList(),
+    clipboard: clipPreview,
+    clipboardSource: latestClipboardSource || 'This PC',
+    clipboardHistory: receivedClipboardHistory.slice(0, 12),
+    activeTransfers: Array.from(activeTransfers.values()),
+    transferHistory: transferHistory.slice(0, 20),
+    pendingScreenshots: pendingScreenshots.map(p => ({
+      id: p.id,
+      originalName: p.originalName,
+      senderName: p.senderName,
+      time: p.time
+    })),
+    latestActivity,
+    media: cachedMediaState
+  });
 });
 
 // Minimize main window into a topmost notch overlay
@@ -844,7 +1650,8 @@ if (-not ([System.Management.Automation.PSTypeName]'WinUtil').Type) {
   Add-Type -TypeDefinition $code
 }
 
-$all = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object StartTime -Descending
+$pids = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'clipshare_notch_profile|--app=http://127\\.0\\.0\\.1:52520/\\?notch=1' } | ForEach-Object { [int]$_.ProcessId })
+$all = @($pids | ForEach-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue } | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object StartTime -Descending)
 $target = $all | Select-Object -First 1
 if ($target) {
   $hh = $target.MainWindowHandle
@@ -889,26 +1696,65 @@ if ($target) {
   exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000, windowsHide: true }, () => {});
 }
 
+app.post('/api/window/notch-expand', (req, res) => {
+  notchMode = 'expanded';
+  windowMode = 'notch-expanded';
+  applyWindowStyle('notch-expanded', 700, 560);
+  res.json({ status: 'expanded' });
+});
+
+app.post('/api/window/notch-collapse', (req, res) => {
+  notchMode = 'compact';
+  windowMode = 'notch-compact';
+  applyWindowStyle('notch-compact', 300, 44);
+  res.json({ status: 'collapsed' });
+});
+
 let notchProc = null;
 
 app.post('/api/window/minimize', (req, res) => {
-  minimizeMainWindow();
-  notchActive = true;
-  
-  if (notchProc) {
-    try { notchProc.kill(); } catch (e) {}
-    notchProc = null;
-  }
-
+  if (notchProc) return res.json({ status: 'notch' });
   const notchScript = path.join(appDir, 'notch.ps1');
-  if (fs.existsSync(notchScript)) {
-    notchProc = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', notchScript], {
-      detached: false,
-      stdio: 'ignore',
-      windowsHide: true
-    });
-  }
-  res.json({ status: 'notch' });
+  if (!fs.existsSync(notchScript)) return res.status(500).json({ error: 'Notch script missing' });
+  const proc = spawn('powershell', ['-Sta', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', notchScript], {
+    detached: false, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
+  });
+  notchProc = proc;
+  let ready = false;
+  let output = '';
+  let errorOutput = '';
+  const timer = setTimeout(() => fail('Notch window did not become ready within 8 seconds'), 8000);
+  const fail = reason => {
+    if (ready) return;
+    ready = true;
+    clearTimeout(timer);
+    if (notchProc === proc) notchProc = null;
+    try { proc.kill(); } catch (error) {}
+    console.error(`[notch] launch failed: ${reason} ${errorOutput.trim().slice(0, 800)}`);
+    if (!res.headersSent) res.status(500).json({ error: reason, details: errorOutput.trim().slice(0, 500) });
+  };
+  proc.stdout.on('data', chunk => {
+    output += String(chunk);
+    if (output.includes('CLIPSHARE_NOTCH_READY') && !ready) {
+      ready = true;
+      clearTimeout(timer);
+      notchActive = true;
+      minimizeMainWindow();
+      console.log('[notch] window ready');
+      res.json({ status: 'notch' });
+    }
+    if (output.length > 2000) output = output.slice(-2000);
+  });
+  proc.stderr.on('data', chunk => { errorOutput += String(chunk).slice(0, 1000); });
+  proc.on('error', error => fail(error.message));
+  proc.on('exit', code => {
+    if (!ready) fail(`Notch process exited (${code})`);
+    if (notchProc === proc) {
+      notchProc = null;
+      if (notchActive) restoreMainWindow();
+      notchActive = false;
+    }
+  });
 });
 
 app.post('/api/window/restore', (req, res) => {
@@ -926,9 +1772,80 @@ app.post('/api/app/quit', (req, res) => {
   if (notchProc) {
     try { notchProc.kill(); } catch (e) {}
   }
-  setTimeout(() => {
-    process.exit(0);
-  }, 250);
+  if (inputPs) {
+    try { inputPs.kill(); } catch (e) {}
+  }
+  setTimeout(() => shutdownClipShare(), 150);
+});
+
+let shutdownStarted = false;
+function shutdownClipShare() {
+  if (shutdownStarted) return;
+  shutdownStarted = true;
+  discoveryStopped = true;
+  discoveryGeneration++;
+  for (const request of activeDiscoveryRequests) request.destroy();
+  if (clipboardMonitorRestart) clearTimeout(clipboardMonitorRestart);
+  if (clipboardMonitor) clipboardMonitor.kill();
+  try { if (notchProc) notchProc.kill(); } catch (e) {}
+  try { if (inputPs) inputPs.kill(); } catch (e) {}
+  try { server.close(); } catch (e) {}
+  try { udpInputServer.close(); } catch (e) {}
+  setTimeout(() => process.exit(0), 100);
+}
+process.once('SIGINT', shutdownClipShare);
+process.once('SIGTERM', shutdownClipShare);
+
+app.post('/api/app/uninstall', (req, res) => {
+  const removeDownloads = !!(req.body && req.body.removeDownloads);
+  if (process.platform === 'win32') {
+    const srcPs = path.join(appDir, 'uninstall.ps1');
+    if (!fs.existsSync(srcPs)) {
+      return res.status(500).json({ error: 'Uninstaller script not found' });
+    }
+    try {
+      const installDir = (process.pkg ? path.dirname(process.execPath) : appDir);
+      const stagedPs = path.join(os.tmpdir(), `clipshare_app_uninstall_${Date.now()}.ps1`);
+      fs.writeFileSync(stagedPs, fs.readFileSync(srcPs, 'utf8'), 'utf8');
+      const args = [
+        '-NoProfile',
+        '-ExecutionPolicy', 'Bypass',
+        '-WindowStyle', 'Hidden',
+        '-File', stagedPs,
+        '-Silent',
+        '-ShowUI',
+        '-WaitPid', String(process.pid),
+        '-InstallDir', installDir,
+        '-SelfCleanupScriptPath', stagedPs
+      ];
+      if (removeDownloads) args.push('-RemoveReceivedFiles');
+      const child = spawn('powershell', args, { detached: true, stdio: 'ignore', windowsHide: true });
+      child.unref();
+    } catch (e) {
+      return res.status(500).json({ error: e.message });
+    }
+  } else if (process.platform === 'darwin') {
+    try {
+      const macUninstaller = path.resolve(appDir, '..', 'macosApp', 'dist', 'Uninstall ClipShare.app', 'Contents', 'MacOS', 'UninstallClipShare');
+      if (fs.existsSync(macUninstaller)) {
+        const args = ['--wait-pid', String(process.pid), '--auto-start'];
+        if (removeDownloads) args.push('--remove-downloads');
+        const child = spawn(macUninstaller, args, { detached: true, stdio: 'ignore' });
+        child.unref();
+      } else {
+        return res.status(404).json({ error: 'macOS uninstaller bundle not found' });
+      }
+    } catch (e) {
+      return res.status(500).json({ error: e.message });
+    }
+  } else {
+    return res.status(400).json({ error: 'Unsupported platform for integrated uninstaller' });
+  }
+
+  res.json({ status: 'uninstalling' });
+  try { if (notchProc) notchProc.kill(); } catch (e) {}
+  try { if (inputPs) inputPs.kill(); } catch (e) {}
+  setTimeout(() => shutdownClipShare(), 150);
 });
 
 
@@ -941,7 +1858,7 @@ app.get('/api/pending-screenshot/:id', (req, res) => {
 });
 
 app.post('/api/pending-screenshots/resolve', (req, res) => {
-  const { id, accept } = req.body;
+  const { id, accept, alwaysTrust } = req.body || {};
   const index = pendingScreenshots.findIndex(p => p.id === id);
   if (index === -1) return res.status(404).json({ error: 'Not found' });
 
@@ -949,10 +1866,31 @@ app.post('/api/pending-screenshots/resolve', (req, res) => {
   pendingScreenshots.splice(index, 1);
 
   if (accept) {
-    const finalPath = path.join(downloadsDir, item.originalName);
+    if (alwaysTrust && item.senderName) {
+      trustedSenders.add(item.senderName);
+      saveTrustedSenders();
+    }
+    const finalPath = path.join(downloadsDir, path.basename(item.originalName));
     try {
       fs.copyFileSync(item.tempPath, finalPath);
       fs.unlinkSync(item.tempPath);
+      let fileSize = 0;
+      try { fileSize = fs.statSync(finalPath).size; } catch (e) {}
+      recordTransfer({
+        fileName: path.basename(finalPath),
+        direction: 'RECEIVED',
+        peerName: item.senderName,
+        localPath: finalPath,
+        byteCount: fileSize,
+        status: 'COMPLETED',
+        statusMessage: `Screenshot from ${item.senderName}`
+      });
+      emitNotchActivity({
+        title: `Saved ${path.basename(finalPath)}`,
+        subtitle: `Screenshot from ${item.senderName}`,
+        kind: 'success',
+        localPath: finalPath
+      });
       console.log(`✅ Accepted screenshot saved to ${finalPath}`);
       return res.json({ status: 'saved', file: item.originalName });
     } catch (e) {
@@ -966,50 +1904,81 @@ app.post('/api/pending-screenshots/resolve', (req, res) => {
 });
 
 function normalizeClipText(s) {
-  return String(s || '').replace(/\r\n/g, '\n').trim();
+  // Normalize platform line endings for echo detection while preserving all
+  // meaningful leading and trailing spaces in the actual clipboard content.
+  return String(s || '').replace(/\r\n/g, '\n');
+}
+
+function clipboardFingerprint(text) {
+  return crypto.createHash('sha256').update(String(text), 'utf8').digest('hex').slice(0, 12);
 }
 
 app.post('/api/clipboard', async (req, res) => {
-  const { text, senderId, senderName } = req.body;
+  const { text, senderId, senderName } = req.body || {};
+  if (!isLocalRequest(req) && senderId !== req.pairedDeviceId) return res.status(403).json({ error: 'Sender identity mismatch' });
   if (senderId && senderId === DEVICE_ID) {
-    return res.json({ status: 'received', ignored: 'self', length: typeof text === 'string' ? text.length : 0 });
+    return res.json({ status: 'received', ignored: 'self', bytes: typeof text === 'string' ? Buffer.byteLength(text, 'utf8') : 0 });
   }
   if (typeof text === 'string') {
-    lastCopiedText = normalizeClipText(text);
+    const normalizedIncoming = normalizeClipText(text);
+    const sender = senderName || 'Device';
     try {
+      suppressIncomingClipboard = { hash: clipboardFingerprint(text), time: Date.now() };
       await writeClipboard(text);
-      console.log(`📋 Copied clipboard from "${senderName || 'Device'}" (${text.length} chars).`);
+      clipboardMonitorText = text;
+      lastCopiedText = normalizedIncoming;
+      latestClipboardText = text;
+      latestClipboardSource = `From ${sender}`;
+      console.log(`[clipboard] applied source=${sender} hash=${clipboardFingerprint(text)} bytes=${Buffer.byteLength(text, 'utf8')}`);
 
-      receivedClipboardHistory.unshift({ senderName: senderName || 'Device', text, time: Date.now() });
+      receivedClipboardHistory.unshift({ id: crypto.randomUUID(), senderName: sender, text, time: Date.now() });
       if (receivedClipboardHistory.length > 50) receivedClipboardHistory.length = 50;
+      if (pairing.role === 'admin' && req.pairedDeviceId) {
+        for (const peer of deduplicatedPeerList().filter(p => p.id !== req.pairedDeviceId)) {
+          sendToSinglePeer(peer, text).catch(error => console.warn(`[clipboard] relay failed destination=${peer.id} reason=${error.message}`));
+        }
+      }
 
-      showNativeToast({
+      emitNotchActivity({
+        title: 'Clipboard Copied',
+        subtitle: `From ${sender} (${text.length} chars)`,
+        kind: 'clipboard'
+      });
+
+      toastIfNotNotch({
         label: 'CLIPBOARD COPIED',
-        title: senderName || 'Device',
-        body: formatTextNotificationBody(senderName || 'Device', text),
+        title: sender,
+        body: formatTextNotificationBody(sender, text),
         glyph: 'E794',
         width: 420,
         height: 160,
         duration: 5000
       });
     } catch (err) {
+      suppressIncomingClipboard = null;
       console.log(`❌ Failed to write copied text to clipboard: ${err.message}`);
-      showNativeToast({
+      emitNotchActivity({
+        title: 'Clipboard Failed',
+        subtitle: 'Could not update Windows clipboard',
+        kind: 'error'
+      });
+      toastIfNotNotch({
         label: 'CLIPBOARD COPIED',
-        title: senderName || 'Device',
+        title: sender,
         body: 'Failed to copy to Windows clipboard. Please try again.',
         glyph: 'E794',
         width: 420,
         height: 96,
         duration: 5000
       });
+      return res.status(500).json({ status: 'error', error: 'clipboard_write_failed' });
     }
-    return res.json({ status: 'received', length: text.length });
+    return res.json({ status: 'received', bytes: Buffer.byteLength(text, 'utf8') });
   }
   res.status(400).json({ error: 'Invalid payload' });
 });
 
-function sendToSinglePeer(peer, text) {
+function sendToSinglePeer(peer, text, eventId = crypto.randomUUID().slice(0, 8)) {
   return new Promise((resolve) => {
     const payload = JSON.stringify({
       text,
@@ -1018,24 +1987,53 @@ function sendToSinglePeer(peer, text) {
       timestamp: Date.now()
     });
 
-    const req = http.request({
-      hostname: peer.address,
-      port: peer.port,
-      path: '/api/clipboard',
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(payload)
-      },
-      timeout: 2500
-    }, (res) => {
-      resolve(res.statusCode === 200);
-    });
-
-    req.on('error', () => resolve(false));
-    req.on('timeout', () => { req.destroy(); resolve(false); });
-    req.write(payload);
-    req.end();
+    const attempt = (remaining) => {
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        if (!ok && remaining > 0) {
+          setTimeout(() => attempt(remaining - 1), 300);
+        } else {
+          resolve(ok);
+        }
+      };
+      const req = http.request({
+        hostname: peer.address,
+        port: peer.port,
+        path: '/api/clipboard',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+          ...pairing.sign(peer.id, 'POST', '/api/clipboard')
+        },
+        timeout: 2500
+      }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', chunk => body += chunk);
+        res.on('end', () => {
+          let ack = false;
+          try { ack = res.statusCode >= 200 && res.statusCode < 300 && JSON.parse(body).status === 'received'; } catch (e) {}
+          if (!ack) console.warn(`[clipboard] send rejected id=${eventId} destination=${peer.id || peer.address} status=${res.statusCode}`);
+          finish(ack);
+        });
+      });
+      req.on('error', error => {
+        if (settled) return;
+        console.warn(`[clipboard] send failed id=${eventId} destination=${peer.id || peer.address} reason=${error.code || error.message}`);
+        finish(false);
+      });
+      req.on('timeout', () => {
+        if (settled) return;
+        console.warn(`[clipboard] send timeout id=${eventId} destination=${peer.id || peer.address}`);
+        finish(false);
+        req.destroy();
+      });
+      req.end(payload);
+    };
+    attempt(1);
   });
 }
 
@@ -1052,26 +2050,90 @@ function markScreenshotBroadcastTime() {
   lastScreenshotBroadcastTime = Date.now();
 }
 
-setInterval(async () => {
-  try {
-    const currentClip = await readClipboard();
-    const normalizedClip = normalizeClipText(currentClip);
-    if (normalizedClip && normalizedClip !== lastCopiedText) {
-      lastCopiedText = normalizedClip;
-      const seenIds = new Set();
-      for (const peer of discoveredPeers.values()) {
-        if (peer.id !== DEVICE_ID && !seenIds.has(peer.id)) {
-          seenIds.add(peer.id);
-          sendToSinglePeer(peer, currentClip);
+let clipboardMonitor = null;
+let clipboardMonitorRestart = null;
+let clipboardMonitorBuffer = '';
+let clipboardMonitorReady = false;
+let suppressIncomingClipboard = null;
+
+async function processClipboardChange(currentClip) {
+  const normalized = normalizeClipText(currentClip);
+  if (!normalized || !normalized.trim()) return;
+  const fingerprint = clipboardFingerprint(currentClip);
+  if (suppressIncomingClipboard && suppressIncomingClipboard.hash === fingerprint && Date.now() - suppressIncomingClipboard.time < 10000) {
+    suppressIncomingClipboard = null;
+    console.log(`[clipboard] received event suppressed hash=${fingerprint}`);
+    return;
+  }
+  lastCopiedText = normalized;
+  latestClipboardText = currentClip;
+  latestClipboardSource = 'This PC';
+  const eventId = crypto.randomUUID().slice(0, 8);
+  const targets = deduplicatedPeerList();
+  receivedClipboardHistory.unshift({ id: crypto.randomUUID(), senderName: 'This PC', text: currentClip, time: Date.now() });
+  if (receivedClipboardHistory.length > 50) receivedClipboardHistory.length = 50;
+  console.log(`[clipboard] detected id=${eventId} source=windows bytes=${Buffer.byteLength(currentClip, 'utf8')} targets=${targets.length}`);
+  const results = await Promise.all(targets.map(async peer => {
+    const ok = await sendToSinglePeer(peer, currentClip, eventId);
+    console.log(`[clipboard] ${ok ? 'ack' : 'failed'} id=${eventId} destination=${peer.id}`);
+    return ok;
+  }));
+  const sent = results.filter(Boolean).length;
+  if (sent > 0) emitNotchActivity({ title: 'Clipboard Synced', subtitle: `Auto-sent to ${sent} device(s)`, kind: 'clipboard' });
+}
+
+function startClipboardMonitor() {
+  if (clipboardMonitor || shutdownStarted) return;
+  const monitorScript = path.join(appDir, 'clipboard_monitor.ps1');
+  if (!fs.existsSync(monitorScript)) { console.error('[clipboard] monitor script missing'); return; }
+  const proc = spawn('powershell', ['-Sta', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', monitorScript], {
+    windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
+  });
+  clipboardMonitor = proc;
+  proc.stdout.on('data', chunk => {
+    clipboardMonitorBuffer += chunk.toString('utf8');
+    let end;
+    while ((end = clipboardMonitorBuffer.indexOf('\n')) !== -1) {
+      const line = clipboardMonitorBuffer.slice(0, end).trim();
+      clipboardMonitorBuffer = clipboardMonitorBuffer.slice(end + 1);
+      const delimiter = line.indexOf('|');
+      if (delimiter < 0) continue;
+      try {
+        const text = Buffer.from(line.slice(delimiter + 1), 'base64').toString('utf8');
+        clipboardMonitorText = text;
+        if (!text.trim()) {
+          latestClipboardText = '';
+          latestClipboardSource = 'This PC';
         }
-      }
+        if (!clipboardMonitorReady) {
+          clipboardMonitorReady = true;
+          latestClipboardText = text;
+          lastCopiedText = normalizeClipText(text);
+          console.log('[clipboard] monitor ready');
+        } else {
+          processClipboardChange(text).catch(error => console.error(`[clipboard] processing failed: ${error.message}`));
+        }
+      } catch (error) { console.error(`[clipboard] monitor output invalid: ${error.message}`); }
     }
-  } catch (err) {}
-}, 1000);
+  });
+  proc.stderr.on('data', chunk => console.error(`[clipboard] monitor error: ${String(chunk).trim().slice(0, 500)}`));
+  proc.on('error', error => console.error(`[clipboard] monitor launch failed: ${error.message}`));
+  proc.on('exit', code => {
+    if (clipboardMonitor !== proc) return;
+    clipboardMonitor = null;
+    clipboardMonitorText = null;
+    clipboardMonitorReady = false;
+    clipboardMonitorBuffer = '';
+    if (!shutdownStarted) {
+      console.warn(`[clipboard] monitor exited code=${code}; restarting`);
+      clipboardMonitorRestart = setTimeout(startClipboardMonitor, 2000);
+    }
+  });
+}
 
 // Check for screenshots taken on Windows (Snipping tool / Win+Shift+S / PrintScreen)
 function broadcastScreenshotToPeers(filePath, fileName, contentHash) {
-  for (const peer of discoveredPeers.values()) {
+  for (const peer of deduplicatedPeerList()) {
     try {
       const boundary = '----WebKitFormBoundary' + Math.random().toString(36).substring(2);
       const fileData = fs.readFileSync(filePath);
@@ -1089,7 +2151,8 @@ function broadcastScreenshotToPeers(filePath, fileName, contentHash) {
         method: 'POST',
         headers: {
           'Content-Type': `multipart/form-data; boundary=${boundary}`,
-          'Content-Length': payload.length
+          'Content-Length': payload.length,
+          ...pairing.sign(peer.id, 'POST', '/api/upload-screenshot')
         },
         timeout: 4000
       });
@@ -1399,7 +2462,7 @@ initInputPs();
 const udpInputServer = dgram.createSocket('udp4');
 udpInputServer.on('message', (msg) => {
   try {
-    const text = msg.toString('utf8').replace(/[\r\n]+$/, '');
+    const text = pairing.verifyUDP(msg.toString('utf8'));
     if (text) {
       sendInputCmd(text);
     }
@@ -1407,6 +2470,7 @@ udpInputServer.on('message', (msg) => {
 });
 udpInputServer.on('error', (err) => {
   console.log('UDP server error:', err.message);
+  if (err.code === 'EADDRINUSE') handlePortInUse();
 });
 udpInputServer.bind(PORT, '0.0.0.0', () => {
   console.log(`⚡ UDP Input Server listening on port ${PORT}`);
@@ -1415,6 +2479,43 @@ udpInputServer.bind(PORT, '0.0.0.0', () => {
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`🚀 ClipShare Native Window launched on http://127.0.0.1:${PORT}`);
   launchNativeAppWindow();
+  startBonjourDiscovery();
+  startClipboardMonitor();
+  console.log('[discovery] manager initialized; mDNS active, subnet fallback every 120s');
+  scanLocalSubnet();
+  setInterval(() => scanLocalSubnet(), 30000);
+  let networkSignature = JSON.stringify(os.networkInterfaces());
+  setInterval(() => {
+    const current = JSON.stringify(os.networkInterfaces());
+    if (current !== networkSignature) {
+      networkSignature = current;
+      console.log('[discovery] network interfaces changed; scheduling refresh');
+      lastSubnetScan = 0;
+      if (scanInProgress) {
+        rescanAfterCurrent = true;
+        discoveryGeneration++;
+        for (const request of activeDiscoveryRequests) request.destroy();
+      }
+      else scanLocalSubnet();
+    }
+  }, 10000);
+  const knownPeerFailures = new Map();
+  setInterval(async () => {
+    for (const peer of Array.from(discoveredPeers.values())) {
+      if (scanInProgress || discoveryStopped) break;
+      const ok = await probeHost(peer.address, peer.port);
+      if (ok) knownPeerFailures.delete(peer.id);
+      else {
+        const failures = (knownPeerFailures.get(peer.id) || 0) + 1;
+        knownPeerFailures.set(peer.id, failures);
+        if (failures >= 3) {
+          discoveredPeers.delete(peer.id);
+          knownPeerFailures.delete(peer.id);
+          console.log(`[discovery] device offline id=${peer.id}`);
+        }
+      }
+    }
+  }, 20000);
 });
 
 function getLocalIPv4() {
@@ -1427,36 +2528,64 @@ function getLocalIPv4() {
   return null;
 }
 
-// mDNS peer discovery via bonjour-service (works across arbitrary subnets)
-try {
-  const publishedService = bonjour.publish({
-    name: DEVICE_NAME + ' ' + Math.random().toString(36).substring(2, 6),
-    type: 'clipshare',
-    protocol: 'tcp',
-    port: PORT,
-    txt: { id: DEVICE_ID, name: DEVICE_NAME, os: OS_TYPE, port: String(PORT), v: '1' }
-  });
-  publishedService.on('error', (err) => {
-    console.log('Bonjour publish note:', err.message);
-  });
-} catch (e) {}
+function startBonjourDiscovery() {
+  // Never advertise an instance that failed to bind the real HTTP endpoint.
+  try {
+    const publishedService = bonjour.publish({
+      name: DEVICE_NAME + ' ' + Math.random().toString(36).substring(2, 6),
+      type: 'clipshare',
+      protocol: 'tcp',
+      port: PORT,
+      txt: { id: DEVICE_ID, name: DEVICE_NAME, os: OS_TYPE, port: String(PORT), v: '1' }
+    });
+    publishedService.on('error', (err) => console.log('Bonjour publish note:', err.message));
+  } catch (e) { console.log('Bonjour publish unavailable:', e.message); }
 
-let bonjourBrowser = null;
-try {
-  bonjourBrowser = bonjour.find({ type: 'clipshare', protocol: 'tcp' }, (service) => {
-    if (!service.addresses || !service.addresses.length) return;
-    const ipv4 = service.addresses.find(a => a && a.includes('.') && !a.startsWith('127.')) || service.addresses[0];
-    const svcPort = Number(service.port) || (service.txt && Number(service.txt.port)) || 52520;
-    if (ipv4 === getLocalIPv4() && svcPort === PORT) return;
-    probeHost(ipv4, svcPort);
+  try {
+    const browser = bonjour.find({ type: 'clipshare', protocol: 'tcp' }, (service) => {
+      if (!service.addresses || !service.addresses.length) return;
+      const ipv4 = service.addresses.find(a => a && a.includes('.') && !a.startsWith('127.')) || service.addresses[0];
+      const svcPort = Number(service.port) || (service.txt && Number(service.txt.port)) || PORT;
+      if (ipv4 === getLocalIPv4() && svcPort === PORT) return;
+      probeHost(ipv4, svcPort, 0);
+    });
+    setInterval(() => {
+      try { if (browser && typeof browser.update === 'function') browser.update(); } catch (e) {}
+    }, 15000);
+  } catch (e) { console.log('Bonjour discovery unavailable:', e.message); }
+}
+
+let startupFailureShown = false;
+let portConflictHandling = false;
+function reportStartupFailure(message) {
+  if (startupFailureShown) return;
+  startupFailureShown = true;
+  const safeMessage = String(message).replace(/'/g, "''");
+  execFile('powershell', ['-NoProfile', '-STA', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('${safeMessage}', 'ClipShare', 'OK', 'Error') | Out-Null`], { windowsHide: true }, () => {});
+  setTimeout(() => shutdownClipShare(), 200);
+}
+
+function handlePortInUse() {
+  if (portConflictHandling) return;
+  portConflictHandling = true;
+  // If the occupied port belongs to ClipShare, reuse its window. Never kill
+  // the process on this port: it may belong to another application.
+  const req = http.get({ hostname: '127.0.0.1', port: PORT, path: '/api/ping', timeout: 1200 }, (res) => {
+    let body = '';
+    res.on('data', chunk => body += chunk);
+    res.on('end', () => {
+      let isClipShare = false;
+      try { const ping = JSON.parse(body); isClipShare = res.statusCode === 200 && ping.status === 'ok' && Number(ping.port) === PORT; } catch (e) {}
+      if (isClipShare) launchNativeAppWindow();
+      else reportStartupFailure('Port 52520 is already in use by another application. Close it and start ClipShare again.');
+      setTimeout(() => shutdownClipShare(), 200);
+    });
   });
-  setInterval(() => {
-    try { if (bonjourBrowser && typeof bonjourBrowser.update === 'function') bonjourBrowser.update(); } catch (e) {}
-  }, 15000);
-} catch (e) {}
+  req.on('error', () => reportStartupFailure('Port 52520 is already in use by another application. Close it and start ClipShare again.'));
+  req.on('timeout', () => req.destroy());
+}
 
 server.on('error', (err) => {
-  if (err.code === 'EADDRINUSE') {
-    launchNativeAppWindow();
-  }
+  if (err.code === 'EADDRINUSE') return handlePortInUse();
+  reportStartupFailure(`ClipShare could not start its network service: ${err.message}`);
 });

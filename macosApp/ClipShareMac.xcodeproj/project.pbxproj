@@ -22,6 +22,10 @@
 		2113 /* NotchOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2215 /* NotchOverlayView.swift */; };
 		2114 /* MainDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2216 /* MainDashboardView.swift */; };
 		2115 /* TransferDeduplicationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2218 /* TransferDeduplicationService.swift */; };
+		2116 /* NotchGeometryHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2219 /* NotchGeometryHelper.swift */; };
+		2117 /* MacNotchWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2220 /* MacNotchWindowController.swift */; };
+		2118 /* ClipShareUninstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2221 /* ClipShareUninstaller.swift */; };
+		2119 /* PairingManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2222 /* PairingManager.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -43,6 +47,10 @@
 		2216 /* MainDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainDashboardView.swift; sourceTree = "<group>"; };
 		2217 /* ClipShareMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ClipShareMac.entitlements; sourceTree = "<group>"; };
 		2218 /* TransferDeduplicationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferDeduplicationService.swift; sourceTree = "<group>"; };
+		2219 /* NotchGeometryHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchGeometryHelper.swift; sourceTree = "<group>"; };
+		2220 /* MacNotchWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNotchWindowController.swift; sourceTree = "<group>"; };
+		2221 /* ClipShareUninstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipShareUninstaller.swift; sourceTree = "<group>"; };
+		2222 /* PairingManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../shared/PairingManager.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -74,6 +82,10 @@
 				2215 /* NotchOverlayView.swift */,
 				2216 /* MainDashboardView.swift */,
 				2218 /* TransferDeduplicationService.swift */,
+				2219 /* NotchGeometryHelper.swift */,
+				2220 /* MacNotchWindowController.swift */,
+				2221 /* ClipShareUninstaller.swift */,
+				2222 /* PairingManager.swift */,
 				2202 /* Info.plist */,
 				2217 /* ClipShareMac.entitlements */,
 				2402 /* Products */,
@@ -154,6 +166,10 @@
 				2113 /* NotchOverlayView.swift in Sources */,
 				2114 /* MainDashboardView.swift in Sources */,
 				2115 /* TransferDeduplicationService.swift in Sources */,
+				2116 /* NotchGeometryHelper.swift in Sources */,
+				2117 /* MacNotchWindowController.swift in Sources */,
+				2118 /* ClipShareUninstaller.swift in Sources */,
+				2119 /* PairingManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -14,6 +14,7 @@ struct MainView: View {
     @State private var showFileImporter = false
     @State private var previewRecord: ReceivedFileRecord?
     @State private var exportRecord: ReceivedFileRecord?
+    @State private var dismissedPairInviteId: String?
 
     private let bgColor = Color(red: 0x05 / 255, green: 0x07 / 255, blue: 0x0D / 255)
     private let cardColor = Color(red: 0x0E / 255, green: 0x0E / 255, blue: 0x14 / 255).opacity(0.92)
@@ -71,6 +72,16 @@ struct MainView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .alert("ClipShare trust request", isPresented: Binding(
+            get: { vm.pairingState.role == "unpaired" && vm.pairingState.incoming?.code == nil &&
+                vm.pairingState.incoming != nil && vm.pairingState.incoming?.requestId != dismissedPairInviteId },
+            set: { _ in }
+        )) {
+            Button("Trust and show code") { dismissedPairInviteId = vm.pairingState.incoming?.requestId; vm.acceptInvite() }
+            Button("Decline", role: .cancel) { dismissedPairInviteId = vm.pairingState.incoming?.requestId; vm.declineInvite() }
+        } message: {
+            Text("\(vm.pairingState.incoming?.name ?? "A nearby device") wants to connect. Compare the code on both devices before the admin confirms.")
+        }
         .alert("Connect to Device IP", isPresented: $showIpDialog) {
             TextField("192.168.1.10", text: $manualIpText)
                 .keyboardType(.decimalPad)
@@ -345,6 +356,45 @@ struct MainView: View {
 
     private var devicesSection: some View {
         VStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(vm.pairingState.role == "admin" ? "Admin device · private sync" :
+                         vm.pairingState.role == "member" ? "Connected to admin · private sync" : "Private sync is off")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                }
+                if vm.pairingState.role == "unpaired" {
+                    Button("Make this device admin") { vm.becomeAdmin() }
+                    if let invite = vm.pairingState.incoming {
+                        if let code = invite.code {
+                            Text("Compare code \(code) on both devices. Waiting for admin confirmation.")
+                                .foregroundStyle(.white)
+                        } else {
+                            Text("\(invite.name) wants to connect. Trust this device?")
+                                .foregroundStyle(.white)
+                            HStack {
+                                Button("Trust and show code") { vm.acceptInvite() }
+                                Button("Decline") { vm.declineInvite() }
+                            }
+                        }
+                    }
+                } else if vm.pairingState.role == "member", let admin = vm.pairingState.adminId {
+                    Button("Leave group") { vm.revokePair(admin) }
+                } else {
+                    ForEach(vm.pairingState.outgoing, id: \.requestId) { item in
+                        Text("\(item.name): \(item.code ?? "Waiting for approval")")
+                            .foregroundStyle(.white)
+                        if item.code != nil {
+                            Button("Codes match · connect") { vm.confirmInvite(item.requestId) }
+                        }
+                    }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 16).fill(cardColor))
+
             HStack {
                 Label("Connected Devices", systemImage: "laptopcomputer.and.iphone")
                     .font(.system(size: 14, weight: .semibold))
@@ -404,6 +454,7 @@ struct MainView: View {
 
             Spacer()
 
+            if vm.pairingState.peers.contains(where: { $0.id == peer.id }) {
             Menu {
                 Button {
                     photosPickerPeer = peer
@@ -434,6 +485,12 @@ struct MainView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
                     .background(Capsule().fill(appleBlue))
+            }
+            Button("Remove") { vm.revokePair(peer.id) }
+            } else if vm.pairingState.role == "admin" {
+                Button("Invite") { vm.invite(peer) }
+            } else {
+                Text("Unpaired").foregroundStyle(secondaryText)
             }
         }
         .padding(14)

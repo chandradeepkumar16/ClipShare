@@ -102,12 +102,14 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             while (true) {
                 try {
-                    val peer = _livePeers.value.firstOrNull { it.os.contains("win", true) } ?: _livePeers.value.firstOrNull()
+                    val trusted = PairingManager.trustedPeers(_livePeers.value)
+                    val peer = trusted.firstOrNull { it.os.contains("win", true) } ?: trusted.firstOrNull()
                     if (peer != null) {
                         val url = java.net.URL("http://${peer.host}:${peer.port}/api/media")
                         val conn = url.openConnection() as java.net.HttpURLConnection
                         conn.connectTimeout = 1500
                         conn.readTimeout = 1500
+                        PairingManager.sign(peer.id, "GET", "/api/media").forEach { (key, value) -> conn.setRequestProperty(key, value) }
                         if (conn.responseCode == 200) {
                             val stream = conn.inputStream.bufferedReader().use { it.readText() }
                             val json = org.json.JSONObject(stream)
@@ -175,12 +177,20 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     val peersState by _livePeers.collectAsState()
+                    val pairingState by PairingManager.state.collectAsState()
                     val mediaState by _mediaState.collectAsState()
                     val fileHistoryState by FileHistoryStore.getInstance(this@MainActivity).records.collectAsState()
 
                     ModernClipScreen(
                         initialText = initialText,
                         peers = peersState,
+                        pairing = pairingState,
+                        onBecomeAdmin = { pairingAction { PairingManager.becomeAdmin() } },
+                        onInvite = { peer -> pairingAction { PairingManager.invite(peer) } },
+                        onAcceptInvite = { pairingAction { PairingManager.accept() } },
+                        onDeclineInvite = { PairingManager.decline() },
+                        onConfirmInvite = { id -> pairingAction { PairingManager.confirm(id) } },
+                        onRevoke = { id -> pairingAction { PairingManager.revoke(id) } },
                         media = mediaState,
                         fileHistory = fileHistoryState,
                         onSendToPeer = { peer, text -> sendText(peer, text) },
@@ -224,8 +234,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun pairingAction(action: suspend () -> Unit) {
+        lifecycleScope.launch {
+            try { action() }
+            catch (error: Exception) {
+                Toast.makeText(this@MainActivity, error.message ?: "Pairing failed", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun openTouchpad() {
-        val peers = _livePeers.value
+        val peers = PairingManager.trustedPeers(_livePeers.value)
         val target = peers.firstOrNull { it.os.equals("windows", ignoreCase = true) } ?: peers.firstOrNull()
         if (target != null) {
             val intent = Intent(this, TouchpadActivity::class.java).apply {
@@ -239,7 +258,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openScreenMirror() {
-        val peers = _livePeers.value
+        val peers = PairingManager.trustedPeers(_livePeers.value)
         val target = peers.firstOrNull { it.os.equals("windows", ignoreCase = true) } ?: peers.firstOrNull()
         if (target != null) {
             val intent = Intent(this, ScreenMirrorActivity::class.java).apply {
@@ -263,7 +282,7 @@ class MainActivity : ComponentActivity() {
 
     private fun broadcastText(text: String) {
         val selfId = syncService?.discoveryManager?.deviceId
-        val peers = _livePeers.value.distinctBy { it.id }.filter { it.id != selfId }
+        val peers = PairingManager.trustedPeers(_livePeers.value.distinctBy { it.id }).filter { it.id != selfId }
         if (peers.isEmpty()) {
             Toast.makeText(this, "No devices connected on Wi-Fi", Toast.LENGTH_SHORT).show()
             return
@@ -272,13 +291,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun controlMedia(action: String) {
-        val peer = _livePeers.value.firstOrNull { it.os.contains("win", true) } ?: _livePeers.value.firstOrNull() ?: return
+        val trusted = PairingManager.trustedPeers(_livePeers.value)
+        val peer = trusted.firstOrNull { it.os.contains("win", true) } ?: trusted.firstOrNull() ?: return
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 val url = java.net.URL("http://${peer.host}:${peer.port}/api/media/control")
                 val conn = url.openConnection() as java.net.HttpURLConnection
                 conn.requestMethod = "POST"
                 conn.setRequestProperty("Content-Type", "application/json")
+                PairingManager.sign(peer.id, "POST", "/api/media/control").forEach { (key, value) -> conn.setRequestProperty(key, value) }
                 conn.doOutput = true
                 conn.connectTimeout = 1500
                 conn.outputStream.use { os ->
@@ -348,6 +369,13 @@ class MainActivity : ComponentActivity() {
 fun ModernClipScreen(
     initialText: String,
     peers: List<DevicePeer>,
+    pairing: PairingState,
+    onBecomeAdmin: () -> Unit,
+    onInvite: (DevicePeer) -> Unit,
+    onAcceptInvite: () -> Unit,
+    onDeclineInvite: () -> Unit,
+    onConfirmInvite: (String) -> Unit,
+    onRevoke: (String) -> Unit,
     media: MediaState,
     fileHistory: List<FileTransferRecord>,
     onSendToPeer: (DevicePeer, String) -> Unit,
@@ -451,7 +479,7 @@ fun ModernClipScreen(
                             .padding(horizontal = 8.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            "${peers.size} connected",
+                        "${peers.count { peer -> pairing.peers.any { it.id == peer.id } }} connected",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFF30D158)
@@ -627,6 +655,38 @@ fun ModernClipScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
+            Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF14141C)).padding(12.dp)) {
+                Text(when (pairing.role) {
+                    "admin" -> "Admin device · private sync"
+                    "member" -> "Connected to admin · private sync"
+                    else -> "Private sync is off"
+                }, color = Color.White, fontWeight = FontWeight.SemiBold)
+                if (pairing.role == "unpaired") {
+                    TextButton(onClick = onBecomeAdmin) { Text("Make this device admin") }
+                    pairing.incoming?.let { invite ->
+                        Text(if (invite.code == null) "${invite.name} wants to connect. Trust this device?"
+                            else "Compare code ${invite.code} on both devices. Waiting for admin confirmation.",
+                            color = Color.White)
+                        if (invite.code == null) Row {
+                            TextButton(onClick = onAcceptInvite) { Text("Trust") }
+                            TextButton(onClick = onDeclineInvite) { Text("Decline") }
+                        }
+                    }
+                } else if (pairing.role == "member") {
+                    TextButton(onClick = { pairing.adminId?.let(onRevoke) }) { Text("Leave group") }
+                } else {
+                    pairing.outgoing.forEach { pending ->
+                        Text("${pending.name}: ${pending.code ?: "waiting for approval"}", color = Color.White)
+                        if (pending.code != null) TextButton(onClick = { onConfirmInvite(pending.requestId) }) {
+                            Text("Codes match · connect")
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
             // Nearby devices header
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -677,6 +737,10 @@ fun ModernClipScreen(
                         AnimatedVisibility(visible = true, enter = fadeIn() + slideInVertically()) {
                             DeviceTile(
                                 peer = peer,
+                                trusted = pairing.peers.any { it.id == peer.id },
+                                canInvite = pairing.role == "admin",
+                                onInvite = { onInvite(peer) },
+                                onRevoke = { onRevoke(peer.id) },
                                 onSend = { onSendToPeer(peer, textInput) },
                                 onSendFile = {
                                     selectedPeerForFile = peer
@@ -720,7 +784,8 @@ fun ModernClipScreen(
 }
 
 @Composable
-fun DeviceTile(peer: DevicePeer, onSend: () -> Unit, onSendFile: () -> Unit) {
+fun DeviceTile(peer: DevicePeer, trusted: Boolean, canInvite: Boolean, onInvite: () -> Unit,
+               onRevoke: () -> Unit, onSend: () -> Unit, onSendFile: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -763,20 +828,22 @@ fun DeviceTile(peer: DevicePeer, onSend: () -> Unit, onSendFile: () -> Unit) {
                 )
             }
 
-            IconButton(onClick = onSendFile, modifier = Modifier.size(36.dp)) {
+            if (trusted) IconButton(onClick = onSendFile, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Default.AttachFile, contentDescription = "Send File", tint = Color(0xFFA1A1A6), modifier = Modifier.size(18.dp))
             }
 
             Spacer(modifier = Modifier.width(4.dp))
 
             Button(
-                onClick = onSend,
+                onClick = if (trusted) onSend else onInvite,
+                enabled = trusted || canInvite,
                 shape = RoundedCornerShape(999.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF)),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
             ) {
-                Text("Send", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (trusted) "Send" else if (canInvite) "Invite" else "Unpaired", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
+            if (trusted) TextButton(onClick = onRevoke) { Text("Remove") }
         }
     }
 }

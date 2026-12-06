@@ -7,6 +7,7 @@ import UIKit
 @MainActor
 final class ClipShareViewModel: ObservableObject {
     @Published var peers: [DevicePeer] = []
+    @Published var pairingState = PairingManager.shared.snapshot()
     @Published var mediaState = MediaState()
     @Published var receivedFiles: [ReceivedFileRecord] = []
     @Published var toastMessage: String?
@@ -32,8 +33,13 @@ final class ClipShareViewModel: ObservableObject {
             }
             .store(in: &cancellables)
 
+        NotificationCenter.default.publisher(for: PairingManager.changed)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.pairingState = PairingManager.shared.snapshot() }
+            .store(in: &cancellables)
+
         syncEngine.getActivePeers = { [weak self] in
-            self?.peers ?? []
+            PairingManager.shared.trustedPeers(self?.peers ?? [])
         }
 
         syncEngine.onIncomingClipboard = { [weak self] payload in
@@ -87,6 +93,7 @@ final class ClipShareViewModel: ObservableObject {
     }
 
     func sendText(_ text: String, to peer: DevicePeer) {
+        guard PairingManager.shared.isTrusted(peer.id) else { showToast("Trust this device first"); return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         Task {
@@ -104,7 +111,7 @@ final class ClipShareViewModel: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         var seen = Set<String>()
-        let uniquePeers = peers.filter { $0.id != discoveryManager.deviceId && seen.insert($0.id).inserted }
+        let uniquePeers = PairingManager.shared.trustedPeers(peers).filter { $0.id != discoveryManager.deviceId && seen.insert($0.id).inserted }
         guard !uniquePeers.isEmpty else {
             showToast("No devices connected on Wi-Fi")
             return
@@ -115,6 +122,7 @@ final class ClipShareViewModel: ObservableObject {
     }
 
     func sendPickedPhotos(_ results: [PHPickerResult], to peer: DevicePeer) {
+        guard PairingManager.shared.isTrusted(peer.id) else { showToast("Trust this device first"); return }
         guard !results.isEmpty else { return }
         showToast("Preparing \(results.count) image\(results.count == 1 ? "" : "s")...")
 
@@ -125,6 +133,7 @@ final class ClipShareViewModel: ObservableObject {
     }
 
     func sendFiles(_ urls: [URL], to peer: DevicePeer) {
+        guard PairingManager.shared.isTrusted(peer.id) else { showToast("Trust this device first"); return }
         guard !urls.isEmpty else { return }
         showToast("Preparing \(urls.count) file\(urls.count == 1 ? "" : "s")...")
 
@@ -166,6 +175,21 @@ final class ClipShareViewModel: ObservableObject {
         discoveryManager.addManualPeer(ip: ip)
         showToast("Probing \(ip)...")
     }
+
+    func becomeAdmin() {
+        do { try PairingManager.shared.becomeAdmin() } catch { showToast(error.localizedDescription) }
+    }
+    func invite(_ peer: DevicePeer) {
+        Task { do { try await PairingManager.shared.invite(peer) } catch { showToast(error.localizedDescription) } }
+    }
+    func acceptInvite() {
+        Task { do { try await PairingManager.shared.accept() } catch { showToast(error.localizedDescription) } }
+    }
+    func declineInvite() { PairingManager.shared.decline() }
+    func confirmInvite(_ requestId: String) {
+        Task { do { try await PairingManager.shared.confirm(requestId) } catch { showToast(error.localizedDescription) } }
+    }
+    func revokePair(_ id: String) { Task { await PairingManager.shared.revoke(id) } }
 
     func openTouchpad() {
         if let target = preferredDesktopPeer() {
@@ -254,7 +278,8 @@ final class ClipShareViewModel: ObservableObject {
     }
 
     private func preferredDesktopPeer() -> DevicePeer? {
-        peers.first(where: { $0.os.localizedCaseInsensitiveContains("win") }) ?? peers.first
+        let trusted = PairingManager.shared.trustedPeers(peers)
+        return trusted.first(where: { $0.os.localizedCaseInsensitiveContains("win") }) ?? trusted.first
     }
 
     private func startMediaPolling() {

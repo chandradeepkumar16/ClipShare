@@ -13,6 +13,11 @@ import android.os.Build
 import android.os.IBinder
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class ClipSyncService : Service() {
 
@@ -28,6 +33,7 @@ class ClipSyncService : Service() {
     lateinit var syncEngine: ClipboardSyncEngine
     lateinit var trustStore: TrustStore
     private val receivedScreenshotHashes = mutableSetOf<String>()
+    private val pairingScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     inner class LocalBinder : Binder() {
         fun getService(): ClipSyncService = this@ClipSyncService
@@ -97,6 +103,29 @@ class ClipSyncService : Service() {
         trustStore = TrustStore(this)
         syncEngine = ClipboardSyncEngine(this)
         discoveryManager = NetworkDiscoveryManager(this, syncEngine.port)
+        PairingManager.configure(this, discoveryManager.deviceId, discoveryManager.deviceName, syncEngine.port)
+        var lastInviteId: String? = null
+        pairingScope.launch {
+            PairingManager.state.collect { state ->
+                val invite = state.incoming
+                if (invite == null) {
+                    if (lastInviteId != null) getSystemService(NotificationManager::class.java)?.cancel(103)
+                    lastInviteId = null
+                } else if (invite.code == null && invite.requestId != lastInviteId) {
+                    lastInviteId = invite.requestId
+                    val open = PendingIntent.getActivity(this@ClipSyncService, 103,
+                        Intent(this@ClipSyncService, MainActivity::class.java),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                    val notification = NotificationCompat.Builder(this@ClipSyncService, "clipshare_pairing")
+                        .setSmallIcon(android.R.drawable.stat_sys_warning)
+                        .setContentTitle("ClipShare trust request")
+                        .setContentText("${invite.name} wants to join your private sync group")
+                        .setContentIntent(open).setAutoCancel(true)
+                        .setPriority(NotificationCompat.PRIORITY_HIGH).build()
+                    getSystemService(NotificationManager::class.java)?.notify(103, notification)
+                }
+            }
+        }
 
         syncEngine.startServer(discoveryManager.deviceId, discoveryManager.deviceName)
         discoveryManager.start()
@@ -198,7 +227,7 @@ class ClipSyncService : Service() {
                         id
                     )
                     val rawPeers = discoveryManager.peersList.value ?: emptyList()
-                    val peers = rawPeers.distinctBy { it.id }.filter { it.id != discoveryManager.deviceId }
+                    val peers = PairingManager.trustedPeers(rawPeers.distinctBy { it.id })
                     if (peers.isNotEmpty()) {
                         if (isScreenshot) {
                             Toast.makeText(this, "Screenshot detected! Sending to PC...", Toast.LENGTH_SHORT).show()
@@ -353,7 +382,7 @@ class ClipSyncService : Service() {
             val text = item.text?.toString() ?: ""
             val uri = item.uri
             val rawPeers = discoveryManager.peersList.value ?: emptyList()
-            val peers = rawPeers.distinctBy { it.id }.filter { it.id != discoveryManager.deviceId }
+            val peers = PairingManager.trustedPeers(rawPeers.distinctBy { it.id })
 
             // Check if text is same as already synced or empty
             if (text.isNotBlank()) {
@@ -384,6 +413,7 @@ class ClipSyncService : Service() {
     }
 
     override fun onDestroy() {
+        pairingScope.cancel()
         super.onDestroy()
         screenshotObserver?.let { contentResolver.unregisterContentObserver(it) }
         discoveryManager.stop()
@@ -405,6 +435,7 @@ class ClipSyncService : Service() {
             }
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(channel)
+            manager.createNotificationChannel(NotificationChannel("clipshare_pairing", "Pairing requests", NotificationManager.IMPORTANCE_HIGH))
         }
     }
 

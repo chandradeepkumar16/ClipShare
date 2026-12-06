@@ -43,6 +43,27 @@ struct ClipboardPayload: Codable, Equatable {
 struct ClipboardResponse: Codable, Equatable {
     let status: String
     let bytes: Int
+
+    enum CodingKeys: String, CodingKey { case status, bytes, length }
+
+    init(status: String, bytes: Int) {
+        self.status = status
+        self.bytes = bytes
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        status = try container.decode(String.self, forKey: .status)
+        bytes = (try? container.decode(Int.self, forKey: .bytes))
+            ?? (try? container.decode(Int.self, forKey: .length))
+            ?? 0
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(status, forKey: .status)
+        try container.encode(bytes, forKey: .bytes)
+    }
 }
 
 struct MediaState: Codable, Equatable {

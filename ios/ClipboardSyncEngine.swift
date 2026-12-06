@@ -37,6 +37,7 @@ final class ClipboardSyncEngine {
     func startServer(deviceId: String, deviceName: String) {
         self.deviceId = deviceId
         self.deviceName = deviceName
+        PairingManager.shared.configure(deviceId: deviceId, deviceName: deviceName, port: Int(port))
         startListener(attemptPort: preferredPort)
     }
 
@@ -67,6 +68,7 @@ final class ClipboardSyncEngine {
                 switch state {
                 case .ready:
                     self.port = attemptPort
+                    PairingManager.shared.configure(deviceId: self.deviceId, deviceName: self.deviceName, port: Int(attemptPort))
                     print("ClipShare iOS HTTP server listening on port \(attemptPort)")
                     DispatchQueue.main.async {
                         self.onPortChanged?(attemptPort)
@@ -235,8 +237,43 @@ final class ClipboardSyncEngine {
         return nil
     }
 
+    private func remoteHost(_ connection: NWConnection) -> String {
+        if case .hostPort(let host, _) = connection.endpoint { return String(describing: host).replacingOccurrences(of: "::ffff:", with: "") }
+        return ""
+    }
+
     private func routeRequest(method: String, path: String, headers: [String: String], body: Data, connection: NWConnection) {
+        let pairingRoute = path == "/api/pair/request" || path == "/api/pair/accept" || path == "/api/pair/finalize"
+        if path != "/api/ping" && !pairingRoute && !PairingManager.shared.verify(headers, method: method, path: path) {
+            sendJSON(["status": "error", "error": "pairing_required"], statusCode: 403, connection: connection)
+            return
+        }
         switch (method, path) {
+        case ("POST", "/api/pair/request"):
+            do {
+                let json = try JSONSerialization.jsonObject(with: body) as? [String: Any] ?? [:]
+                try PairingManager.shared.receiveRequest(json, host: remoteHost(connection))
+                sendJSON(["status": "pending_user_approval"], connection: connection)
+            } catch { sendJSON(["error": error.localizedDescription], statusCode: 409, connection: connection) }
+
+        case ("POST", "/api/pair/accept"):
+            do {
+                let json = try JSONSerialization.jsonObject(with: body) as? [String: Any] ?? [:]
+                try PairingManager.shared.receiveAccept(json, host: remoteHost(connection))
+                sendJSON(["status": "awaiting_code_confirmation"], connection: connection)
+            } catch { sendJSON(["error": error.localizedDescription], statusCode: 409, connection: connection) }
+
+        case ("POST", "/api/pair/finalize"):
+            do {
+                let json = try JSONSerialization.jsonObject(with: body) as? [String: Any] ?? [:]
+                try PairingManager.shared.finalize(json["requestId"] as? String ?? "", headers: headers)
+                sendJSON(["status": "paired"], connection: connection)
+            } catch { sendJSON(["error": error.localizedDescription], statusCode: 403, connection: connection) }
+
+        case ("POST", "/api/pair/revoke"):
+            PairingManager.shared.receiveRevoke(headers["x-clipshare-id"] ?? "")
+            sendJSON(["status": "revoked"], connection: connection)
+
         case ("GET", "/api/ping"):
             sendJSON([
                 "status": "ok",
@@ -248,7 +285,7 @@ final class ClipboardSyncEngine {
             ], connection: connection)
 
         case ("GET", "/api/devices"):
-            let peers = (getActivePeers?() ?? []).map {
+            let peers = PairingManager.shared.trustedPeers(getActivePeers?() ?? []).map {
                 [
                     "id": $0.id,
                     "name": $0.name,
@@ -263,15 +300,32 @@ final class ClipboardSyncEngine {
 
         case ("POST", "/api/clipboard"):
             if let payload = try? JSONDecoder().decode(ClipboardPayload.self, from: body) {
+                guard payload.senderId == headers["x-clipshare-id"] else {
+                    sendJSON(["error": "sender_mismatch"], statusCode: 403, connection: connection)
+                    return
+                }
                 if !payload.senderId.isEmpty && payload.senderId == deviceId {
                     sendJSON(["status": "received", "ignored": "self", "bytes": payload.text.utf8.count], connection: connection)
                     return
                 }
-                DispatchQueue.main.async {
+                var applied = false
+                DispatchQueue.main.sync {
                     UIPasteboard.general.string = payload.text
-                    self.onIncomingClipboard?(payload)
+                    applied = UIPasteboard.general.string == payload.text
+                    if applied { self.onIncomingClipboard?(payload) }
                 }
-                sendJSON(["status": "received", "bytes": payload.text.utf8.count], connection: connection)
+                if applied {
+                    if PairingManager.shared.snapshot().role == "admin" {
+                        let others = PairingManager.shared.trustedPeers(getActivePeers?() ?? []).filter { $0.id != payload.senderId }
+                        for peer in others {
+                            Task { _ = await self.sendTextToPeer(text: payload.text, peer: peer,
+                                                                  deviceId: self.deviceId, deviceName: self.deviceName) }
+                        }
+                    }
+                    sendJSON(["status": "received", "bytes": payload.text.utf8.count], connection: connection)
+                } else {
+                    sendJSON(["status": "error", "error": "clipboard_write_failed"], statusCode: 500, connection: connection)
+                }
             } else {
                 sendJSON(["status": "error"], statusCode: 400, connection: connection)
             }
@@ -549,6 +603,7 @@ final class ClipboardSyncEngine {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let payload = ClipboardPayload(text: text, senderId: deviceId, senderName: deviceName)
         req.httpBody = try? JSONEncoder().encode(payload)
+        guard PairingManager.shared.authorize(&req, peerId: peer.id) else { return false }
 
         do {
             let (data, response) = try await session.data(for: req)
@@ -613,6 +668,7 @@ final class ClipboardSyncEngine {
         if totalLength > 0 {
             req.setValue("\(totalLength)", forHTTPHeaderField: "Content-Length")
         }
+        guard PairingManager.shared.authorize(&req, peerId: peer.id) else { return (false, "Device is not paired") }
 
         do {
             let (data, response) = try await session.upload(for: req, fromFile: multipartURL)
@@ -630,6 +686,7 @@ final class ClipboardSyncEngine {
         guard let url = URL(string: "http://\(peer.host):\(peer.port)/api/media") else { return nil }
         var req = URLRequest(url: url)
         req.timeoutInterval = 1.5
+        guard PairingManager.shared.authorize(&req, peerId: peer.id) else { return nil }
         do {
             let (data, response) = try await session.data(for: req)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
@@ -646,6 +703,7 @@ final class ClipboardSyncEngine {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 1.5
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["action": action])
+        guard PairingManager.shared.authorize(&req, peerId: peer.id) else { return nil }
         do {
             let (data, response) = try await session.data(for: req)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200,

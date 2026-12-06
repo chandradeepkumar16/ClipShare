@@ -43,6 +43,27 @@ struct ClipboardPayload: Codable, Equatable {
 struct ClipboardResponse: Codable, Equatable {
     let status: String
     let bytes: Int
+
+    enum CodingKeys: String, CodingKey { case status, bytes, length }
+
+    init(status: String, bytes: Int) {
+        self.status = status
+        self.bytes = bytes
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        status = try container.decode(String.self, forKey: .status)
+        bytes = (try? container.decode(Int.self, forKey: .bytes))
+            ?? (try? container.decode(Int.self, forKey: .length))
+            ?? 0
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(status, forKey: .status)
+        try container.encode(bytes, forKey: .bytes)
+    }
 }
 
 struct ClipboardHistoryItem: Identifiable, Codable, Equatable {
@@ -53,13 +74,126 @@ struct ClipboardHistoryItem: Identifiable, Codable, Equatable {
     let timestamp: Date
 }
 
+struct MediaSessionItem: Identifiable, Codable, Equatable, Hashable {
+    var id: String { sessionId }
+    let sessionId: String
+    let sourceType: String // "extension" | "native" | "browserTab"
+    let browserOrApp: String
+    let siteName: String
+    let title: String
+    let artist: String
+    let status: String
+    let playing: Bool
+    let buffering: Bool
+    let currentTime: Double
+    let duration: Double
+    let volume: Double
+    let muted: Bool
+    let artworkUrl: String
+    let tabUrl: String
+    let isActiveTab: Bool
+    let canSeek: Bool
+    let canControlVolume: Bool
+    let canNextPrev: Bool
+    let updatedAtMs: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case sessionId, sourceType, browserOrApp, siteName, title, artist, status
+        case playing, buffering, currentTime, duration, volume, muted
+        case artworkUrl, tabUrl, isActiveTab, canSeek, canControlVolume, canNextPrev, updatedAtMs
+    }
+
+    init(
+        sessionId: String,
+        sourceType: String,
+        browserOrApp: String,
+        siteName: String,
+        title: String,
+        artist: String,
+        status: String,
+        playing: Bool,
+        buffering: Bool = false,
+        currentTime: Double = 0,
+        duration: Double = 0,
+        volume: Double = 1.0,
+        muted: Bool = false,
+        artworkUrl: String = "",
+        tabUrl: String = "",
+        isActiveTab: Bool = false,
+        canSeek: Bool = false,
+        canControlVolume: Bool = false,
+        canNextPrev: Bool = false,
+        updatedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        self.sessionId = sessionId
+        self.sourceType = sourceType
+        self.browserOrApp = browserOrApp
+        self.siteName = siteName
+        self.title = title
+        self.artist = artist
+        self.status = status
+        self.playing = playing
+        self.buffering = buffering
+        self.currentTime = currentTime
+        self.duration = duration
+        self.volume = volume
+        self.muted = muted
+        self.artworkUrl = artworkUrl
+        self.tabUrl = tabUrl
+        self.isActiveTab = isActiveTab
+        self.canSeek = canSeek
+        self.canControlVolume = canControlVolume
+        self.canNextPrev = canNextPrev
+        self.updatedAtMs = updatedAtMs
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        self.sourceType = (try? c.decodeIfPresent(String.self, forKey: .sourceType)) ?? "extension"
+        self.browserOrApp = (try? c.decodeIfPresent(String.self, forKey: .browserOrApp)) ?? "Browser"
+        self.siteName = (try? c.decodeIfPresent(String.self, forKey: .siteName)) ?? ""
+        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? "Media"
+        self.artist = (try? c.decodeIfPresent(String.self, forKey: .artist)) ?? ""
+        self.status = (try? c.decodeIfPresent(String.self, forKey: .status)) ?? "Paused"
+        self.playing = (try? c.decodeIfPresent(Bool.self, forKey: .playing)) ?? false
+        self.buffering = (try? c.decodeIfPresent(Bool.self, forKey: .buffering)) ?? false
+        self.currentTime = (try? c.decodeIfPresent(Double.self, forKey: .currentTime)) ?? 0
+        self.duration = (try? c.decodeIfPresent(Double.self, forKey: .duration)) ?? 0
+        self.volume = (try? c.decodeIfPresent(Double.self, forKey: .volume)) ?? 1.0
+        self.muted = (try? c.decodeIfPresent(Bool.self, forKey: .muted)) ?? false
+        self.artworkUrl = (try? c.decodeIfPresent(String.self, forKey: .artworkUrl)) ?? ""
+        self.tabUrl = (try? c.decodeIfPresent(String.self, forKey: .tabUrl)) ?? ""
+        self.isActiveTab = (try? c.decodeIfPresent(Bool.self, forKey: .isActiveTab)) ?? false
+        self.canSeek = (try? c.decodeIfPresent(Bool.self, forKey: .canSeek)) ?? false
+        self.canControlVolume = (try? c.decodeIfPresent(Bool.self, forKey: .canControlVolume)) ?? false
+        self.canNextPrev = (try? c.decodeIfPresent(Bool.self, forKey: .canNextPrev)) ?? true
+        self.updatedAtMs = (try? c.decodeIfPresent(Int64.self, forKey: .updatedAtMs)) ?? Int64(Date().timeIntervalSince1970 * 1000)
+    }
+}
+
 struct MediaState: Codable, Equatable {
     var hasMedia: Bool = false
     var playing: Bool = false
+    var buffering: Bool = false
     var status: String = "Idle"
     var title: String = ""
     var artist: String = ""
     var app: String = ""
+    var siteName: String = ""
+    var sessionId: String = ""
+    var sourceType: String = ""
+    var currentTime: Double = 0
+    var duration: Double = 0
+    var volume: Double = 1.0
+    var muted: Bool = false
+    var artworkUrl: String = ""
+    var tabUrl: String = ""
+    var canSeek: Bool = false
+    var canControlVolume: Bool = false
+    var canNextPrev: Bool = false
+    var extensionConnected: Bool = false
+    var sessions: [MediaSessionItem] = []
 }
 
 struct PendingScreenshot: Identifiable, Equatable {

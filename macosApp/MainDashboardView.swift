@@ -24,6 +24,7 @@ struct MainDashboardView: View {
     @State private var showActivityConsole = true
     @State private var previewPhoto: RecentPhotoItem?
     @State private var previewTransfer: FileTransferRecord?
+    @State private var dismissedPairInviteId: String?
 
     private let bgColor = Color(red: 0x05 / 255, green: 0x07 / 255, blue: 0x0D / 255)
     private let islandColor = Color(red: 0x0E / 255, green: 0x0E / 255, blue: 0x12 / 255).opacity(0.95)
@@ -37,13 +38,9 @@ struct MainDashboardView: View {
             bgColor.ignoresSafeArea()
 
             VStack(spacing: 14) {
-                if vm.isNotchMode {
-                    compactNotchBar
-                } else {
-                    mainIslandCard
-                    if showActivityConsole {
-                        activityConsoleCard
-                    }
+                mainIslandCard
+                if showActivityConsole {
+                    activityConsoleCard
                 }
             }
             .padding(16)
@@ -71,6 +68,16 @@ struct MainDashboardView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .alert("ClipShare trust request", isPresented: Binding(
+            get: { vm.pairingState.role == "unpaired" && vm.pairingState.incoming?.code == nil &&
+                vm.pairingState.incoming != nil && vm.pairingState.incoming?.requestId != dismissedPairInviteId },
+            set: { _ in }
+        )) {
+            Button("Trust and show code") { dismissedPairInviteId = vm.pairingState.incoming?.requestId; vm.acceptInvite() }
+            Button("Decline", role: .cancel) { dismissedPairInviteId = vm.pairingState.incoming?.requestId; vm.declineInvite() }
+        } message: {
+            Text("\(vm.pairingState.incoming?.name ?? "A nearby device") wants to connect. Compare the code on both devices before confirming.")
+        }
         .sheet(isPresented: $showAddIpSheet) {
             addIpSheet
         }
@@ -79,50 +86,6 @@ struct MainDashboardView: View {
         }
         .sheet(item: $previewTransfer) { record in
             MacTransferPreviewSheet(record: record, vm: vm)
-        }
-    }
-
-    // MARK: - Compact Notch Mode
-
-    private var compactNotchBar: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 10) {
-                Circle().fill(statusGreen).frame(width: 8, height: 8)
-                Text("ClipShare Notch")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
-                Text("● \(vm.peers.count) connected")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(statusGreen)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(statusGreen.opacity(0.15)))
-
-                Spacer()
-
-                if let firstPeer = vm.peers.first {
-                    Button("Send File") {
-                        vm.pickAndSendFiles(to: firstPeer)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(appleBlue)
-                    .controlSize(.small)
-                }
-
-                Button("Restore") {
-                    withAnimation(.spring()) { vm.isNotchMode = false }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 20)
-                    .fill(Color.black)
-                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.16), lineWidth: 1))
-            )
-            Spacer()
         }
     }
 
@@ -213,7 +176,7 @@ struct MainDashboardView: View {
             .controlSize(.small)
 
             Button {
-                withAnimation(.spring()) { vm.isNotchMode = true }
+                vm.enterNotchMode()
             } label: {
                 Text("Notch Mode")
                     .font(.system(size: 11.5, weight: .medium))
@@ -606,6 +569,42 @@ struct MainDashboardView: View {
         }
 
         return VStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(vm.pairingState.role == "admin" ? "Admin device · private sync" :
+                         vm.pairingState.role == "member" ? "Connected to admin · private sync" : "Private sync is off")
+                        .font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    if vm.pairingState.role == "unpaired" {
+                        Button("Make this device admin") { vm.becomeAdmin() }
+                    } else if vm.pairingState.role == "member", let admin = vm.pairingState.adminId {
+                        Button("Leave group") { vm.revokePair(admin) }
+                    }
+                }
+                if let invite = vm.pairingState.incoming {
+                    if let code = invite.code {
+                        Text("Compare code \(code) on both devices. Waiting for admin confirmation.")
+                    } else {
+                        Text("\(invite.name) wants to join your private sync group. Trust this device?")
+                        HStack {
+                            Button("Trust and show code") { vm.acceptInvite() }
+                            Button("Decline") { vm.declineInvite() }
+                        }
+                    }
+                }
+                ForEach(vm.pairingState.outgoing, id: \.requestId) { item in
+                    HStack {
+                        Text("\(item.name): \(item.code ?? "Waiting for approval")")
+                        if item.code != nil {
+                            Button("Codes match · connect") { vm.confirmInvite(item.requestId) }
+                        }
+                    }
+                }
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
+            .padding(.horizontal, 18)
+
             // Quick text bar directly in Devices view too
             HStack(spacing: 8) {
                 TextField("Share text, links, or prompts...", text: $textInput)
@@ -675,6 +674,7 @@ struct MainDashboardView: View {
 
             Spacer()
 
+            if vm.pairingState.peers.contains(where: { $0.id == peer.id }) {
             Button {
                 vm.pickAndSendFiles(to: peer, allowFolders: false)
             } label: {
@@ -707,6 +707,14 @@ struct MainDashboardView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            Button("Remove") { vm.revokePair(peer.id) }
+                .buttonStyle(.bordered).controlSize(.small)
+            } else if vm.pairingState.role == "admin" {
+                Button("Invite") { vm.invite(peer) }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+            } else {
+                Text("Unpaired").foregroundStyle(secondaryText)
+            }
         }
         .padding(12)
         .background(
@@ -715,6 +723,7 @@ struct MainDashboardView: View {
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.08), lineWidth: 1))
         )
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            guard vm.pairingState.peers.contains(where: { $0.id == peer.id }) else { return false }
             handleDrop(providers: providers, peer: peer)
             return true
         }

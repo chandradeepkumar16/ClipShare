@@ -50,3 +50,29 @@ clip/
    * Your PC appears in the **Nearby Devices** list.
    * Tap any device or tap **"Send to All"** to push clipboard text.
    * Works with the **Android Share Menu**: Select any text in Chrome, WhatsApp, or any app -> tap **Share** -> pick **ClipShare** to instantly transmit it to your PC.
+
+---
+
+## 📦 3. Packaging & Complete Uninstallation (Windows + macOS)
+
+### Windows (`desktop/`)
+- **Build Installer:** Run `desktop/build.bat` (builds `ClipShare.exe` via `pkg` and `ClipShare-Setup-1.0.0.exe` via NSIS `desktop/installer/clipshare.nsi`).
+- **Uninstall Options:**
+  1. **Windows Settings → Installed Apps** (or Control Panel → Programs and Features) → **ClipShare** → **Uninstall**.
+  2. **Inside ClipShare:** **Settings → General → Uninstall ClipShare**.
+  3. **Right-click the Notch overlay** → **Uninstall ClipShare...**
+  4. Standalone utility in the install directory: `Uninstall.exe` or `Uninstall-ClipShare.bat` / `uninstall.ps1`.
+- **What is removed:** Stops `ClipShare.exe`, `notch.ps1`, `media_control.ps1`, `toast.ps1`, `clipshare_input.ps1`, silent `wscript.exe` launchers, and ClipShare Edge app windows; removes Startup/Run registry keys, Scheduled Tasks, Windows Services, Start Menu & Desktop shortcuts, install folder, AppData/ProgramData, `.clipshare_*` dotfiles, and `%TEMP%\clipshare_*` files, followed by post-uninstall verification.
+
+### macOS (`macosApp/`)
+- **Build & Package (.app, .zip, .dmg, .pkg + Uninstall ClipShare.app):**
+  ```bash
+  bash macosApp/package_macos.sh
+  ```
+- **Uninstall Options:**
+  1. **Inside ClipShare:** **Settings (⌘,) → General → Uninstall ClipShare...**
+  2. Double-click **`Uninstall ClipShare.app`** (included inside `ClipShare-macOS-1.0.0.dmg`, `ClipShare-macOS-1.0.0.zip`, and `ClipShare.app/Contents/Resources/`).
+  3. CLI / Automated mode: `"Uninstall ClipShare.app/Contents/MacOS/UninstallClipShare" --silent` (and `--verify-only` to audit cleanup).
+- **What is removed:** Unregisters Login Items (`SMAppService` + System Events), `com.clipshare.*` LaunchAgents/LaunchDaemons (`launchctl bootout`), terminates ClipShare processes, removes LaunchServices registrations (`lsregister -u`), deletes `ClipShare.app`, removes `~/Library` Preferences (`com.clipshare.macos`), Application Support, Caches, HTTPStorages, Saved State, Logs, Containers, `.clipshare_*` dotfiles, temp staging folders, and PKG receipts (`pkgutil --forget`), then runs verification.
+
+> **Privacy & User Data Preservation:** By default, user-received personal photos, PDFs, and documents stored in `~/Downloads` or `~/Downloads/ClipShare` (macOS) and `%USERPROFILE%\Downloads` / `%USERPROFILE%\Downloads\ClipShare` (Windows) are **preserved** during uninstall unless the user explicitly checks the option to delete the ClipShare Downloads folder.

@@ -1,5 +1,21 @@
 import Foundation
 
+enum FullScreenNotchBehavior: String, CaseIterable, Identifiable {
+    case autoAdapt = "auto_adapt"
+    case alwaysShow = "always_show"
+    case hideInFullScreen = "hide"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .autoAdapt: return "Auto-Adapt (Compact Bezel)"
+        case .alwaysShow: return "Keep Standard Notch Wings"
+        case .hideInFullScreen: return "Hide in Full-Screen Apps"
+        }
+    }
+}
+
 final class MacPreferences {
     static let shared = MacPreferences()
     private let defaults = UserDefaults.standard
@@ -10,6 +26,8 @@ final class MacPreferences {
         static let autoSyncScreenshots = "clipshare_mac_auto_sync_screenshots"
         static let keepRunningInMenuBar = "clipshare_mac_keep_menu_bar"
         static let notificationsEnabled = "clipshare_mac_notifications"
+        static let alwaysShowNotch = "clipshare_mac_always_show_notch"
+        static let fullScreenNotchBehavior = "clipshare_mac_fullscreen_notch_behavior"
         static let downloadBookmark = "clipshare_mac_download_bookmark"
         static let manualPeers = "clipshare_mac_manual_peers"
         static let screenshotHashes = "clipshare_mac_ss_hashes"
@@ -22,7 +40,10 @@ final class MacPreferences {
             defaults.set(true, forKey: Keys.autoSyncScreenshots)
             defaults.set(true, forKey: Keys.keepRunningInMenuBar)
             defaults.set(true, forKey: Keys.notificationsEnabled)
+            defaults.set(true, forKey: Keys.alwaysShowNotch)
             defaults.set(true, forKey: Keys.initializedDefaults)
+        } else if defaults.object(forKey: Keys.alwaysShowNotch) == nil {
+            defaults.set(true, forKey: Keys.alwaysShowNotch)
         }
     }
 
@@ -66,6 +87,22 @@ final class MacPreferences {
     var notificationsEnabled: Bool {
         get { defaults.bool(forKey: Keys.notificationsEnabled) }
         set { defaults.set(newValue, forKey: Keys.notificationsEnabled) }
+    }
+
+    var alwaysShowNotch: Bool {
+        get { defaults.bool(forKey: Keys.alwaysShowNotch) }
+        set { defaults.set(newValue, forKey: Keys.alwaysShowNotch) }
+    }
+
+    var fullScreenNotchBehavior: FullScreenNotchBehavior {
+        get {
+            guard let raw = defaults.string(forKey: Keys.fullScreenNotchBehavior),
+                  let val = FullScreenNotchBehavior(rawValue: raw) else {
+                return .autoAdapt
+            }
+            return val
+        }
+        set { defaults.set(newValue.rawValue, forKey: Keys.fullScreenNotchBehavior) }
     }
 
     var downloadFolderBookmark: Data? {

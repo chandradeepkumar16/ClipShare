@@ -9,8 +9,6 @@ import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Environment
-import android.os.Handler
-import android.os.Looper
 import android.provider.OpenableColumns
 import android.util.Log
 import io.ktor.client.HttpClient
@@ -25,6 +23,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.http.content.PartData
@@ -36,11 +35,15 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import io.ktor.server.application.call
 import io.ktor.server.application.install
+import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
 import io.ktor.server.request.receive
 import io.ktor.server.request.receiveMultipart
+import io.ktor.server.request.receiveText
+import io.ktor.server.request.path
+import io.ktor.server.request.httpMethod
 import io.ktor.server.response.respond
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
@@ -51,9 +54,11 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileOutputStream
+import org.json.JSONObject
 
 class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
 
@@ -76,12 +81,25 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
     private val transferStates = ConcurrentHashMap<String, String>()
 
     var lastReceivedText: String = ""
+    private var localDeviceName: String = android.os.Build.MODEL ?: "Android"
 
     fun startServer(deviceId: String, deviceName: String) {
+        localDeviceName = deviceName
         try {
             server = embeddedServer(Netty, port = port, host = "0.0.0.0") {
                 install(io.ktor.server.plugins.contentnegotiation.ContentNegotiation) {
                     json(Json { ignoreUnknownKeys = true })
+                }
+                intercept(ApplicationCallPipeline.Call) {
+                    val path = call.request.path()
+                    val method = call.request.httpMethod.value
+                    val open = path == "/api/ping" || (method == "POST" && path in setOf(
+                        "/api/pair/request", "/api/pair/accept", "/api/pair/finalize"))
+                    val headers = call.request.headers.names().associate { it.lowercase() to (call.request.headers[it] ?: "") }
+                    if (!open && !PairingManager.verify(headers, method, path)) {
+                        call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Device is not paired"))
+                        finish()
+                    }
                 }
                 routing {
                     get("/api/ping") {
@@ -93,23 +111,76 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                             "port" to port.toString()
                         ))
                     }
+                    post("/api/pair/request") {
+                        try {
+                            PairingManager.receiveRequest(JSONObject(call.receiveText()), call.request.local.remoteHost)
+                            call.respond(mapOf("status" to "pending"))
+                        } catch (error: Exception) {
+                            call.respond(HttpStatusCode.BadRequest, mapOf("error" to (error.message ?: "Invalid invitation")))
+                        }
+                    }
+                    post("/api/pair/accept") {
+                        try {
+                            PairingManager.receiveAccept(JSONObject(call.receiveText()), call.request.local.remoteHost)
+                            call.respond(mapOf("status" to "waiting_for_confirmation"))
+                        } catch (error: Exception) {
+                            call.respond(HttpStatusCode.BadRequest, mapOf("error" to (error.message ?: "Invalid acceptance")))
+                        }
+                    }
+                    post("/api/pair/finalize") {
+                        try {
+                            val json = JSONObject(call.receiveText())
+                            val headers = call.request.headers.names().associate { it.lowercase() to (call.request.headers[it] ?: "") }
+                            PairingManager.finalize(json.getString("requestId"), headers)
+                            call.respond(mapOf("status" to "paired"))
+                        } catch (error: Exception) {
+                            call.respond(HttpStatusCode.Forbidden, mapOf("error" to (error.message ?: "Invalid proof")))
+                        }
+                    }
+                    post("/api/pair/revoke") {
+                        val id = call.request.headers["X-ClipShare-Id"].orEmpty()
+                        PairingManager.receiveRevoke(id)
+                        call.respond(mapOf("status" to "removed"))
+                    }
                     post("/api/clipboard") {
                         val payload = call.receive<ClipboardPayload>()
-                        if (payload.senderId == deviceId) {
-                            call.respond(ClipboardResponse("received", payload.text.length))
+                        if (payload.senderId != call.request.headers["X-ClipShare-Id"]) {
+                            call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Sender identity mismatch"))
                             return@post
                         }
-                        lastReceivedText = payload.text
-                        ClipSyncService.instance?.markReceivedClipboard(payload.text)
-                        Log.d(TAG, "Received clipboard from ${payload.senderName} (${payload.text.length} chars)")
-
-                        Handler(Looper.getMainLooper()).post {
-                            val clip = ClipData.newPlainText("ClipShare", payload.text)
-                            clipboardManager.setPrimaryClip(clip)
+                        val utf8Bytes = payload.text.toByteArray(Charsets.UTF_8).size
+                        if (payload.senderId == deviceId) {
+                            call.respond(ClipboardResponse("received", utf8Bytes))
+                            return@post
+                        }
+                        val applied = try {
+                            withContext(Dispatchers.Main) {
+                                val clip = ClipData.newPlainText("ClipShare", payload.text)
+                                clipboardManager.setPrimaryClip(clip)
+                                clipboardManager.primaryClip?.getItemAt(0)?.coerceToText(this@ClipboardSyncEngine.context)?.toString() == payload.text
+                            }
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Clipboard apply failed from ${payload.senderName}", e)
+                            false
+                        }
+                        if (!applied) {
+                            call.respond(HttpStatusCode.InternalServerError, mapOf("status" to "error", "error" to "clipboard_write_failed"))
+                            return@post
                         }
 
-                        _incomingClips.tryEmit(payload)
-                        call.respond(ClipboardResponse("received", payload.text.length))
+                        lastReceivedText = payload.text
+                        ClipSyncService.instance?.markReceivedClipboard(payload.text)
+                        Log.d(TAG, "[clipboard] applied source=${payload.senderName} bytes=$utf8Bytes")
+                        if (!_incomingClips.tryEmit(payload)) {
+                            Log.w(TAG, "Incoming clipboard event queue is full; source=${payload.senderName} bytes=$utf8Bytes")
+                        }
+                        call.respond(ClipboardResponse("received", utf8Bytes))
+                        if (PairingManager.state.value.role == "admin") {
+                            val others = PairingManager.trustedPeers(
+                                ClipSyncService.instance?.discoveryManager?.peersList?.value ?: emptyList()
+                            ).filter { it.id != payload.senderId }
+                            others.forEach { peer -> sendTextToPeer(payload.text, peer, deviceId, deviceName) {} }
+                        }
                     }
                     post("/api/upload") {
                         val transferId = call.request.headers["X-ClipShare-Transfer-Id"]?.trim()
@@ -126,12 +197,16 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                         val multipart = call.receiveMultipart()
                         var savedFileName = ""
                         var savedDestFile: File? = null
+                        var senderName = call.request.headers["X-ClipShare-Sender-Name"]?.trim().orEmpty()
                         val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                         if (!downloadsDir.exists()) downloadsDir.mkdirs()
 
                         try {
                             multipart.forEachPart { part ->
-                                if (part is PartData.FileItem) {
+                                if (part is PartData.FormItem && part.name == "senderName") {
+                                    val candidate = part.value.trim()
+                                    if (candidate.isNotEmpty()) senderName = candidate
+                                } else if (part is PartData.FileItem) {
                                     val originalName = part.originalFileName ?: "clipshare_received_file"
                                     var destFile = File(downloadsDir, originalName)
                                     if (destFile.exists()) {
@@ -167,9 +242,10 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                                 FileHistoryStore.getInstance(this@ClipboardSyncEngine.context).addRecord(
                                     fileName = savedFileName,
                                     direction = "RECEIVED",
+                                    peerName = senderName,
                                     filePath = savedDestFile!!.absolutePath,
                                     byteCount = savedDestFile!!.length(),
-                                    statusMessage = "Saved in Downloads"
+                                    statusMessage = if (senderName.isNotEmpty()) "From $senderName" else "Saved in Downloads"
                                 )
                                 _incomingFiles.tryEmit(savedFileName)
                                 android.os.Handler(android.os.Looper.getMainLooper()).post {
@@ -292,6 +368,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                     senderName = deviceName
                 )
                 val response: ClipboardResponse = httpClient.post("http://${peer.host}:${peer.port}/api/clipboard") {
+                    PairingManager.sign(peer.id, "POST", "/api/clipboard").forEach { (name, value) -> header(name, value) }
                     contentType(ContentType.Application.Json)
                     setBody(payload)
                 }.body()
@@ -325,10 +402,14 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                 }
 
                 val httpResponse = httpClient.post("http://${peer.host}:${peer.port}/api/upload") {
+                    PairingManager.sign(peer.id, "POST", "/api/upload").forEach { (name, value) -> header(name, value) }
                     header("X-ClipShare-Transfer-Id", transferId)
+                    header("X-ClipShare-Sender-Name", localDeviceName)
+                    header("X-ClipShare-File-Name", fileName)
                     setBody(MultiPartFormDataContent(
                         formData {
                             append("transferId", transferId)
+                            append("senderName", localDeviceName)
                             append("file", bytes, Headers.build {
                                 append(HttpHeaders.ContentDisposition, "filename=\"$fileName\"")
                             })
@@ -378,6 +459,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                 }
 
                 val httpResponse = httpClient.post("http://${peer.host}:${peer.port}/api/upload-screenshot") {
+                    PairingManager.sign(peer.id, "POST", "/api/upload-screenshot").forEach { (name, value) -> header(name, value) }
                     header("X-ClipShare-Transfer-Id", transferId)
                     setBody(MultiPartFormDataContent(
                         formData {
