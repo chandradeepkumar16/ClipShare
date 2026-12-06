@@ -1912,10 +1912,12 @@ function Update-NotchFromServerState($state) {
         if ($dur -gt 0 -and -not $script:isUserScrubbingTimeline -and -not $optimisticActive) {
             $mediaTimelinePanel.Visibility = [System.Windows.Visibility]::Visible
             $mediaTimelineSlider.Maximum = $dur
-            if ([Math]::Abs($cur - [double]$mediaTimelineSlider.Value) -gt 2.5 -or -not $script:isMediaPlaying) {
-                $mediaTimelineSlider.Value = [Math]::Min($dur, [Math]::Max(0, $cur))
-                $mediaCurTimeText.Text = Format-MediaDuration $mediaTimelineSlider.Value
-            }
+            $elapsed = [Math]::Max(0, ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [double]$m.updated) / 1000.0)
+            $target = if ($script:isMediaPlaying) { $cur + $elapsed } else { $cur }
+            $script:timelineAnchorPosition = [Math]::Min($dur, [Math]::Max(0, $target))
+            $script:timelineAnchorTime = [DateTime]::UtcNow
+            $mediaTimelineSlider.Value = $script:timelineAnchorPosition
+            $mediaCurTimeText.Text = Format-MediaDuration $script:timelineAnchorPosition
             $mediaDurTimeText.Text = Format-MediaDuration $dur
         } elseif ($dur -le 0) {
             $mediaTimelinePanel.Visibility = [System.Windows.Visibility]::Collapsed
@@ -2097,7 +2099,7 @@ $script:timelineTickTimer = New-Object System.Windows.Threading.DispatcherTimer
 $script:timelineTickTimer.Interval = [TimeSpan]::FromSeconds(1)
 $script:timelineTickTimer.Add_Tick({
     if ($script:isMediaPlaying -and $script:mediaDurationSec -gt 0 -and -not $script:isUserScrubbingTimeline) {
-        $nextPos = [Math]::Min($script:mediaDurationSec, [double]$mediaTimelineSlider.Value + 1.0)
+        $nextPos = [Math]::Min($script:mediaDurationSec, $script:timelineAnchorPosition + ([DateTime]::UtcNow - $script:timelineAnchorTime).TotalSeconds)
         $mediaTimelineSlider.Value = $nextPos
         $mediaCurTimeText.Text = Format-MediaDuration $nextPos
     }
@@ -2349,6 +2351,8 @@ $mediaTimelineSlider.Add_PreviewMouseUp({
     $script:isUserScrubbingTimeline = $false
     $script:mediaOptimisticUntil = [DateTime]::UtcNow.AddMilliseconds(1800)
     $targetPos = [double]$mediaTimelineSlider.Value
+    $script:timelineAnchorPosition = $targetPos
+    $script:timelineAnchorTime = [DateTime]::UtcNow
     $mediaCurTimeText.Text = Format-MediaDuration $targetPos
     Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_to"; sessionId = $script:activeMediaSessionId; position = $targetPos }
 })
@@ -2358,6 +2362,8 @@ $mediaSeekBackBtn.Add_Click({
     if ($script:mediaDurationSec -gt 0) {
         $targetPos = [Math]::Max(0, [double]$mediaTimelineSlider.Value - 10.0)
         $mediaTimelineSlider.Value = $targetPos
+        $script:timelineAnchorPosition = $targetPos
+        $script:timelineAnchorTime = [DateTime]::UtcNow
         $mediaCurTimeText.Text = Format-MediaDuration $targetPos
     }
     Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_-10"; sessionId = $script:activeMediaSessionId }
@@ -2368,7 +2374,9 @@ $mediaPrevBtn.Add_Click({
     else { Invoke-ApiPostAsync "/api/media/control" @{ action = "prev"; sessionId = $script:activeMediaSessionId } }
 })
 $mediaPlayBtn.Add_Click({
-    $script:mediaOptimisticUntil = [DateTime]::UtcNow.AddMilliseconds(350)
+    $script:mediaOptimisticUntil = [DateTime]::UtcNow.AddSeconds(2)
+    $script:timelineAnchorPosition = [double]$mediaTimelineSlider.Value
+    $script:timelineAnchorTime = [DateTime]::UtcNow
     $script:isMediaPlaying = -not $script:isMediaPlaying
     Update-PlayPauseUI $script:isMediaPlaying
     if ($script:activeMediaSourceType -ne "extension") { [FastAudio]::PressKey(0xB3) }
@@ -2384,6 +2392,8 @@ $mediaSeekFwdBtn.Add_Click({
     if ($script:mediaDurationSec -gt 0) {
         $targetPos = [Math]::Min($script:mediaDurationSec, [double]$mediaTimelineSlider.Value + 10.0)
         $mediaTimelineSlider.Value = $targetPos
+        $script:timelineAnchorPosition = $targetPos
+        $script:timelineAnchorTime = [DateTime]::UtcNow
         $mediaCurTimeText.Text = Format-MediaDuration $targetPos
     }
     Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_10"; sessionId = $script:activeMediaSessionId }
