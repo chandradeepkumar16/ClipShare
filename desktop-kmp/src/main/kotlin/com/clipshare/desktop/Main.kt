@@ -86,7 +86,13 @@ data class ClipboardResponse(
 
 class DesktopEngine {
     val port = 52520
-    val deviceName = (InetAddress.getLocalHost().hostName ?: "PC") + " (PC)"
+    val platform = when {
+        System.getProperty("os.name", "").startsWith("Windows", ignoreCase = true) -> "windows"
+        System.getProperty("os.name", "").startsWith("Mac", ignoreCase = true) -> "macos"
+        System.getProperty("os.name", "").startsWith("Linux", ignoreCase = true) -> "linux"
+        else -> "unknown"
+    }
+    val deviceName = (InetAddress.getLocalHost().hostName ?: "Desktop") + " (Desktop)"
     val deviceId: String
 
     init {
@@ -119,7 +125,7 @@ class DesktopEngine {
                         "status" to "ok",
                         "id" to deviceId,
                         "name" to deviceName,
-                        "os" to "windows",
+                        "os" to platform,
                         "port" to port
                     ))
                 }
