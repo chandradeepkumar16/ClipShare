@@ -122,6 +122,16 @@ public class FastAudio {
             if (v == null) return;
             Guid ctx = Guid.Empty;
             v.SetMute(muted, ref ctx);
+        } catch { _cachedVol = null; }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+    public static void PressKey(byte vk) {
+        try {
+            keybd_event(vk, 0, 0, UIntPtr.Zero);
+            keybd_event(vk, 0, 2, UIntPtr.Zero);
         } catch {}
     }
 }
@@ -1104,10 +1114,11 @@ $win.Add_Loaded({
     Update-NotchGeometry
 })
 
-# Async HTTP helper (zero UI-thread stalls)
+# Async HTTP helper (zero UI-thread stalls, proxy bypass for 0ms localhost dispatch)
 function Invoke-ApiPostAsync([string]$path, $bodyObj) {
     try {
         $wc = New-Object System.Net.WebClient
+        $wc.Proxy = $null
         $wc.Encoding = [System.Text.Encoding]::UTF8
         $wc.Headers.Add("Content-Type", "application/json")
         $json = if ($null -eq $bodyObj) { "{}" } else { $bodyObj | ConvertTo-Json -Compress -Depth 6 }
@@ -1136,7 +1147,7 @@ function Select-NotchTab([string]$tab) {
     if ($tab -ne "devices") { Close-ManualIpInput }
 }
 
-$easeOut = New-Object System.Windows.Media.Animation.CubicEase
+$easeOut = New-Object System.Windows.Media.Animation.QuarticEase
 $easeOut.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseOut
 $easeInOut = New-Object System.Windows.Media.Animation.CubicEase
 $easeInOut.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseInOut
@@ -1147,18 +1158,18 @@ function Set-NotchPresentation([string]$targetState) {
 
     $targetW = $script:W_COLLAPSED
     $targetH = $script:H_COLLAPSED
-    $durMs = 230
+    $durMs = 150
     $ease = $easeInOut
 
     if ($targetState -eq "peek") {
         $targetW = $script:W_PEEK
         $targetH = $script:H_PEEK
-        $durMs = 260
+        $durMs = 170
         $ease = $easeOut
     } elseif ($targetState -eq "expanded") {
         $targetW = $script:W_EXPANDED
         $targetH = $script:H_EXPANDED
-        $durMs = 310
+        $durMs = 190
         $ease = $easeOut
     }
 
@@ -1230,9 +1241,9 @@ function Update-PinVisual {
     }
 }
 
-# Timers (hover debounce, leave collapse debounce, peek auto-dismiss, 25s tuck restore)
+# Timers (snappy hover expand, immediate leave collapse, peek auto-dismiss, 25s tuck restore)
 $script:hoverExpandTimer = New-Object System.Windows.Threading.DispatcherTimer
-$script:hoverExpandTimer.Interval = [TimeSpan]::FromMilliseconds(90)
+$script:hoverExpandTimer.Interval = [TimeSpan]::FromMilliseconds(20)
 $script:hoverExpandTimer.Add_Tick({
     $script:hoverExpandTimer.Stop()
     if (-not $script:isTucked -and $script:presentation -ne "expanded") {
@@ -1241,18 +1252,17 @@ $script:hoverExpandTimer.Add_Tick({
 })
 
 $script:collapseDelayTimer = New-Object System.Windows.Threading.DispatcherTimer
-$script:collapseDelayTimer.Interval = [TimeSpan]::FromMilliseconds(1800)
+$script:collapseDelayTimer.Interval = [TimeSpan]::FromMilliseconds(110)
 $script:collapseDelayTimer.Add_Tick({
     $script:collapseDelayTimer.Stop()
     if ($script:isPinnedOpen -or $script:isMenuOpen -or $script:isDialogOpen -or $script:isDragTargeted -or $script:isEditingInput) { return }
-    # Protect slider scrubs and cursor still inside notch shell cushion
     try {
         if ([System.Windows.Input.Mouse]::LeftButton -eq [System.Windows.Input.MouseButtonState]::Pressed) {
             $script:collapseDelayTimer.Start()
             return
         }
         $mp = [System.Windows.Input.Mouse]::GetPosition($notchShell)
-        if ($mp.X -ge -6 -and $mp.X -le ($notchShell.ActualWidth + 6) -and $mp.Y -ge -2 -and $mp.Y -le ($notchShell.ActualHeight + 6)) {
+        if ($mp.X -ge 0 -and $mp.X -le $notchShell.ActualWidth -and $mp.Y -ge 0 -and $mp.Y -le $notchShell.ActualHeight) {
             $script:collapseDelayTimer.Start()
             return
         }
@@ -1299,6 +1309,7 @@ $script:activeMediaSourceType = ""
 $script:mediaSessions = @()
 $script:mediaDurationSec = 0.0
 $script:isUserScrubbingTimeline = $false
+$script:mediaOptimisticUntil = [DateTime]::MinValue
 
 function Format-MediaDuration([double]$sec) {
     if ($sec -lt 0) { $sec = 0 }
@@ -1884,7 +1895,8 @@ function Update-NotchFromServerState($state) {
         $dur = [double]($m.duration)
         $cur = [double]($m.currentTime)
         $script:mediaDurationSec = $dur
-        if ($dur -gt 0 -and -not $script:isUserScrubbingTimeline) {
+        $optimisticActive = ([DateTime]::UtcNow -lt $script:mediaOptimisticUntil)
+        if ($dur -gt 0 -and -not $script:isUserScrubbingTimeline -and -not $optimisticActive) {
             $mediaTimelinePanel.Visibility = [System.Windows.Visibility]::Visible
             $mediaTimelineSlider.Maximum = $dur
             $mediaTimelineSlider.Value = [Math]::Min($dur, [Math]::Max(0, $cur))
@@ -1904,7 +1916,7 @@ function Update-NotchFromServerState($state) {
         } else {
             $mediaAppBadge.Background = $script:brushBlue
         }
-        Update-PlayPauseUI $script:isMediaPlaying
+        if (-not $optimisticActive) { Update-PlayPauseUI $script:isMediaPlaying }
         Update-MediaArtworkUI ([string]$m.artworkBase64) ([string]$m.artworkUrl)
 
         $collapsedLeftLabel.Text = if ($script:isMediaPlaying) { [string]$m.title } else { "ClipShare" }
@@ -2121,11 +2133,11 @@ $notchShell.Add_MouseLeave({
 })
 
 $collapsedHeader.Add_MouseLeftButtonUp({
-    Expand-Interactive "" $true
+    Expand-Interactive "" $false
 })
 
 $peekBody.Add_MouseLeftButtonUp({
-    Expand-Interactive "" $true
+    Expand-Interactive "" $false
 })
 
 $notchShell.Add_MouseRightButtonUp({
@@ -2313,15 +2325,41 @@ $mediaTimelineSlider.Add_PreviewMouseUp({
     Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_to"; sessionId = $script:activeMediaSessionId; position = $targetPos }
 })
 
-$mediaSeekBackBtn.Add_Click({ Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_-10"; sessionId = $script:activeMediaSessionId } })
-$mediaPrevBtn.Add_Click({ Invoke-ApiPostAsync "/api/media/control" @{ action = "prev"; sessionId = $script:activeMediaSessionId } })
+$mediaSeekBackBtn.Add_Click({
+    $script:mediaOptimisticUntil = [DateTime]::UtcNow.AddMilliseconds(1400)
+    if ($script:mediaDurationSec -gt 0) {
+        $targetPos = [Math]::Max(0, [double]$mediaTimelineSlider.Value - 10.0)
+        $mediaTimelineSlider.Value = $targetPos
+        $mediaCurTimeText.Text = Format-MediaDuration $targetPos
+    }
+    Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_-10"; sessionId = $script:activeMediaSessionId }
+})
+$mediaPrevBtn.Add_Click({
+    $script:mediaOptimisticUntil = [DateTime]::UtcNow.AddMilliseconds(1200)
+    if ($script:activeMediaSourceType -ne "extension") { [FastAudio]::PressKey(0xB1) }
+    else { Invoke-ApiPostAsync "/api/media/control" @{ action = "prev"; sessionId = $script:activeMediaSessionId } }
+})
 $mediaPlayBtn.Add_Click({
+    $script:mediaOptimisticUntil = [DateTime]::UtcNow.AddMilliseconds(1400)
     $script:isMediaPlaying = -not $script:isMediaPlaying
     Update-PlayPauseUI $script:isMediaPlaying
-    Invoke-ApiPostAsync "/api/media/control" @{ action = "playpause"; sessionId = $script:activeMediaSessionId }
+    if ($script:activeMediaSourceType -ne "extension") { [FastAudio]::PressKey(0xB3) }
+    else { Invoke-ApiPostAsync "/api/media/control" @{ action = "playpause"; sessionId = $script:activeMediaSessionId } }
 })
-$mediaNextBtn.Add_Click({ Invoke-ApiPostAsync "/api/media/control" @{ action = "next"; sessionId = $script:activeMediaSessionId } })
-$mediaSeekFwdBtn.Add_Click({ Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_10"; sessionId = $script:activeMediaSessionId } })
+$mediaNextBtn.Add_Click({
+    $script:mediaOptimisticUntil = [DateTime]::UtcNow.AddMilliseconds(1200)
+    if ($script:activeMediaSourceType -ne "extension") { [FastAudio]::PressKey(0xB0) }
+    else { Invoke-ApiPostAsync "/api/media/control" @{ action = "next"; sessionId = $script:activeMediaSessionId } }
+})
+$mediaSeekFwdBtn.Add_Click({
+    $script:mediaOptimisticUntil = [DateTime]::UtcNow.AddMilliseconds(1400)
+    if ($script:mediaDurationSec -gt 0) {
+        $targetPos = [Math]::Min($script:mediaDurationSec, [double]$mediaTimelineSlider.Value + 10.0)
+        $mediaTimelineSlider.Value = $targetPos
+        $mediaCurTimeText.Text = Format-MediaDuration $targetPos
+    }
+    Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_10"; sessionId = $script:activeMediaSessionId }
+})
 
 $volSlider.Add_ValueChanged({
     $pct = [int]([Math]::Round($volSlider.Value))
