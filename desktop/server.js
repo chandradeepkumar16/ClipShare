@@ -1357,6 +1357,7 @@ function mergeMediaSessions(smtcData) {
     sourceType: primary.sourceType || 'smtc',
     currentTime: Number(primary.currentTime || 0),
     duration: Number(primary.duration || 0),
+    playbackRate: Number(primary.playbackRate) > 0 ? Number(primary.playbackRate) : 1,
     volume: primary.sourceType === 'extension'
       ? Math.round((Number(primary.volume ?? 1) * 100))
       : ((smtcData && typeof smtcData.volume === 'number') ? smtcData.volume : cachedMediaState.volume),
@@ -1369,7 +1370,7 @@ function mergeMediaSessions(smtcData) {
     canNextPrev: primary.canNextPrev !== false,
     extensionConnected: browserClients.size > 0,
     sessions: merged,
-    updated: Date.now()
+    updated: Number(primary.updatedAtMs) || Date.now()
   };
   return cachedMediaState;
 }
@@ -1423,7 +1424,6 @@ function queryMediaState(action = 'status', value = -1, forceArt = false, sessio
       }
       if (action === 'status') {
         mediaRetryAfter = Date.now() + 15000;
-        cachedMediaState.updated = Date.now();
         console.warn(`[media] status query failed: ${err ? err.message : 'invalid response'}; retrying in 15s`);
       }
       resolve(cachedMediaState);

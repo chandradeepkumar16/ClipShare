@@ -334,11 +334,21 @@ foreach ($sess in $allSessions) {
 
         $curTime = 0.0
         $durTime = 0.0
+        $timelineUpdatedAtMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         try {
             $tl = $sess.GetTimelineProperties()
             if ($tl) {
                 if ($tl.Position) { $curTime = [Math]::Round($tl.Position.TotalSeconds, 1) }
                 if ($tl.EndTime) { $durTime = [Math]::Round($tl.EndTime.TotalSeconds, 1) }
+                # Position is a snapshot at LastUpdatedTime, not at the time
+                # GetTimelineProperties is called. Chromium can leave the
+                # snapshot unchanged for minutes while playback continues.
+                try {
+                    $lastUpdated = ([DateTimeOffset]$tl.LastUpdatedTime).ToUnixTimeMilliseconds()
+                    if ($lastUpdated -gt 1577836800000 -and $lastUpdated -le $timelineUpdatedAtMs + 5000) {
+                        $timelineUpdatedAtMs = $lastUpdated
+                    }
+                } catch {}
             }
         } catch {}
 
@@ -369,7 +379,7 @@ foreach ($sess in $allSessions) {
             canNextPrev = $true
             artworkUrl = ""
             artworkBase64 = $artB64
-            updatedAtMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            updatedAtMs = $timelineUpdatedAtMs
         }
         $sessionPayloads += $itemObj
         if ($isPrimary -or -not $primaryPayload) {

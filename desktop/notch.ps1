@@ -1931,13 +1931,15 @@ function Update-NotchFromServerState($state) {
 
         $dur = [double]($m.duration)
         $cur = [double]($m.currentTime)
+        $script:mediaIsBuffering = [bool]$m.buffering
         $script:mediaDurationSec = $dur
         $optimisticActive = ([DateTime]::UtcNow -lt $script:mediaOptimisticUntil)
         if ($dur -gt 0 -and -not $script:isUserScrubbingTimeline -and -not $optimisticActive) {
             $mediaTimelinePanel.Visibility = [System.Windows.Visibility]::Visible
             $mediaTimelineSlider.Maximum = $dur
             $elapsed = [Math]::Max(0, ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [double]$m.updated) / 1000.0)
-            $target = if ($script:isMediaPlaying) { $cur + $elapsed } else { $cur }
+            $script:mediaPlaybackRate = if ([double]$m.playbackRate -gt 0) { [double]$m.playbackRate } else { 1.0 }
+            $target = if ($script:isMediaPlaying -and -not $script:mediaIsBuffering) { $cur + ($elapsed * $script:mediaPlaybackRate) } else { $cur }
             $script:timelineAnchorPosition = [Math]::Min($dur, [Math]::Max(0, $target))
             $script:timelineAnchorTime = [DateTime]::UtcNow
             $mediaTimelineSlider.Value = $script:timelineAnchorPosition
@@ -2125,8 +2127,8 @@ $script:pollTimer.Start()
 $script:timelineTickTimer = New-Object System.Windows.Threading.DispatcherTimer
 $script:timelineTickTimer.Interval = [TimeSpan]::FromSeconds(1)
 $script:timelineTickTimer.Add_Tick({
-    if ($script:isMediaPlaying -and $script:mediaDurationSec -gt 0 -and -not $script:isUserScrubbingTimeline) {
-        $nextPos = [Math]::Min($script:mediaDurationSec, $script:timelineAnchorPosition + ([DateTime]::UtcNow - $script:timelineAnchorTime).TotalSeconds)
+    if ($script:isMediaPlaying -and -not $script:mediaIsBuffering -and $script:mediaDurationSec -gt 0 -and -not $script:isUserScrubbingTimeline) {
+        $nextPos = [Math]::Min($script:mediaDurationSec, $script:timelineAnchorPosition + (([DateTime]::UtcNow - $script:timelineAnchorTime).TotalSeconds * $script:mediaPlaybackRate))
         $mediaTimelineSlider.Value = $nextPos
         $mediaCurTimeText.Text = Format-MediaDuration $nextPos
     }
@@ -2400,7 +2402,7 @@ $mediaSeekBackBtn.Add_Click({
         $script:timelineAnchorTime = [DateTime]::UtcNow
         $mediaCurTimeText.Text = Format-MediaDuration $targetPos
     }
-    Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_-10"; sessionId = $script:activeMediaSessionId }
+    Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_to"; sessionId = $script:activeMediaSessionId; position = $targetPos }
 })
 $mediaPrevBtn.Add_Click({
     $script:mediaOptimisticUntil = [DateTime]::UtcNow.AddMilliseconds(1200)
@@ -2430,7 +2432,7 @@ $mediaSeekFwdBtn.Add_Click({
         $script:timelineAnchorTime = [DateTime]::UtcNow
         $mediaCurTimeText.Text = Format-MediaDuration $targetPos
     }
-    Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_10"; sessionId = $script:activeMediaSessionId }
+    Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_to"; sessionId = $script:activeMediaSessionId; position = $targetPos }
 })
 
 $volSlider.Add_ValueChanged({

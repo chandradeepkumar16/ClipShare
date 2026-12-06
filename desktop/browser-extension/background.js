@@ -154,6 +154,7 @@ async function pushSessionsToDesktop() {
       buffering: Boolean(entry.buffering),
       currentTime: Number(entry.currentTime || 0),
       duration: Number(entry.duration || 0),
+      playbackRate: Number(entry.playbackRate) > 0 ? Number(entry.playbackRate) : 1,
       volume: typeof entry.volume === "number" ? entry.volume : 1.0,
       muted: Boolean(entry.muted),
       artworkUrl: entry.artworkUrl || "",
@@ -162,7 +163,7 @@ async function pushSessionsToDesktop() {
       canSeek: Boolean(entry.canSeek),
       canControlVolume: true,
       canNextPrev: Boolean(entry.canNextPrev),
-      updatedAtMs: entry.seenAt
+      updatedAtMs: Number(entry.updatedAtMs) || entry.seenAt
     });
   }
   if (changedMap) persistSessions();

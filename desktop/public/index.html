@@ -4,14 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="icon" type="image/png" href="/icon.png">
-<title>ClipShare Desktop — Dynamic Island</title>
+<title>Clipshare</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
-  html, body { background: transparent; color: #f5f5f7; min-height: 100vh; overflow-x: hidden; }
+  html, body { background: transparent; color: #f5f5f7; height: 100%; overflow: hidden; }
   body { padding: 0; background: #05070d; }
 
   /* Top-anchored pill container */
-  .island-wrap { position: relative; top: 12px; margin: 0 auto 30px; width: min(1360px, 96vw); z-index: 1000; display: flex; flex-direction: column; gap: 14px; }
+  .island-wrap { position: relative; margin: 0 auto; padding: 12px 0 16px; width: min(1360px, 96vw); height: 100vh; height: 100dvh; z-index: 1000; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
 
   /* M4 Apple Dynamic Island aesthetic */
   .island {
@@ -23,13 +23,17 @@
     border-radius: 28px;
     box-shadow: 0 24px 60px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.06) inset;
     overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
     transition: all 0.35s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   /* Logcat / Terminal Activity Console */
   .logcat-wrap {
     width: 100%;
-    margin: 4px 0 24px;
+    margin: 0;
     background: rgba(13, 14, 18, 0.94);
     backdrop-filter: blur(40px);
     border: 1px solid rgba(255, 255, 255, 0.1);
@@ -38,6 +42,8 @@
     box-shadow: 0 16px 40px rgba(0,0,0,0.65);
     display: flex;
     flex-direction: column;
+    flex: 0 0 clamp(150px, 24vh, 300px);
+    min-height: 0;
     transition: all 0.25s ease;
   }
   .island.notch ~ .logcat-wrap,
@@ -82,7 +88,8 @@
   .logcat-btn.active { color: #30d158; background: rgba(48, 209, 88, 0.12); border-color: rgba(48, 209, 88, 0.3); }
   .logcat-content {
     padding: 10px 14px;
-    height: 220px;
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
     font-family: ui-monospace, SFMono-Regular, "Cascadia Code", "Segoe UI Mono", Menlo, Consolas, monospace;
     font-size: 11px;
@@ -199,8 +206,10 @@
   .island-tab .count { margin-left: 6px; font-size: 11px; opacity: 0.8; }
 
   /* Content Grid */
-  .island-body { padding: 16px 24px 50px; overflow-y: auto; max-height: 48vh; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; }
+  .island-body { padding: 16px 24px 50px; overflow: hidden; flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); align-content: start; gap: 12px; }
   .island-body.list-view { display: flex; flex-direction: column; gap: 8px; }
+  .content-pager { display: flex; visibility: hidden; align-items: center; justify-content: center; gap: 12px; padding: 4px 12px 42px; color: #a1a1a6; font-size: 12px; }
+  .content-pager button { background: rgba(255,255,255,0.08); color: #fff; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
 
   .island-chip { position: relative; border-radius: 16px; border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.03); overflow: hidden; min-height: 110px; cursor: pointer; transition: all 0.25s cubic-bezier(0.16,1,0.3,1); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 10px; }
   .island-chip:hover { border-color: rgba(10,132,255,0.6); background: rgba(10,132,255,0.1); transform: translateY(-2px) scale(1.02); }
@@ -234,7 +243,7 @@
       <!-- Top header bar -->
       <div class="island-bar">
         <div class="island-dot pulse" id="statusDot"></div>
-        <div class="island-title">ClipShare Dynamic Island</div>
+        <div class="island-title">Clipshare</div>
         <span class="notch-chip" id="notchChip">● Live <span id="notchCount">0</span></span>
         <div class="island-meta" id="deviceMeta">Connecting...</div>
 
@@ -286,6 +295,7 @@
 
       <!-- Body / Grid -->
       <div class="island-body" id="islandBody"></div>
+      <div class="content-pager" id="contentPager"><button id="pagePrevious" type="button">Previous</button><span id="pageNumber"></span><button id="pageNext" type="button">Next</button></div>
 
       <!-- Bottom action shortcuts -->
       <div class="island-bottom-bar" id="bottomBar">
@@ -377,6 +387,40 @@
   </div>
 
   <script>
+    const pagedBody = document.getElementById("islandBody");
+    const contentPager = document.getElementById("contentPager");
+    let contentPage = 0;
+    let contentPageSize = 1;
+    function layoutContentPage() {
+      const items = Array.from(pagedBody.children);
+      for (const item of items) item.style.display = "";
+      if (!items.length) { contentPager.style.visibility = "hidden"; return; }
+      const style = getComputedStyle(pagedBody);
+      const gap = parseFloat(style.rowGap) || 0;
+      const usableHeight = Math.max(1, pagedBody.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0));
+      const rowHeight = Math.max(1, items[0].getBoundingClientRect().height);
+      const columns = style.display === "grid" ? style.gridTemplateColumns.split(" ").length : 1;
+      contentPageSize = Math.max(1, Math.floor((usableHeight + gap) / (rowHeight + gap)) * columns);
+      const pages = Math.ceil(items.length / contentPageSize);
+      contentPage = Math.min(contentPage, pages - 1);
+      items.forEach((item, index) => { item.style.display = index >= contentPage * contentPageSize && index < (contentPage + 1) * contentPageSize ? "" : "none"; });
+      contentPager.style.visibility = pages > 1 ? "visible" : "hidden";
+      document.getElementById("pageNumber").textContent = `${contentPage + 1} / ${pages}`;
+      document.getElementById("pagePrevious").disabled = contentPage === 0;
+      document.getElementById("pageNext").disabled = contentPage >= pages - 1;
+    }
+    let contentLayoutFrame = 0;
+    new MutationObserver(() => {
+      contentPage = 0;
+      cancelAnimationFrame(contentLayoutFrame);
+      contentLayoutFrame = requestAnimationFrame(layoutContentPage);
+    }).observe(pagedBody, { childList: true });
+    new ResizeObserver(() => {
+      cancelAnimationFrame(contentLayoutFrame);
+      contentLayoutFrame = requestAnimationFrame(layoutContentPage);
+    }).observe(pagedBody);
+    document.getElementById("pagePrevious").onclick = () => { contentPage--; layoutContentPage(); };
+    document.getElementById("pageNext").onclick = () => { contentPage++; layoutContentPage(); };
     let clipHistory = [];
     let activeScreenshot = null;
     const STORAGE_KEY = "clipshare_history";

@@ -190,6 +190,7 @@
       artworkUrl: extractArtworkUrl(el),
       currentTime: Math.round(currentTime * 10) / 10,
       duration: Math.round(duration * 10) / 10,
+      playbackRate: Number.isFinite(el.playbackRate) && el.playbackRate > 0 ? el.playbackRate : 1,
       volume: typeof el.volume === "number" ? Math.round(el.volume * 100) / 100 : 1.0,
       muted: Boolean(el.muted),
       canSeek: duration > 0,
@@ -217,7 +218,7 @@
     syncTicker(Boolean(state.playing));
 
     const sig = state.hasMedia
-      ? `${state.status}|${state.title}|${state.artist}|${Math.floor(state.currentTime)}|${Math.floor(state.duration)}|${Math.round(state.volume * 100)}|${state.muted}|${state.artworkUrl}`
+      ? `${state.status}|${state.title}|${state.artist}|${Math.floor(state.currentTime)}|${Math.floor(state.duration)}|${state.playbackRate}|${Math.round(state.volume * 100)}|${state.muted}|${state.artworkUrl}`
       : "none";
 
     if (!force && sig === lastSignature) return;
