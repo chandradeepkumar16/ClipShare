@@ -55,6 +55,10 @@ public class FastAudio {
         [PreserveSig] int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);
         [PreserveSig] int GetMasterVolumeLevel(out float pfLevelDB);
         [PreserveSig] int GetMasterVolumeLevelScalar(out float pfLevel);
+        int NotImpl3();
+        int NotImpl4();
+        int NotImpl5();
+        int NotImpl6();
         [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);
         [PreserveSig] int GetMute(out bool pbMute);
     }
@@ -673,12 +677,19 @@ $xaml = @'
                 <Border Background="#11FFFFFF" CornerRadius="10" Padding="10,5">
                   <Grid>
                     <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="20"/>
+                      <ColumnDefinition Width="26"/>
                       <ColumnDefinition Width="*"/>
                       <ColumnDefinition Width="34"/>
                     </Grid.ColumnDefinitions>
-                    <Button x:Name="MuteBtn" Grid.Column="0" Background="Transparent" BorderThickness="0" Cursor="Hand" FocusVisualStyle="{x:Null}" ToolTip="Mute / Unmute output">
-                      <Grid Width="13" Height="11">
+                    <Button x:Name="MuteBtn" Grid.Column="0" Width="26" Height="22" Cursor="Hand" FocusVisualStyle="{x:Null}" ToolTip="Mute / Unmute output">
+                      <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                          <Border Background="#01000000" CornerRadius="6">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                          </Border>
+                        </ControlTemplate>
+                      </Button.Template>
+                      <Grid Width="14" Height="12">
                         <Path x:Name="VolSpeakerIcon" Stretch="Uniform" Fill="#D8FFFFFF"
                               Data="M 0,3.5 H 3 L 6.5,0.5 V 10.5 L 3,7.5 H 0 Z"/>
                         <Path x:Name="VolWavesIcon" Stretch="Uniform" Stroke="#D8FFFFFF" StrokeThickness="1.3"
@@ -1875,7 +1886,9 @@ function Update-NotchFromServerState($state) {
     # 2. Media, Timeline, Sessions & Artwork
     $m = $state.media
     if ($m -and $m.hasMedia -and $m.title) {
-        $script:isMediaPlaying = [bool]$m.playing
+        if ([DateTime]::UtcNow -ge $script:mediaOptimisticUntil) {
+            $script:isMediaPlaying = [bool]$m.playing
+        }
         $script:activeMediaSessionId = [string]$m.sessionId
         $script:activeMediaSourceType = [string]$m.sourceType
         $script:mediaSessions = @($m.sessions)
@@ -1899,8 +1912,10 @@ function Update-NotchFromServerState($state) {
         if ($dur -gt 0 -and -not $script:isUserScrubbingTimeline -and -not $optimisticActive) {
             $mediaTimelinePanel.Visibility = [System.Windows.Visibility]::Visible
             $mediaTimelineSlider.Maximum = $dur
-            $mediaTimelineSlider.Value = [Math]::Min($dur, [Math]::Max(0, $cur))
-            $mediaCurTimeText.Text = Format-MediaDuration $cur
+            if ([Math]::Abs($cur - [double]$mediaTimelineSlider.Value) -gt 2.5 -or -not $script:isMediaPlaying) {
+                $mediaTimelineSlider.Value = [Math]::Min($dur, [Math]::Max(0, $cur))
+                $mediaCurTimeText.Text = Format-MediaDuration $mediaTimelineSlider.Value
+            }
             $mediaDurTimeText.Text = Format-MediaDuration $dur
         } elseif ($dur -le 0) {
             $mediaTimelinePanel.Visibility = [System.Windows.Visibility]::Collapsed
@@ -2076,6 +2091,18 @@ $script:pollTimer = New-Object System.Windows.Threading.DispatcherTimer
 $script:pollTimer.Interval = [TimeSpan]::FromMilliseconds(1100)
 $script:pollTimer.Add_Tick({ Request-NotchStateRefresh })
 $script:pollTimer.Start()
+
+# Smooth 1s timeline ticker while media is playing (keeps slider synced between GSMTC updates)
+$script:timelineTickTimer = New-Object System.Windows.Threading.DispatcherTimer
+$script:timelineTickTimer.Interval = [TimeSpan]::FromSeconds(1)
+$script:timelineTickTimer.Add_Tick({
+    if ($script:isMediaPlaying -and $script:mediaDurationSec -gt 0 -and -not $script:isUserScrubbingTimeline) {
+        $nextPos = [Math]::Min($script:mediaDurationSec, [double]$mediaTimelineSlider.Value + 1.0)
+        $mediaTimelineSlider.Value = $nextPos
+        $mediaCurTimeText.Text = Format-MediaDuration $nextPos
+    }
+})
+$script:timelineTickTimer.Start()
 
 # Subtle Equalizer Wave Animation Tick while Music Plays Collapsed
 $script:wavePhase = 0
@@ -2320,6 +2347,7 @@ $mediaSessionBtn.Add_Click({
 $mediaTimelineSlider.Add_PreviewMouseDown({ $script:isUserScrubbingTimeline = $true })
 $mediaTimelineSlider.Add_PreviewMouseUp({
     $script:isUserScrubbingTimeline = $false
+    $script:mediaOptimisticUntil = [DateTime]::UtcNow.AddMilliseconds(1800)
     $targetPos = [double]$mediaTimelineSlider.Value
     $mediaCurTimeText.Text = Format-MediaDuration $targetPos
     Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_to"; sessionId = $script:activeMediaSessionId; position = $targetPos }
@@ -2340,7 +2368,7 @@ $mediaPrevBtn.Add_Click({
     else { Invoke-ApiPostAsync "/api/media/control" @{ action = "prev"; sessionId = $script:activeMediaSessionId } }
 })
 $mediaPlayBtn.Add_Click({
-    $script:mediaOptimisticUntil = [DateTime]::UtcNow.AddMilliseconds(1400)
+    $script:mediaOptimisticUntil = [DateTime]::UtcNow.AddMilliseconds(350)
     $script:isMediaPlaying = -not $script:isMediaPlaying
     Update-PlayPauseUI $script:isMediaPlaying
     if ($script:activeMediaSourceType -ne "extension") { [FastAudio]::PressKey(0xB3) }
@@ -2386,14 +2414,12 @@ $volSlider.Add_PreviewMouseUp({
 })
 
 $muteBtn.Add_Click({
+    $m = -not [FastAudio]::GetMute()
+    [FastAudio]::SetMute($m)
     if ($script:activeMediaSourceType -eq "extension") {
         Invoke-ApiPostAsync "/api/media/control" @{ action = "toggle_mute"; sessionId = $script:activeMediaSessionId }
-        Request-NotchStateRefresh
-    } else {
-        $m = -not [FastAudio]::GetMute()
-        [FastAudio]::SetMute($m)
-        Update-VolumeDisplay ([int]([Math]::Round($volSlider.Value)))
     }
+    Update-VolumeDisplay ([int]([Math]::Round($volSlider.Value)))
 })
 
 # Initial hardware volume load
