@@ -390,7 +390,6 @@
     const pagedBody = document.getElementById("islandBody");
     const contentPager = document.getElementById("contentPager");
     let contentPage = 0;
-    let contentPageSize = 1;
     function layoutContentPage() {
       const items = Array.from(pagedBody.children);
       for (const item of items) item.style.display = "";
@@ -398,16 +397,39 @@
       const style = getComputedStyle(pagedBody);
       const gap = parseFloat(style.rowGap) || 0;
       const usableHeight = Math.max(1, pagedBody.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0));
-      const rowHeight = Math.max(1, items[0].getBoundingClientRect().height);
-      const columns = style.display === "grid" ? style.gridTemplateColumns.split(" ").length : 1;
-      contentPageSize = Math.max(1, Math.floor((usableHeight + gap) / (rowHeight + gap)) * columns);
-      const pages = Math.ceil(items.length / contentPageSize);
-      contentPage = Math.min(contentPage, pages - 1);
-      items.forEach((item, index) => { item.style.display = index >= contentPage * contentPageSize && index < (contentPage + 1) * contentPageSize ? "" : "none"; });
-      contentPager.style.visibility = pages > 1 ? "visible" : "hidden";
-      document.getElementById("pageNumber").textContent = `${contentPage + 1} / ${pages}`;
+      const rows = [];
+      for (const [index, item] of items.entries()) {
+        const top = item.offsetTop;
+        const height = item.getBoundingClientRect().height;
+        const last = rows[rows.length - 1];
+        if (last && Math.abs(last.top - top) < 2) {
+          last.end = index + 1;
+          last.height = Math.max(last.height, height);
+        } else {
+          rows.push({ top, start: index, end: index + 1, height });
+        }
+      }
+      const ranges = [];
+      let pageStart = 0;
+      let pageHeight = 0;
+      for (const row of rows) {
+        const nextHeight = pageHeight ? pageHeight + gap + row.height : row.height;
+        if (pageHeight && nextHeight > usableHeight) {
+          ranges.push([pageStart, row.start]);
+          pageStart = row.start;
+          pageHeight = row.height;
+        } else {
+          pageHeight = nextHeight;
+        }
+      }
+      ranges.push([pageStart, items.length]);
+      contentPage = Math.min(contentPage, ranges.length - 1);
+      const [first, last] = ranges[contentPage];
+      items.forEach((item, index) => { item.style.display = index >= first && index < last ? "" : "none"; });
+      contentPager.style.visibility = ranges.length > 1 ? "visible" : "hidden";
+      document.getElementById("pageNumber").textContent = `${contentPage + 1} / ${ranges.length}`;
       document.getElementById("pagePrevious").disabled = contentPage === 0;
-      document.getElementById("pageNext").disabled = contentPage >= pages - 1;
+      document.getElementById("pageNext").disabled = contentPage >= ranges.length - 1;
     }
     let contentLayoutFrame = 0;
     new MutationObserver(() => {
