@@ -1567,7 +1567,9 @@ using System.Runtime.InteropServices;
 public class W { [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n); }
 "@
 $targetPid = ${Number.isInteger(mainWindowPid) ? mainWindowPid : 0}
-$all = if ($targetPid -gt 0) { @(Get-Process -Id $targetPid -ErrorAction SilentlyContinue) } else { @(Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match 'ClipShare' }) }
+$all = @(Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match 'ClipShare' })
+$preferred = @($all | Where-Object { $_.Id -eq $targetPid })
+if ($preferred.Count -gt 0) { $all = $preferred }
 $found = $null
 foreach ($p in $all) {
   if ($p -and $p.MainWindowHandle -ne 0) {
@@ -1599,13 +1601,13 @@ public class W {
 "@
 $hh = [IntPtr]${handleVal}
 if ($hh -ne [IntPtr]::Zero) {
-  [W]::ShowWindow($hh, 9) | Out-Null
+  [W]::ShowWindow($hh, 3) | Out-Null
   [W]::SetForegroundWindow($hh) | Out-Null
 } else {
   $all = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
   foreach ($p in $all) {
     if ($p.MainWindowTitle -match 'ClipShare') {
-      [W]::ShowWindow($p.MainWindowHandle, 9) | Out-Null
+      [W]::ShowWindow($p.MainWindowHandle, 3) | Out-Null
       [W]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
     }
   }
@@ -1784,7 +1786,6 @@ app.post('/api/window/minimize', async (req, res) => {
   try {
     await ensureNotchReady();
     notchActive = true;
-    minimizeMainWindow();
     res.json({ status: 'notch' });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -1793,11 +1794,6 @@ app.post('/api/window/minimize', async (req, res) => {
 
 app.post('/api/window/restore', (req, res) => {
   notchActive = false;
-  if (notchProc) {
-    try { notchProc.kill(); } catch (e) {}
-    notchProc = null;
-  }
-  restoreMainWindow();
   res.json({ status: 'restored' });
 });
 

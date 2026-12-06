@@ -877,6 +877,28 @@ $win = [System.Windows.Markup.XamlReader]::Load($reader)
 [System.Threading.SynchronizationContext]::SetSynchronizationContext(
     [System.Windows.Threading.DispatcherSynchronizationContext]::new($win.Dispatcher)
 )
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class ClipShareWindowSwitch {
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr handle, int command);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);
+}
+'@
+$script:dashboardHandle = [IntPtr]::Zero
+function Hide-DashboardWindow {
+    $windows = @(Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match 'ClipShare' })
+    foreach ($process in $windows) {
+        $script:dashboardHandle = $process.MainWindowHandle
+        [ClipShareWindowSwitch]::ShowWindow($script:dashboardHandle, 0) | Out-Null
+    }
+}
+function Show-DashboardWindow {
+    if ($script:dashboardHandle -eq [IntPtr]::Zero) { return $false }
+    [ClipShareWindowSwitch]::ShowWindow($script:dashboardHandle, 3) | Out-Null
+    [ClipShareWindowSwitch]::SetForegroundWindow($script:dashboardHandle) | Out-Null
+    return $true
+}
 $win.Dispatcher.Add_UnhandledException({
     param($sender, $eventArgs)
     [Console]::Error.WriteLine("[notch] dispatcher_error=$($eventArgs.Exception.ToString())")
@@ -1873,6 +1895,8 @@ function Update-NotchFromServerState($state) {
         $shouldShow = [bool]$state.notchActive
         if ($shouldShow -ne $script:notchVisible) {
             $script:notchVisible = $shouldShow
+            if ($shouldShow) { Hide-DashboardWindow }
+            else { Show-DashboardWindow | Out-Null }
             $win.IsHitTestVisible = $shouldShow
             $win.Opacity = if ($shouldShow) { 1 } else { 0 }
             if ($shouldShow) { Update-NotchWindowPosition }
@@ -2090,8 +2114,11 @@ function Request-NotchStateRefresh {
 }
 
 $script:pollTimer = New-Object System.Windows.Threading.DispatcherTimer
-$script:pollTimer.Interval = [TimeSpan]::FromMilliseconds(1100)
-$script:pollTimer.Add_Tick({ Request-NotchStateRefresh })
+$script:pollTimer.Interval = [TimeSpan]::FromMilliseconds(150)
+$script:pollTimer.Add_Tick({
+    $script:pollTimer.Interval = if ($script:notchVisible) { [TimeSpan]::FromMilliseconds(1100) } else { [TimeSpan]::FromMilliseconds(150) }
+    Request-NotchStateRefresh
+})
 $script:pollTimer.Start()
 
 # Smooth 1s timeline ticker while media is playing (keeps slider synced between GSMTC updates)
@@ -2266,10 +2293,17 @@ $pinBtn.Add_Click({
 $tuckBtn.Add_Click({ Tuck-Temporarily })
 
 function Restore-Dashboard {
+    $win.IsHitTestVisible = $false
+    $win.Opacity = 0
+    Show-DashboardWindow | Out-Null
     try {
         $wc = New-Object System.Net.WebClient
         $null = $wc.UploadString("$($script:baseUrl)/api/window/restore", "POST", "{}")
-    } catch {}
+    } catch {
+        $win.Opacity = 1
+        $win.IsHitTestVisible = $true
+        return
+    }
     if (-not $Prewarm) { $win.Close() }
 }
 
