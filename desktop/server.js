@@ -1545,51 +1545,11 @@ app.get('/api/notch-state', (req, res) => {
   });
 });
 
-// Minimize main window into a topmost notch overlay
-// Track current window mode for periodic topmost re-assertion
-let windowMode = 'normal';
-
-// Track main Edge window PID (set at launch) for reliable minimize/restore
-let mainWindowPid = null;
-// Saved window handle (as hex string) before SW_HIDE so restore can find it
-let savedWindowHandle = null;
-
-// Track notch overlay process
-let notchProcess = null;
+// The active notch is the WPF process started by ensureNotchReady().
+// Keep the main-window restore path for unexpected notch exits.
 let notchActive = false;
-let notchMode = 'compact';
-
-function minimizeMainWindow() {
-  const script = `Add-Type -AssemblyName System.Windows.Forms
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class W { [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n); }
-"@
-$targetPid = ${Number.isInteger(mainWindowPid) ? mainWindowPid : 0}
-$all = @(Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match 'ClipShare' })
-$preferred = @($all | Where-Object { $_.Id -eq $targetPid })
-if ($preferred.Count -gt 0) { $all = $preferred }
-$found = $null
-foreach ($p in $all) {
-  if ($p -and $p.MainWindowHandle -ne 0) {
-    $found = $p.MainWindowHandle
-    [W]::ShowWindow($p.MainWindowHandle, 0) | Out-Null # SW_HIDE = 0
-  }
-}
-if ($found) { Write-Output $found.ToInt64() }
-`;
-  const tmpPath = path.join(os.tmpdir(), 'clipshare_minimize_main.ps1');
-  try { fs.writeFileSync(tmpPath, script, 'utf8'); } catch (e) {}
-  exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000, windowsHide: true }, (err, stdout) => {
-    if (stdout && stdout.trim()) {
-      savedWindowHandle = stdout.trim();
-    }
-  });
-}
 
 function restoreMainWindow() {
-  const handleVal = savedWindowHandle || '0';
   const script = `Add-Type -AssemblyName System.Windows.Forms
 Add-Type @"
 using System;
@@ -1599,131 +1559,18 @@ public class W {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 }
 "@
-$hh = [IntPtr]${handleVal}
-if ($hh -ne [IntPtr]::Zero) {
-  [W]::ShowWindow($hh, 3) | Out-Null
-  [W]::SetForegroundWindow($hh) | Out-Null
-} else {
-  $all = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
-  foreach ($p in $all) {
-    if ($p.MainWindowTitle -match 'ClipShare') {
-      [W]::ShowWindow($p.MainWindowHandle, 3) | Out-Null
-      [W]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
-    }
+$all = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
+foreach ($p in $all) {
+  if ($p.MainWindowTitle -match 'ClipShare') {
+    [W]::ShowWindow($p.MainWindowHandle, 3) | Out-Null
+    [W]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
   }
 }
 `;
   const tmpPath = path.join(os.tmpdir(), 'clipshare_restore_main.ps1');
   try { fs.writeFileSync(tmpPath, script, 'utf8'); } catch (e) {}
-  exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000, windowsHide: true }, () => {
-    savedWindowHandle = null;
-  });
-}
-
-function spawnNotchWindow(compact) {
-  if (notchProcess && !notchProcess.killed) return notchProcess;
-  const userDataDir = path.join(os.tmpdir(), 'clipshare_notch_profile');
-  try { if (!fs.existsSync(userDataDir)) fs.mkdirSync(userDataDir, { recursive: true }); } catch (e) {}
-  const url = 'http://127.0.0.1:' + PORT + '/?notch=1';
-  const w = compact ? 200 : 440;
-  const h = compact ? 44 : 560;
-  const edgePath = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-  const altEdge = 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe';
-  const exe = fs.existsSync(edgePath) ? edgePath : (fs.existsSync(altEdge) ? altEdge : 'msedge');
-  const args = ['--no-first-run', '--disable-features=msEdgeSidebarV2', '--app=' + url, '--user-data-dir=' + userDataDir, '--window-size=' + w + ',' + h, '--window-position=9999,6'];
-  const child = spawn(exe, args, { detached: false, stdio: 'ignore', windowsHide: false });
-  notchProcess = child;
-  setTimeout(() => {
-    const script = "Add-Type -AssemblyName System.Windows.Forms\nAdd-Type @\"\nusing System;\nusing System.Runtime.InteropServices;\npublic class W { [DllImport(\"user32.dll\")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f); [DllImport(\"user32.dll\")] public static extern int SetWindowLong(IntPtr h, int n, int v); [DllImport(\"user32.dll\")] public static extern int GetWindowLong(IntPtr h, int n); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(IntPtr h, int n); }\n\"@\n$targetPid = " + child.pid + "\n$target = Get-Process -Id $targetPid -ErrorAction SilentlyContinue\nif ($target -and $target.MainWindowHandle -ne 0) {\n  $hh = $target.MainWindowHandle\n  [W]::SetWindowLong($hh, -16, ([W]::GetWindowLong($hh, -16) -band -bnot 0x00CF0000)) | Out-Null\n  [W]::SetWindowPos($hh, [IntPtr]-1, ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width - " + w + ")/2, 0, " + w + ", " + h + ", 0x0060) | Out-Null\n  [W]::ShowWindow($hh, 5) | Out-Null\n}\n";
-    const tmpPath = path.join(os.tmpdir(), 'clipshare_notch_style.ps1');
-    try { fs.writeFileSync(tmpPath, script, 'utf8'); } catch (e) {}
-    exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000, windowsHide: true }, () => {});
-  }, 2500);
-  return child;
-}
-
-function applyWindowStyle(mode, w, h) {
-  // mode: 'notch-compact' | 'notch-expanded' | 'normal'
-  const isCompact = (mode === 'notch-compact');
-  const isExpanded = (mode === 'notch-expanded');
-  const isNotch = isCompact || isExpanded;
-
-  const script = `
-Add-Type -AssemblyName System.Windows.Forms
-$code = @'
-using System;
-using System.Runtime.InteropServices;
-public class WinUtil {
-  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);
-  [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int n, int v);
-  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int n);
-  [DllImport("user32.dll")] public static extern bool SetWindowRgn(IntPtr h, IntPtr rgn, bool redraw);
-  [DllImport("gdi32.dll")] public static extern IntPtr CreateRoundRectRgn(int x1, int y1, int x2, int y2, int cx, int cy);
-}
-'@
-if (-not ([System.Management.Automation.PSTypeName]'WinUtil').Type) {
-  Add-Type -TypeDefinition $code
-}
-
-$pids = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'clipshare_notch_profile|--app=http://127\\.0\\.0\\.1:52520/\\?notch=1' } | ForEach-Object { [int]$_.ProcessId })
-$all = @($pids | ForEach-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue } | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object StartTime -Descending)
-$target = $all | Select-Object -First 1
-if ($target) {
-  $hh = $target.MainWindowHandle
-  $sw = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width
-  $sh = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height
-
-  if (${isNotch}) {
-    # Strip standard window caption, title bar, minimize/maximize/close buttons and borders
-    $cur = [WinUtil]::GetWindowLong($hh, -16)
-    [WinUtil]::SetWindowLong($hh, -16, ($cur -band -bnot 0x00CF0000)) | Out-Null
-    
-    # Enable WS_EX_TOPMOST (0x00000008) so the notch permanently floats over Chrome, games, VS Code, and any other window
-    $exCur = [WinUtil]::GetWindowLong($hh, -20)
-    [WinUtil]::SetWindowLong($hh, -20, ($exCur -bor 0x00000008)) | Out-Null
-
-    $width = ${w}
-    $height = ${h}
-    $x = [int](($sw - $width) / 2)
-    $y = 0
-    # Topmost (HWND_TOPMOST = -1), SWP_FRAMECHANGED | SWP_SHOWWINDOW = 0x0060
-    [WinUtil]::SetWindowPos($hh, [IntPtr]-1, $x, $y, $width, $height, 0x0060) | Out-Null
-    # Clip window into rounded notch region to remove any square artifact
-    $rgn = [WinUtil]::CreateRoundRectRgn(0, 0, $width, $height, 32, 32)
-    [WinUtil]::SetWindowRgn($hh, $rgn, $true) | Out-Null
-  } else {
-    # Restore normal window styles and remove clipping region
-    $cur = [WinUtil]::GetWindowLong($hh, -16)
-    [WinUtil]::SetWindowLong($hh, -16, ($cur -bor 0x00CF0000)) | Out-Null
-    $exCur = [WinUtil]::GetWindowLong($hh, -20)
-    [WinUtil]::SetWindowLong($hh, -20, ($exCur -band -bnot 0x00000008)) | Out-Null
-    [WinUtil]::SetWindowRgn($hh, [IntPtr]0, $true) | Out-Null
-    $width = 820
-    $height = 680
-    $x = [int](($sw - $width) / 2)
-    $y = [int](($sh - $height) / 2)
-    [WinUtil]::SetWindowPos($hh, [IntPtr]-2, $x, $y, $width, $height, 0x0060) | Out-Null
-  }
-}
-`;
-  const tmpPath = path.join(os.tmpdir(), 'clipshare_win_style.ps1');
-  try { fs.writeFileSync(tmpPath, script, 'utf8'); } catch (e) {}
   exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000, windowsHide: true }, () => {});
 }
-
-app.post('/api/window/notch-expand', (req, res) => {
-  notchMode = 'expanded';
-  windowMode = 'notch-expanded';
-  applyWindowStyle('notch-expanded', 700, 560);
-  res.json({ status: 'expanded' });
-});
-
-app.post('/api/window/notch-collapse', (req, res) => {
-  notchMode = 'compact';
-  windowMode = 'notch-compact';
-  applyWindowStyle('notch-compact', 300, 44);
-  res.json({ status: 'collapsed' });
-});
 
 let notchProc = null;
 let notchLaunchPromise = null;
@@ -2397,7 +2244,7 @@ function launchNativeAppWindow() {
   
   if (fs.existsSync(edgePath)) {
     const child = spawn(edgePath, ['--app=' + appUrl, '--window-size=820,680'], { detached: false, stdio: 'ignore' });
-    mainWindowPid = child.pid;
+
   } else {
     exec(`start ${appUrl}`);
   }

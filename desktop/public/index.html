@@ -908,7 +908,6 @@
       if (e.target.closest("#btnMinimize")) return;
       if (islandEl.classList.contains("expanded")) return;
       islandEl.classList.add("expanded");
-      fetch("/api/window/notch-expand", { method: "POST" }).catch(() => {});
     });
 
     let expandTimer = null, collapseTimer = null, pointerInside = false, interactionLocked = false;
@@ -918,7 +917,6 @@
       if (collapseTimer) clearTimeout(collapseTimer);
       expandTimer = setTimeout(async () => {
         islandEl.classList.add("expanded");
-        try { await fetch("/api/window/notch-expand", { method: "POST" }); } catch (e) {}
       }, 120);
     });
 
@@ -929,7 +927,6 @@
       collapseTimer = setTimeout(async () => {
         if (pointerInside || interactionLocked || islandEl.matches(":focus-within")) return;
         islandEl.classList.remove("expanded");
-        try { await fetch("/api/window/notch-collapse", { method: "POST" }); } catch (e) {}
       }, 400);
     });
     islandEl.addEventListener("focusin", () => { interactionLocked = true; if (collapseTimer) clearTimeout(collapseTimer); });
