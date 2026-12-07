@@ -208,23 +208,12 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                                     val candidate = part.value.trim()
                                     if (candidate.isNotEmpty()) senderName = candidate
                                 } else if (part is PartData.FileItem) {
-                                    val originalName = part.originalFileName ?: "clipshare_received_file"
-                                    var destFile = File(downloadsDir, originalName)
-                                    if (destFile.exists()) {
-                                        val dotIdx = originalName.lastIndexOf('.')
-                                        val stem = if (dotIdx > 0) originalName.substring(0, dotIdx) else originalName
-                                        val ext = if (dotIdx > 0) originalName.substring(dotIdx) else ""
-                                        var counter = 1
-                                        while (destFile.exists()) {
-                                            destFile = File(downloadsDir, "$stem ($counter)$ext")
-                                            counter++
-                                        }
+                                    val originalName = IncomingFiles.safeName(part.originalFileName ?: "clipshare_received_file")
+                                    val staged = part.streamProvider().use { input ->
+                                        IncomingFiles.stage(input, this@ClipboardSyncEngine.context.cacheDir)
                                     }
-                                    part.streamProvider().use { input ->
-                                        FileOutputStream(destFile).use { output ->
-                                            input.copyTo(output)
-                                        }
-                                    }
+                                    val destFile = try { IncomingFiles.save(staged, downloadsDir, originalName) }
+                                        finally { staged.delete() }
                                     savedFileName = destFile.name
                                     savedDestFile = destFile
                                     android.media.MediaScannerConnection.scanFile(
@@ -262,6 +251,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                                 call.respond(mapOf("status" to "failed"))
                             }
                         } catch (e: Exception) {
+                            Log.w(TAG, "Incoming file rejected: ${e.message}")
                             if (!transferId.isNullOrEmpty()) transferStates.remove(transferId)
                             call.respond(mapOf("status" to "failed"))
                         }
@@ -282,14 +272,10 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                                     }
                                 }
                                 is PartData.FileItem -> {
-                                    fileName = part.originalFileName ?: "screenshot_${System.currentTimeMillis()}.png"
-                                    val f = File(this@ClipboardSyncEngine.context.cacheDir, "pending_${System.currentTimeMillis()}_$fileName")
-                                    part.streamProvider().use { input ->
-                                        FileOutputStream(f).use { output ->
-                                            input.copyTo(output)
-                                        }
+                                    fileName = IncomingFiles.safeName(part.originalFileName ?: "screenshot_${System.currentTimeMillis()}.png")
+                                    tempFile = part.streamProvider().use { input ->
+                                        IncomingFiles.stage(input, this@ClipboardSyncEngine.context.cacheDir)
                                     }
-                                    tempFile = f
                                 }
                                 else -> {}
                             }

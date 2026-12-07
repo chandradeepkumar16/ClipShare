@@ -67,20 +67,18 @@ class ScreenshotDialogActivity : Activity() {
                 if (alwaysAccept) trustStore.setTrusted(senderName, true)
                 val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 if (!downloadsDir.exists()) downloadsDir.mkdirs()
-                val destFile = File(downloadsDir, fileName)
                 try {
-                    tempFile.copyTo(destFile, overwrite = true)
-                    tempFile.delete()
+                    val destFile = IncomingFiles.save(tempFile, downloadsDir, fileName)
                     MediaScannerConnection.scanFile(this, arrayOf(destFile.absolutePath), null, null)
                     FileHistoryStore.getInstance(this).addRecord(
-                        fileName = fileName,
+                        fileName = destFile.name,
                         direction = "RECEIVED",
                         peerName = senderName,
                         filePath = destFile.absolutePath,
                         byteCount = destFile.length(),
                         statusMessage = "Saved from $senderName"
                     )
-                    Toast.makeText(this, "Saved to Downloads: $fileName", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Saved to Downloads: ${destFile.name}", Toast.LENGTH_LONG).show()
                 } catch (e: Exception) {
                     Toast.makeText(this, "Failed saving screenshot", Toast.LENGTH_SHORT).show()
                 }

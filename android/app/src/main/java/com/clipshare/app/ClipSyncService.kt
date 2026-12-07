@@ -63,19 +63,17 @@ class ClipSyncService : Service() {
                 if (tempFile.exists()) {
                     val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
                     if (!downloadsDir.exists()) downloadsDir.mkdirs()
-                    val destFile = java.io.File(downloadsDir, fileName)
                     try {
-                        tempFile.copyTo(destFile, overwrite = true)
-                        tempFile.delete()
+                        val destFile = IncomingFiles.save(tempFile, downloadsDir, fileName)
                         android.media.MediaScannerConnection.scanFile(this, arrayOf(destFile.absolutePath), null, null)
                         FileHistoryStore.getInstance(this).addRecord(
-                            fileName = fileName,
+                            fileName = destFile.name,
                             direction = "RECEIVED",
                             filePath = destFile.absolutePath,
                             byteCount = destFile.length(),
                             statusMessage = "Screenshot saved in Downloads"
                         )
-                        Toast.makeText(this, "Saved: $fileName", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Saved: ${destFile.name}", Toast.LENGTH_SHORT).show()
                     } catch (e: Exception) {
                         Toast.makeText(this, "Failed saving screenshot", Toast.LENGTH_SHORT).show()
                     }
@@ -286,13 +284,11 @@ class ClipSyncService : Service() {
             if (tempFile.exists()) {
                 val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
                 if (!downloadsDir.exists()) downloadsDir.mkdirs()
-                val destFile = java.io.File(downloadsDir, fileName)
                 try {
-                    tempFile.copyTo(destFile, overwrite = true)
-                    tempFile.delete()
+                    val destFile = IncomingFiles.save(tempFile, downloadsDir, fileName)
                     android.media.MediaScannerConnection.scanFile(this, arrayOf(destFile.absolutePath), null, null)
                     FileHistoryStore.getInstance(this).addRecord(
-                        fileName = fileName,
+                        fileName = destFile.name,
                         direction = "RECEIVED",
                         peerName = senderName,
                         filePath = destFile.absolutePath,
@@ -300,7 +296,7 @@ class ClipSyncService : Service() {
                         statusMessage = "Auto-saved from $senderName"
                     )
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        android.widget.Toast.makeText(this, "\uD83D\uDCF8 Auto-saved: $fileName from $senderName", android.widget.Toast.LENGTH_SHORT).show()
+                        android.widget.Toast.makeText(this, "\uD83D\uDCF8 Auto-saved: ${destFile.name} from $senderName", android.widget.Toast.LENGTH_SHORT).show()
                     }
                 } catch (_: Exception) {}
             }
