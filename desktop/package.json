@@ -21,7 +21,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "build:exe": "pkg server.js --targets node18-win-x64 --output ClipShare.exe && node set-gui-subsystem.js ClipShare.exe",
+    "build:exe": "node sync-browser-extension.js && pkg server.js --targets node18-win-x64 --output ClipShare.exe && node set-gui-subsystem.js ClipShare.exe",
     "build:installer": "build.bat"
   },
   "dependencies": {
