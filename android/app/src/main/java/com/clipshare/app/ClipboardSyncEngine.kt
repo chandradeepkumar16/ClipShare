@@ -153,6 +153,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                             call.respond(ClipboardResponse("received", utf8Bytes))
                             return@post
                         }
+                        ClipSyncService.instance?.markReceivedClipboard(payload.text)
                         val applied = try {
                             withContext(Dispatchers.Main) {
                                 val clip = ClipData.newPlainText("ClipShare", payload.text)
@@ -164,12 +165,12 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                             false
                         }
                         if (!applied) {
+                            ClipSyncService.instance?.clearReceivedClipboard(payload.text)
                             call.respond(HttpStatusCode.InternalServerError, mapOf("status" to "error", "error" to "clipboard_write_failed"))
                             return@post
                         }
 
                         lastReceivedText = payload.text
-                        ClipSyncService.instance?.markReceivedClipboard(payload.text)
                         Log.d(TAG, "[clipboard] applied source=${payload.senderName} bytes=$utf8Bytes")
                         if (!_incomingClips.tryEmit(payload)) {
                             Log.w(TAG, "Incoming clipboard event queue is full; source=${payload.senderName} bytes=$utf8Bytes")

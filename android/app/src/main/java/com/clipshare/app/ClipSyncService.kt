@@ -11,6 +11,7 @@ import android.content.Intent
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
@@ -254,10 +255,16 @@ class ClipSyncService : Service() {
 
     private var lastSentText: String = ""
     private var lastSentTime: Long = 0L
+    private var lastReceivedText: String = ""
+    private var lastReceivedTime: Long = 0L
 
     fun markReceivedClipboard(text: String) {
-        lastSentText = text
-        lastSentTime = System.currentTimeMillis()
+        lastReceivedText = text
+        lastReceivedTime = SystemClock.elapsedRealtime()
+    }
+
+    fun clearReceivedClipboard(text: String) {
+        if (lastReceivedText == text) lastReceivedTime = 0L
     }
 
     fun showIncomingScreenshotNotification(senderName: String, fileName: String, tempFilePath: String, contentHash: String = "") {
@@ -372,8 +379,8 @@ class ClipSyncService : Service() {
     }
 
     fun triggerClipboardBroadcast(showToast: Boolean = false) {
-        val now = System.currentTimeMillis()
-        if (now - lastSentTime < 800) return // Debounce rapid calls
+        val now = SystemClock.elapsedRealtime()
+        if (!showToast && now - lastSentTime < 800) return // Debounce duplicate listener callbacks
 
         val clipboardManager = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         val clip = clipboardManager.primaryClip
@@ -386,7 +393,9 @@ class ClipSyncService : Service() {
 
             // Check if text is same as already synced or empty
             if (text.isNotBlank()) {
-                if (text == lastSentText || text == syncEngine.lastReceivedText) return
+                if (text == lastReceivedText && now - lastReceivedTime < 3000) return
+                if (!showToast && text == lastSentText && now - lastSentTime < 1500) return
+                if (peers.isEmpty()) return
                 lastSentText = text
                 lastSentTime = now
 
@@ -398,7 +407,8 @@ class ClipSyncService : Service() {
                 }
             } else if (uri != null) {
                 val uriStr = uri.toString()
-                if (uriStr == lastSentText) return
+                if (!showToast && uriStr == lastSentText && now - lastSentTime < 1500) return
+                if (peers.isEmpty()) return
                 lastSentText = uriStr
                 lastSentTime = now
 
