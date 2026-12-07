@@ -223,6 +223,7 @@ if (-not $curr -and $mgr) {
     }
 }
 
+$commandSucceeded = $Action -eq "status"
 if ($Action -and $Action -ne "status") {
     $mBool = $asTask.MakeGenericMethod([bool])
 
@@ -236,16 +237,18 @@ if ($Action -and $Action -ne "status") {
         }
         if (-not $handled) {
             [CoreAudioHelper]::PressKey(0xB3) # VK_MEDIA_PLAY_PAUSE
+            $handled = $true
         }
+        $commandSucceeded = $handled
     } elseif ($Action -eq "play" -and $curr) {
         try {
             $pTask = $mBool.Invoke($null, @($curr.TryPlayAsync()))
-            $null = $pTask.GetAwaiter().GetResult()
+            $commandSucceeded = $pTask.GetAwaiter().GetResult()
         } catch {}
     } elseif ($Action -eq "pause" -and $curr) {
         try {
             $pTask = $mBool.Invoke($null, @($curr.TryPauseAsync()))
-            $null = $pTask.GetAwaiter().GetResult()
+            $commandSucceeded = $pTask.GetAwaiter().GetResult()
         } catch {}
     } elseif ($Action -eq "next") {
         $handled = $false
@@ -257,7 +260,9 @@ if ($Action -and $Action -ne "status") {
         }
         if (-not $handled) {
             [CoreAudioHelper]::PressKey(0xB0) # VK_MEDIA_NEXT_TRACK
+            $handled = $true
         }
+        $commandSucceeded = $handled
     } elseif ($Action -eq "prev") {
         $handled = $false
         if ($curr) {
@@ -268,7 +273,9 @@ if ($Action -and $Action -ne "status") {
         }
         if (-not $handled) {
             [CoreAudioHelper]::PressKey(0xB1) # VK_MEDIA_PREV_TRACK
+            $handled = $true
         }
+        $commandSucceeded = $handled
     } elseif ($Action -eq "seek_-10" -or $Action -eq "seek_10") {
         $seekHandled = $false
         if ($curr) {
@@ -285,23 +292,28 @@ if ($Action -and $Action -ne "status") {
         if (-not $seekHandled) {
             $vk = if ($Action -eq "seek_10") { 0x27 } else { 0x25 }
             [CoreAudioHelper]::PressKey($vk)
+            $seekHandled = $true
         }
+        $commandSucceeded = $seekHandled
     } elseif ($Action -eq "seek_to" -and $Position -ge 0) {
         if ($curr) {
             try {
                 $newTicks = [long]([Math]::Max(0, $Position) * 10000000L)
                 $pTask = $mBool.Invoke($null, @($curr.TryChangePlaybackPositionAsync($newTicks)))
-                $null = $pTask.GetAwaiter().GetResult()
+                $commandSucceeded = $pTask.GetAwaiter().GetResult()
             } catch {}
         }
     } elseif (($Action -eq "setvol" -or $Action -eq "set_media_volume") -and $Value -ge 0) {
         $scalar = if ($Value -gt 1.0) { [float]($Value / 100.0) } else { [float]$Value }
         [CoreAudioHelper]::SetVolume($scalar)
+        $commandSucceeded = [Math]::Abs([CoreAudioHelper]::GetVolume() - $scalar) -lt 0.03
         if ($scalar -gt 0.01 -and [CoreAudioHelper]::GetMute()) {
             $null = [CoreAudioHelper]::SetMute($false)
         }
     } elseif ($Action -eq "toggle_mute") {
-        $null = [CoreAudioHelper]::SetMute(-not [CoreAudioHelper]::GetMute())
+        $targetMute = -not [CoreAudioHelper]::GetMute()
+        $null = [CoreAudioHelper]::SetMute($targetMute)
+        $commandSucceeded = [CoreAudioHelper]::GetMute() -eq $targetMute
     }
     Start-Sleep -Milliseconds 90
 }
@@ -391,6 +403,7 @@ foreach ($sess in $allSessions) {
 if ($primaryPayload) {
     [PSCustomObject]@{
         hasMedia = $true
+        commandSucceeded = $commandSucceeded
         playing = $primaryPayload.playing
         buffering = $false
         status = $primaryPayload.status
@@ -415,6 +428,7 @@ if ($primaryPayload) {
 
 [PSCustomObject]@{
     hasMedia = $false
+    commandSucceeded = $commandSucceeded
     playing = $false
     buffering = $false
     status = "Idle"

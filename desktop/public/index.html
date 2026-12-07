@@ -1149,17 +1149,19 @@
 
     async function controlMedia(action) {
       try {
-        const res = await fetch("/api/media/control", {
+        const response = await fetch("/api/media/control", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action })
-        }).then(r => r.json());
+        });
+        const res = await response.json();
+        if (!response.ok || res.status === "failed") throw new Error(res.error || "Media command failed");
         if (res && res.media) {
           document.getElementById("btnMediaPlay").textContent = res.media.playing ? "⏸" : "▶";
         }
         setTimeout(checkMediaStatus, 300);
       } catch (e) {
-        showToast("Media command failed");
+        showToast("Media command failed: " + e.message);
       }
     }
 

@@ -1408,7 +1408,7 @@ let mediaRetryAfter = 0;
 function queryMediaState(action = 'status', value = -1, forceArt = false, sessionId = '', position = -1) {
   if (action === 'status' && mediaQueryInFlight) return mediaQueryInFlight;
   if (action === 'status' && Date.now() < mediaRetryAfter) return Promise.resolve(cachedMediaState);
-  const query = new Promise((resolve) => {
+  const query = new Promise((resolve, reject) => {
     if (action === 'select_session' && sessionId) {
       selectedMediaSessionId = sessionId;
       return resolve(mergeMediaSessions({ volume: cachedMediaState.volume, muted: cachedMediaState.muted, sessions: cachedMediaState.sessions.filter(s => s.sourceType === 'smtc') }));
@@ -1424,7 +1424,10 @@ function queryMediaState(action = 'status', value = -1, forceArt = false, sessio
       return resolve(mergeMediaSessions({ volume: cachedMediaState.volume, muted: cachedMediaState.muted, sessions: cachedMediaState.sessions.filter(s => s.sourceType === 'smtc') }));
     }
 
-    if (!fs.existsSync(MEDIA_PS_SCRIPT)) return resolve(cachedMediaState);
+    if (!fs.existsSync(MEDIA_PS_SCRIPT)) {
+      if (action !== 'status') return reject(new Error('Media control helper is missing'));
+      return resolve(cachedMediaState);
+    }
     const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', MEDIA_PS_SCRIPT, '-Action', action];
     if (sessionId) args.push('-SessionId', sessionId);
     if (value >= 0) args.push('-Value', String(value));
@@ -1434,6 +1437,9 @@ function queryMediaState(action = 'status', value = -1, forceArt = false, sessio
       if (!err && stdout && stdout.trim()) {
         try {
           const parsed = JSON.parse(stdout.trim());
+          if (action !== 'status' && parsed.commandSucceeded !== true) {
+            return reject(new Error(`Media command ${action} was not accepted by Windows`));
+          }
           mediaRetryAfter = 0;
           const trackKey = parsed.hasMedia && parsed.title ? `${parsed.app || ''}|${parsed.title}|${parsed.artist || ''}` : '';
           if (parsed.artworkBase64) {
@@ -1448,12 +1454,15 @@ function queryMediaState(action = 'status', value = -1, forceArt = false, sessio
             setTimeout(() => { queryMediaState('status', -1, true, sessionId); }, 50);
           }
           return resolve(mergeMediaSessions(parsed));
-        } catch (e) {}
+        } catch (error) {
+          if (action !== 'status') return reject(error);
+        }
       }
       if (action === 'status') {
         mediaRetryAfter = Date.now() + 15000;
         console.warn(`[media] status query failed: ${err ? err.message : 'invalid response'}; retrying in 15s`);
       }
+      if (action !== 'status') return reject(new Error(err ? err.message : 'Media control returned no valid response'));
       resolve(cachedMediaState);
     });
   });
@@ -1541,8 +1550,14 @@ app.post('/api/media/control', async (req, res) => {
   const sessionId = req.body && typeof req.body.sessionId === 'string' ? req.body.sessionId : '';
   const allowed = ['playpause', 'play', 'pause', 'next', 'prev', 'seek_-10', 'seek_10', 'seek_to', 'setvol', 'set_media_volume', 'toggle_mute', 'select_session', 'focus_tab'];
   if (allowed.includes(action)) {
-    const updated = await queryMediaState(action, value, false, sessionId, position);
-    return res.json({ status: 'ok', media: updated });
+    try {
+      const updated = await queryMediaState(action, value, false, sessionId, position);
+      const targetSid = sessionId || selectedMediaSessionId || updated.sessionId;
+      return res.json({ status: action !== 'select_session' && sessionOwnerClient.has(targetSid) ? 'queued' : 'ok', media: updated });
+    } catch (error) {
+      console.warn(`[media] control failed action=${action} reason=${error.message}`);
+      return res.status(502).json({ status: 'failed', error: error.message, media: cachedMediaState });
+    }
   }
   res.status(400).json({ error: 'invalid action' });
 });
