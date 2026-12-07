@@ -22,6 +22,7 @@ final class ClipShareViewModel: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var mediaPollTask: Task<Void, Never>?
     private var toastDismissTask: Task<Void, Never>?
+    private var servicesRunning = false
 
     init() {
         receivedFiles = DocumentStorageService.shared.loadRecords()
@@ -72,12 +73,16 @@ final class ClipShareViewModel: ObservableObject {
     }
 
     func startServices() {
+        guard !servicesRunning else { return }
+        servicesRunning = true
         syncEngine.startServer(deviceId: discoveryManager.deviceId, deviceName: discoveryManager.deviceName)
         discoveryManager.start()
         startMediaPolling()
     }
 
     func stopServices() {
+        guard servicesRunning else { return }
+        servicesRunning = false
         mediaPollTask?.cancel()
         mediaPollTask = nil
         discoveryManager.stop()

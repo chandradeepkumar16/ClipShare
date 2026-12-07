@@ -30,6 +30,11 @@ struct MainView: View {
             VStack(spacing: 14) {
                 topCapsuleHeader
 
+                Text("Keep ClipShare open to receive nearby clips. Use Paste and Send to share from iPhone.")
+                    .font(.caption)
+                    .foregroundStyle(secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 14) {
                         if vm.mediaState.hasMedia,
