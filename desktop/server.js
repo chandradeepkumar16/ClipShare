@@ -31,6 +31,7 @@ const http = require('http');
 const dgram = require('dgram');
 const crypto = require('crypto');
 const { PairingManager } = require('./pairing');
+const { HistoryStore } = require('./history-store');
 
 const PORT = 52520;
 
@@ -748,8 +749,8 @@ const uploadScreenshot = multer({ storage: pendingStorage });
 
 let pendingScreenshots = [];
 
-// Received clipboard text history (from other devices)
-let receivedClipboardHistory = [];
+// Shared, persistent history used by both dashboard and notch.
+const clipboardHistory = new HistoryStore(path.join(os.homedir(), '.clipshare_history.json'));
 
 // Purge pending screenshots older than 10 minutes to prevent unbounded growth.
 setInterval(() => {
@@ -957,12 +958,35 @@ app.get('/api/pending-screenshots', (req, res) => {
 });
 
 app.get('/api/clipboard-history', (req, res) => {
-  res.json(receivedClipboardHistory);
+  res.json(clipboardHistory.snapshot());
 });
 
 app.post('/api/clipboard-history/clear', (req, res) => {
-  receivedClipboardHistory = [];
-  res.json({ status: 'cleared' });
+  try { clipboardHistory.clear(); res.json({ status: 'cleared' }); }
+  catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+app.post('/api/clipboard-history/add', (req, res) => {
+  try {
+    const item = clipboardHistory.add({ text: req.body?.text, senderName: 'This PC' });
+    if (!item) return res.status(400).json({ error: 'Invalid clipboard text' });
+    res.json(item);
+  } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+app.post('/api/clipboard-history/import', (req, res) => {
+  try { res.json({ imported: clipboardHistory.import(req.body?.items) }); }
+  catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+app.get('/api/clipboard-history/events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.flushHeaders();
+  const send = items => res.write(`data: ${JSON.stringify(items)}\n\n`);
+  const unsubscribe = clipboardHistory.subscribe(send);
+  send(clipboardHistory.snapshot());
+  req.on('close', unsubscribe);
 });
 
 app.post('/api/scan', (req, res) => {
@@ -1531,7 +1555,7 @@ app.get('/api/notch-state', (req, res) => {
     peers: deduplicatedPeerList(),
     clipboard: clipPreview,
     clipboardSource: latestClipboardSource || 'This PC',
-    clipboardHistory: receivedClipboardHistory.slice(0, 12),
+    clipboardHistory: clipboardHistory.snapshot().slice(0, 12),
     activeTransfers: Array.from(activeTransfers.values()),
     transferHistory: transferHistory.slice(0, 20),
     pendingScreenshots: pendingScreenshots.map(p => ({
@@ -1808,8 +1832,8 @@ app.post('/api/clipboard', async (req, res) => {
       latestClipboardSource = `From ${sender}`;
       console.log(`[clipboard] applied source=${sender} hash=${clipboardFingerprint(text)} bytes=${Buffer.byteLength(text, 'utf8')}`);
 
-      receivedClipboardHistory.unshift({ id: crypto.randomUUID(), senderName: sender, text, time: Date.now() });
-      if (receivedClipboardHistory.length > 50) receivedClipboardHistory.length = 50;
+      try { clipboardHistory.add({ senderName: sender, text }); }
+      catch (error) { console.warn(`[history] save failed: ${error.message}`); }
       if (pairing.role === 'admin' && req.pairedDeviceId) {
         for (const peer of deduplicatedPeerList().filter(p => p.id !== req.pairedDeviceId)) {
           sendToSinglePeer(peer, text).catch(error => console.warn(`[clipboard] relay failed destination=${peer.id} reason=${error.message}`));
@@ -1947,8 +1971,8 @@ async function processClipboardChange(currentClip) {
   latestClipboardSource = 'This PC';
   const eventId = crypto.randomUUID().slice(0, 8);
   const targets = deduplicatedPeerList();
-  receivedClipboardHistory.unshift({ id: crypto.randomUUID(), senderName: 'This PC', text: currentClip, time: Date.now() });
-  if (receivedClipboardHistory.length > 50) receivedClipboardHistory.length = 50;
+  try { clipboardHistory.add({ senderName: 'This PC', text: currentClip }); }
+  catch (error) { console.warn(`[history] save failed: ${error.message}`); }
   console.log(`[clipboard] detected id=${eventId} source=windows bytes=${Buffer.byteLength(currentClip, 'utf8')} targets=${targets.length}`);
   const results = await Promise.all(targets.map(async peer => {
     const ok = await sendToSinglePeer(peer, currentClip, eventId);

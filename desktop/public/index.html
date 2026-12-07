@@ -449,15 +449,15 @@
     let activeTab = "history";
     const displayedPhotoIds = new Set();
 
-    function loadHistory() { try { clipHistory = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); } catch (e) { clipHistory = []; } renderIsland(); }
-    function saveHistory() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(clipHistory)); } catch (e) {} }
-    function addHistoryItem(item) {
-      if (!item.category) item.category = item.type === "image" ? "assets" : "prompts";
-      clipHistory.unshift(item);
-      if (clipHistory.length > 50) clipHistory.length = 50;
-      saveHistory();
-      renderIsland();
-      updateEmpty();
+    async function loadHistory() {
+      try {
+        const legacy = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+        if (Array.isArray(legacy) && legacy.length) {
+          const response = await fetch("/api/clipboard-history/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: legacy.filter(item => item.type === "text") }) });
+          if (response.ok) localStorage.removeItem(STORAGE_KEY);
+        }
+      } catch (error) { console.warn("History migration failed", error); }
+      await loadClipboardHistory();
     }
     function timeAgo(ms) {
       const sec = Math.floor((Date.now() - ms) / 1000);
@@ -860,12 +860,13 @@
     }
 
     function pasteQuickClip() {
-      navigator.clipboard.readText().then(t => {
+      navigator.clipboard.readText().then(async t => {
         if (t) {
-          addHistoryItem({ type: "text", text: t, preview: t.slice(0, 50), category: "prompts", time: Date.now() });
+          const response = await fetch("/api/clipboard-history/add", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: t }) });
+          if (!response.ok) throw new Error("History save failed");
           showToast("Clipboard saved into Island");
         }
-      }).catch(() => showToast("Click here and press Ctrl+V"));
+      }).catch(() => showToast("Could not save clipboard text"));
     }
 
     function openRemotePrompt() {
@@ -888,9 +889,7 @@
       try {
         const response = await fetch("/api/clipboard-history/clear", { method: "POST" });
         if (!response.ok) throw new Error("History clear failed");
-        clipHistory = [];
-        saveHistory();
-        renderIsland();
+        await loadClipboardHistory();
         showToast("History cleared");
       } catch (e) { showToast("Could not clear history"); }
       finally { button.disabled = false; }
@@ -959,17 +958,19 @@
       }, 80);
     });
 
+    function applyClipboardHistory(list) {
+      if (!Array.isArray(list)) return;
+      const next = list.map(h => ({ id: h.id, type: "text", text: h.text, preview: String(h.text).slice(0, 60), senderName: h.senderName, category: "prompts", time: h.time || Date.now() }));
+      if (JSON.stringify(next) === JSON.stringify(clipHistory)) return;
+      clipHistory = next;
+      if (activeTab === "devices" || activeTab === "photos") updateCounts();
+      else renderIsland();
+    }
     async function loadClipboardHistory() {
       try {
         const list = await fetch("/api/clipboard-history").then(r => r.json());
-        if (!Array.isArray(list)) return;
-        list.forEach(h => {
-          const exists = clipHistory.some(i => h.id ? i.id === h.id : (i.type === "text" && i.text === h.text && Math.abs((i.time || 0) - (h.time || 0)) < 2000));
-          if (!exists) {
-            addHistoryItem({ id: h.id, type: "text", text: h.text, preview: String(h.text).slice(0, 60), senderName: h.senderName, category: "prompts", time: h.time || Date.now() });
-          }
-        });
-      } catch (e) {}
+        applyClipboardHistory(list);
+      } catch (error) { console.warn("History refresh failed", error); }
     }
 
     document.getElementById("islandSearch").addEventListener("input", (e) => {
@@ -1112,12 +1113,16 @@
     setInterval(pollActivityLogs, 1200);
 
     loadHistory();
+    const historyEvents = new EventSource("/api/clipboard-history/events");
+    historyEvents.onmessage = event => {
+      try { applyClipboardHistory(JSON.parse(event.data)); }
+      catch (error) { console.warn("History event failed", error); }
+    };
     checkPendingScreenshots();
     loadClipboardHistory();
     loadStatus();
     checkMediaStatus();
     setInterval(checkPendingScreenshots, 1500);
-    setInterval(loadClipboardHistory, 2000);
     setInterval(loadStatus, 3000);
     setInterval(checkMediaStatus, 2000);
     updateCounts();
