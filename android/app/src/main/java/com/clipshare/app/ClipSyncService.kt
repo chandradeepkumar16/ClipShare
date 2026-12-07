@@ -33,7 +33,10 @@ class ClipSyncService : Service() {
     lateinit var discoveryManager: NetworkDiscoveryManager
     lateinit var syncEngine: ClipboardSyncEngine
     lateinit var trustStore: TrustStore
-    private val receivedScreenshotHashes = mutableSetOf<String>()
+    private val screenshotPrefs by lazy { getSharedPreferences("clipshare_screenshot_dedup", MODE_PRIVATE) }
+    private val receivedScreenshotHashes by lazy {
+        screenshotPrefs.getString("received_hashes", "").orEmpty().split(',').filter { it.isNotEmpty() }.toMutableSet()
+    }
     private val pairingScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     inner class LocalBinder : Binder() {
@@ -100,6 +103,7 @@ class ClipSyncService : Service() {
         }
 
         trustStore = TrustStore(this)
+        lastObservedScreenshotId = screenshotPrefs.getLong("last_sent_screenshot_id", -1L)
         syncEngine = ClipboardSyncEngine(this)
         discoveryManager = NetworkDiscoveryManager(this, syncEngine.port)
         PairingManager.configure(this, discoveryManager.deviceId, discoveryManager.deviceName, syncEngine.port)
@@ -196,7 +200,7 @@ class ClipSyncService : Service() {
 
                     // Skip items already observed/sent
                     if (isScreenshot) {
-                        if (id == lastObservedScreenshotId || sentScreenshotIds.contains(id)) return@use
+                        if (id <= lastObservedScreenshotId || sentScreenshotIds.contains(id)) return@use
                     } else {
                         if (id == lastObservedPhotoId || sentPhotoIds.contains(id)) return@use
                     }
@@ -204,13 +208,13 @@ class ClipSyncService : Service() {
                     // Skip items received from other devices
                     if (receivedScreenshotNames.contains(name)) return@use
 
-                    // Only auto-sync NEW captures (within last 2 minutes) for non-screenshots,
-                    // and screenshots as before.
-                    if (!isScreenshot && !isRecent) return@use
+                    // Never rebroadcast an old MediaStore row after the service restarts.
+                    if (!isRecent) return@use
 
                     if (isScreenshot) {
                         lastObservedScreenshotId = id
                         sentScreenshotIds.add(id)
+                        screenshotPrefs.edit().putLong("last_sent_screenshot_id", id).apply()
                     } else {
                         lastObservedPhotoId = id
                         sentPhotoIds.add(id)
@@ -266,16 +270,36 @@ class ClipSyncService : Service() {
         receivedScreenshotNames.add(fileName)
 
         // Content-hash dedup: skip if we already received this exact screenshot
-        if (contentHash.isNotEmpty()) {
-            if (receivedScreenshotHashes.contains(contentHash)) {
-                try { java.io.File(tempFilePath).delete() } catch (_: Exception) {}
-                return
+        val actualHash = try {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            java.io.File(tempFilePath).inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
             }
-            receivedScreenshotHashes.add(contentHash)
-            if (receivedScreenshotHashes.size > 100) {
-                val iter = receivedScreenshotHashes.iterator()
-                iter.next(); iter.remove()
+            digest.digest().joinToString("") { "%02x".format(it) }
+        } catch (error: Exception) {
+            android.util.Log.w("ClipSyncService", "Screenshot hash failed", error)
+            java.io.File(tempFilePath).delete()
+            return
+        }
+        if (contentHash.isNotBlank() && !contentHash.equals(actualHash, ignoreCase = true)) {
+            android.util.Log.w("ClipSyncService", "Sender screenshot hash differs from received bytes")
+        }
+        val duplicate = synchronized(receivedScreenshotHashes) {
+            if (actualHash in receivedScreenshotHashes) true else {
+                receivedScreenshotHashes.add(actualHash)
+                while (receivedScreenshotHashes.size > 100) receivedScreenshotHashes.remove(receivedScreenshotHashes.first())
+                screenshotPrefs.edit().putString("received_hashes", receivedScreenshotHashes.joinToString(",")).apply()
+                false
             }
+        }
+        if (duplicate) {
+            java.io.File(tempFilePath).delete()
+            return
         }
 
         // If this device is trusted, auto-save without prompting
@@ -363,10 +387,8 @@ class ClipSyncService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         manager?.notify(notifId, notification)
 
-        // Also attempt direct activity launch
-        try {
-            startActivity(dialogIntent)
-        } catch (e: Exception) {}
+        // The notification owns the approval flow. Launching the activity here as
+        // well races its full-screen intent and can show two approval prompts.
     }
 
     fun triggerClipboardBroadcast(showToast: Boolean = false) {
