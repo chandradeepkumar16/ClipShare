@@ -34,6 +34,7 @@ const { PairingManager } = require('./pairing');
 const { HistoryStore } = require('./history-store');
 const { PhotoDismissals } = require('./photo-dismissals');
 const { parseScreenMetrics } = require('./screen-info');
+const { safeFileName, saveReceivedFile } = require('./received-file');
 
 const PORT = 52520;
 
@@ -740,16 +741,24 @@ const tempDir = path.join(os.tmpdir(), 'clipshare_pending');
 try { if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true }); } catch (e) {}
 
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, downloadsDir),
-  filename: (req, file, cb) => cb(null, path.basename(file.originalname || 'file'))
+  destination: (req, file, cb) => cb(null, tempDir),
+  filename: (req, file, cb) => cb(null, `${crypto.randomUUID()}_${safeFileName(file.originalname)}`)
 });
-const upload = multer({ storage });
+const upload = multer({ storage, limits: { fileSize: 100 * 1024 * 1024, files: 1, parts: 16 } });
 
 const pendingStorage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, tempDir),
-  filename: (req, file, cb) => cb(null, `${Date.now()}_${path.basename(file.originalname || 'screenshot.png')}`)
+  filename: (req, file, cb) => cb(null, `${crypto.randomUUID()}_${safeFileName(file.originalname || 'screenshot.png')}`)
 });
-const uploadScreenshot = multer({ storage: pendingStorage });
+const uploadScreenshot = multer({ storage: pendingStorage, limits: { fileSize: 25 * 1024 * 1024, files: 1, parts: 16 } });
+
+function receiveSingleFile(middleware) {
+  return (req, res, next) => middleware.single('file')(req, res, error => {
+    if (!error) return next();
+    const tooLarge = error.code === 'LIMIT_FILE_SIZE';
+    res.status(tooLarge ? 413 : 400).json({ status: 'failed', error: tooLarge ? 'File exceeds upload limit' : error.message });
+  });
+}
 
 let pendingScreenshots = [];
 
@@ -818,59 +827,67 @@ function trackIncomingUploadProgress(req, res, next) {
   next();
 }
 
-app.post('/api/upload', checkDuplicateUploadTransfer, trackIncomingUploadProgress, upload.single('file'), (req, res) => {
+app.post('/api/upload', checkDuplicateUploadTransfer, trackIncomingUploadProgress, receiveSingleFile(upload), async (req, res) => {
   const transferId = String(req.headers['x-clipshare-transfer-id'] || (req.body && req.body.transferId) || '').trim();
   const senderName = String((req.body && req.body.senderName) || 'Network Peer').trim();
   if (req.file) {
+    let saved;
+    try {
+      saved = await saveReceivedFile(req.file.path, req.file.originalname, downloadsDir, req.file.size,
+        req.headers['x-clipshare-sha256']);
+    } catch (error) {
+      return res.status(422).json({ status: 'failed', error: error.message });
+    } finally {
+      await fs.promises.unlink(req.file.path).catch(() => {});
+    }
     if (transferId) {
-      completedTransfers.set(transferId, { file: req.file.originalname, time: Date.now() });
+      completedTransfers.set(transferId, { file: saved.name, time: Date.now() });
       if (completedTransfers.size > 500) {
         const firstKey = completedTransfers.keys().next().value;
         completedTransfers.delete(firstKey);
       }
     }
-    let fileSize = req.file.size || 0;
-    try { fileSize = fs.statSync(req.file.path).size; } catch (e) {}
-    console.log(`📥 Received file: "${req.file.originalname}" saved to ${downloadsDir}`);
+    const fileSize = saved.size;
+    console.log(`📥 Received file: "${saved.name}" saved to ${downloadsDir}`);
 
     recordTransfer({
-      fileName: req.file.originalname,
+      fileName: saved.name,
       direction: 'RECEIVED',
       peerName: senderName,
-      localPath: req.file.path,
+      localPath: saved.path,
       byteCount: fileSize,
       status: 'COMPLETED',
       statusMessage: `Saved to ${path.basename(downloadsDir)}`
     });
     emitNotchActivity({
-      title: `Saved ${req.file.originalname}`,
+      title: `Saved ${saved.name}`,
       subtitle: `From ${senderName}`,
       kind: 'success',
-      localPath: req.file.path
+      localPath: saved.path
     });
 
-    const ext = path.extname(req.file.originalname || '').toLowerCase();
+    const ext = path.extname(saved.name).toLowerCase();
     if (PHOTO_EXTENSIONS.has(ext)) {
       // Register received image immediately so the Photos tab reflects it
       try {
-        const stat = fs.statSync(req.file.path);
-        const entry = { id: String(++recentPhotoIdCounter), path: req.file.path, name: req.file.originalname, time: stat.mtimeMs, size: stat.size };
+        const stat = fs.statSync(saved.path);
+        const entry = { id: String(++recentPhotoIdCounter), path: saved.path, name: saved.name, time: stat.mtimeMs, size: stat.size };
         // avoid duplicates by path
-        if (!recentPhotos.some(p => p.path === req.file.path)) {
+        if (!recentPhotos.some(p => p.path === saved.path)) {
           recentPhotos.unshift(entry);
         }
       } catch (e) {}
       toastIfNotNotch({
         label: 'IMAGE RECEIVED',
         title: 'ClipShare',
-        body: `Received image "${req.file.originalname}" from ${senderName}. Saved to Downloads.`,
+        body: `Received image "${saved.name}" from ${senderName}. Saved to Downloads.`,
         glyph: 'E722',
         width: 420,
         height: 96,
         duration: 5000
       });
     }
-    return res.json({ status: 'saved', file: req.file.originalname });
+    return res.json({ status: 'saved', file: saved.name, bytes: saved.size, sha256: saved.sha256 });
   }
   recordTransfer({
     fileName: 'Incoming File',
@@ -889,34 +906,36 @@ app.post('/api/upload', checkDuplicateUploadTransfer, trackIncomingUploadProgres
 });
 
 // Endpoint for screenshot notifications
-app.post('/api/upload-screenshot', uploadScreenshot.single('file'), (req, res) => {
+app.post('/api/upload-screenshot', receiveSingleFile(uploadScreenshot), async (req, res) => {
   if (req.file) {
     const id = Date.now().toString();
     const senderName = String((req.body && req.body.senderName) || 'Remote Device').trim();
     if (trustedSenders.has(senderName)) {
-      const finalPath = path.join(downloadsDir, path.basename(req.file.originalname));
       try {
-        fs.copyFileSync(req.file.path, finalPath);
-        fs.unlinkSync(req.file.path);
-        const stat = fs.statSync(finalPath);
+        const saved = await saveReceivedFile(req.file.path, req.file.originalname, downloadsDir, req.file.size,
+          req.headers['x-clipshare-sha256']);
+        await fs.promises.unlink(req.file.path);
         recordTransfer({
-          fileName: path.basename(finalPath),
+          fileName: saved.name,
           direction: 'RECEIVED',
           peerName: senderName,
-          localPath: finalPath,
-          byteCount: stat.size,
+          localPath: saved.path,
+          byteCount: saved.size,
           status: 'COMPLETED',
           statusMessage: `Trusted screenshot from ${senderName}`
         });
         emitNotchActivity({
-          title: `Saved ${path.basename(finalPath)}`,
+          title: `Saved ${saved.name}`,
           subtitle: `Screenshot from ${senderName}`,
           kind: 'success',
-          localPath: finalPath
+          localPath: saved.path
         });
-        console.log(`📸 Auto-saved trusted screenshot from ${senderName} to ${finalPath}`);
-        return res.json({ status: 'saved', id, trusted: true });
-      } catch (e) {}
+        console.log(`📸 Auto-saved trusted screenshot from ${senderName} to ${saved.path}`);
+        return res.json({ status: 'saved', id, file: saved.name, trusted: true, bytes: saved.size, sha256: saved.sha256 });
+      } catch (error) {
+        await fs.promises.unlink(req.file.path).catch(() => {});
+        return res.status(422).json({ status: 'failed', error: error.message });
+      }
     }
 
     const item = {
@@ -1082,6 +1101,7 @@ function sendChunkedHttpUpload(target, body, fileName, transferId) {
         'Content-Type': `multipart/form-data; boundary=${boundary}`,
         'Content-Length': totalBytes,
         'X-ClipShare-Transfer-Id': transferId,
+        'X-ClipShare-Sha256': body.__sha256,
         ...pairing.sign(target.id, 'POST', '/api/upload')
       },
       timeout: 30000
@@ -1150,6 +1170,7 @@ async function dispatchFileAsync(absPath, originalName, targetAddress, targetPor
     const footer = Buffer.from(`\r\n--${boundary}--\r\n`);
     const body = Buffer.concat([header, fileData, footer]);
     body.__boundary = boundary;
+    body.__sha256 = crypto.createHash('sha256').update(fileData).digest('hex');
 
     let okCount = 0;
     for (const t of targets) {
@@ -1777,7 +1798,7 @@ app.get('/api/pending-screenshot/:id', (req, res) => {
   res.sendFile(item.tempPath);
 });
 
-app.post('/api/pending-screenshots/resolve', (req, res) => {
+app.post('/api/pending-screenshots/resolve', async (req, res) => {
   const { id, accept, alwaysTrust } = req.body || {};
   const index = pendingScreenshots.findIndex(p => p.id === id);
   if (index === -1) return res.status(404).json({ error: 'Not found' });
@@ -1786,35 +1807,34 @@ app.post('/api/pending-screenshots/resolve', (req, res) => {
   pendingScreenshots.splice(index, 1);
 
   if (accept) {
-    if (alwaysTrust && item.senderName) {
-      trustedSenders.add(item.senderName);
-      saveTrustedSenders();
-    }
-    const finalPath = path.join(downloadsDir, path.basename(item.originalName));
     try {
-      fs.copyFileSync(item.tempPath, finalPath);
-      fs.unlinkSync(item.tempPath);
-      let fileSize = 0;
-      try { fileSize = fs.statSync(finalPath).size; } catch (e) {}
+      const saved = await saveReceivedFile(item.tempPath, item.originalName, downloadsDir);
+      await fs.promises.unlink(item.tempPath);
+      if (alwaysTrust && item.senderName) {
+        trustedSenders.add(item.senderName);
+        saveTrustedSenders();
+      }
+      const fileSize = saved.size;
       recordTransfer({
-        fileName: path.basename(finalPath),
+        fileName: saved.name,
         direction: 'RECEIVED',
         peerName: item.senderName,
-        localPath: finalPath,
+        localPath: saved.path,
         byteCount: fileSize,
         status: 'COMPLETED',
         statusMessage: `Screenshot from ${item.senderName}`
       });
       emitNotchActivity({
-        title: `Saved ${path.basename(finalPath)}`,
+        title: `Saved ${saved.name}`,
         subtitle: `Screenshot from ${item.senderName}`,
         kind: 'success',
-        localPath: finalPath
+        localPath: saved.path
       });
-      console.log(`✅ Accepted screenshot saved to ${finalPath}`);
-      return res.json({ status: 'saved', file: item.originalName });
+      console.log(`✅ Accepted screenshot saved to ${saved.path}`);
+      return res.json({ status: 'saved', file: saved.name, bytes: saved.size, sha256: saved.sha256 });
     } catch (e) {
-      return res.status(500).json({ error: 'Failed copying file' });
+      pendingScreenshots.splice(index, 0, item);
+      return res.status(500).json({ error: `Failed saving file: ${e.message}` });
     }
   } else {
     try { fs.unlinkSync(item.tempPath); } catch (e) {}
@@ -2072,6 +2092,7 @@ function broadcastScreenshotToPeers(filePath, fileName, contentHash) {
         headers: {
           'Content-Type': `multipart/form-data; boundary=${boundary}`,
           'Content-Length': payload.length,
+          'X-ClipShare-Sha256': crypto.createHash('sha256').update(fileData).digest('hex'),
           ...pairing.sign(peer.id, 'POST', '/api/upload-screenshot')
         },
         timeout: 4000
