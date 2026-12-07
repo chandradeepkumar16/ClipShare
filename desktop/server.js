@@ -32,6 +32,7 @@ const dgram = require('dgram');
 const crypto = require('crypto');
 const { PairingManager } = require('./pairing');
 const { HistoryStore } = require('./history-store');
+const { PhotoDismissals } = require('./photo-dismissals');
 
 const PORT = 52520;
 
@@ -2176,7 +2177,7 @@ setInterval(checkClipboardForImage, 2500);
 const RECENT_PHOTO_WINDOW_MS = 5 * 60 * 1000;
 const PHOTO_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.heic', '.heif', '.tiff', '.tif']);
 let recentPhotos = [];
-const dismissedPhotos = new Set();
+const dismissedPhotos = new PhotoDismissals(path.join(os.homedir(), '.clipshare_photo_dismissals.json'), RECENT_PHOTO_WINDOW_MS);
 let recentPhotoIdCounter = 0;
 
 function getPhotoDirectories() {
@@ -2201,6 +2202,7 @@ function getPhotoDirectories() {
 
 function scanRecentPhotos() {
   const now = Date.now();
+  dismissedPhotos.prune(now);
   const cutoff = now - RECENT_PHOTO_WINDOW_MS;
   const found = new Map();
   for (const dir of getPhotoDirectories()) {
@@ -2220,9 +2222,10 @@ function scanRecentPhotos() {
   const existingByPath = new Map(recentPhotos.map(p => [p.path, p]));
   const next = [];
   for (const [p, info] of found) {
-    if (dismissedPhotos.has(p)) continue;
-    if (existingByPath.has(p)) {
-      next.push(existingByPath.get(p));
+    if (dismissedPhotos.has(info, now)) continue;
+    const existing = existingByPath.get(p);
+    if (existing && existing.time === info.time && existing.size === info.size) {
+      next.push(existing);
     } else {
       next.push({ id: String(++recentPhotoIdCounter), path: info.path, name: info.name, time: info.time, size: info.size });
     }
@@ -2258,9 +2261,11 @@ app.post('/api/recent-photos/:id/save', (req, res) => {
 });
 
 app.post('/api/recent-photos/clear', (req, res) => {
-  for (const p of recentPhotos) dismissedPhotos.add(p.path);
-  recentPhotos = [];
-  res.json({ status: 'cleared' });
+  try {
+    dismissedPhotos.addAll(recentPhotos);
+    recentPhotos = [];
+    res.json({ status: 'cleared' });
+  } catch (error) { res.status(500).json({ error: error.message }); }
 });
 function launchNativeAppWindow() {
   const edgePath = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
