@@ -208,7 +208,11 @@
   /* Content Grid */
   .island-body { padding: 16px 24px 50px; overflow: hidden; flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); align-content: start; gap: 12px; }
   .island-body.list-view { display: flex; flex-direction: column; gap: 8px; }
-  .content-pager { display: flex; visibility: hidden; align-items: center; justify-content: center; gap: 12px; padding: 4px 12px 42px; color: #a1a1a6; font-size: 12px; }
+  .island-body.devices-view { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); align-content: start; gap: 8px; padding: 12px 20px 18px; }
+  .devices-view .device-controls { grid-column: 1 / -1; }
+  .devices-view .device-card { min-width: 0; flex-wrap: wrap; gap: 8px; }
+  .devices-view .device-card-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+  .content-pager { display: flex; visibility: hidden; align-items: center; justify-content: center; gap: 12px; padding: 4px 12px 12px; color: #a1a1a6; font-size: 12px; }
   .content-pager button { background: rgba(255,255,255,0.08); color: #fff; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
 
   .island-chip { position: relative; border-radius: 16px; border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.03); overflow: hidden; min-height: 110px; cursor: pointer; transition: all 0.25s cubic-bezier(0.16,1,0.3,1); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 10px; }
@@ -411,6 +415,42 @@
       const items = Array.from(pagedBody.children);
       for (const item of items) item.style.display = "";
       if (!items.length) { contentPager.style.visibility = "hidden"; return; }
+      if (pagedBody.classList.contains("devices-view")) {
+        const cards = items.filter(item => item.classList.contains("device-card"));
+        if (cards.length <= 2) { contentPage = 0; contentPager.style.visibility = "hidden"; return; }
+        const bottom = pagedBody.getBoundingClientRect().bottom - 18;
+        const rows = [];
+        for (const [index, card] of cards.entries()) {
+          const rect = card.getBoundingClientRect();
+          const last = rows[rows.length - 1];
+          if (last && Math.abs(last.top - rect.top) < 2) { last.end = index + 1; last.height = Math.max(last.height, rect.height); }
+          else rows.push({ top: rect.top, end: index + 1, start: index, height: rect.height });
+        }
+        const ranges = [];
+        const rowGap = parseFloat(getComputedStyle(pagedBody).rowGap) || 0;
+        const capacity = Math.max(rows[0].height, bottom - rows[0].top);
+        let start = 0;
+        let used = 0;
+        for (const row of rows) {
+          const next = used ? used + rowGap + row.height : row.height;
+          if (used && next > capacity) {
+            ranges.push([start, row.start]);
+            start = row.start;
+            used = row.height;
+          } else {
+            used = next;
+          }
+        }
+        ranges.push([start, cards.length]);
+        contentPage = Math.min(contentPage, ranges.length - 1);
+        const [first, last] = ranges[contentPage];
+        cards.forEach((card, index) => { card.style.display = index >= first && index < last ? "" : "none"; });
+        contentPager.style.visibility = ranges.length > 1 ? "visible" : "hidden";
+        document.getElementById("pageNumber").textContent = `${contentPage + 1} / ${ranges.length}`;
+        document.getElementById("pagePrevious").disabled = contentPage === 0;
+        document.getElementById("pageNext").disabled = contentPage >= ranges.length - 1;
+        return;
+      }
       const style = getComputedStyle(pagedBody);
       const gap = parseFloat(style.rowGap) || 0;
       const usableHeight = Math.max(1, pagedBody.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0));
@@ -507,7 +547,7 @@
       const body = document.getElementById("islandBody");
       body.innerHTML = "";
       if (activeTab !== "devices") renderedDevicesSignature = null;
-      body.classList.remove("list-view");
+      body.classList.remove("list-view", "devices-view");
       const rf = document.getElementById("photoRefresh");
       const pc = document.getElementById("photoClear");
       if (rf) rf.style.display = activeTab === "photos" ? "block" : "none";
@@ -618,7 +658,7 @@
 
     async function renderDevices() {
       const body = document.getElementById("islandBody");
-      body.classList.add("list-view");
+      body.classList.add("list-view", "devices-view");
       try {
         const response = await fetch("/api/devices", { cache: "no-store" });
         if (!response.ok) throw new Error("Device service returned " + response.status);
@@ -630,7 +670,7 @@
         renderedDevicesSignature = signature;
         body.innerHTML = "";
         const panel = document.createElement("div");
-        panel.className = "device-row";
+        panel.className = "device-row device-controls";
         panel.style.cssText = "display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px 16px;align-items:center;";
         const title = document.createElement("strong");
         title.style.cssText = "min-width:0;";
@@ -680,7 +720,7 @@
         }
         body.appendChild(panel);
         const toolbar = document.createElement("div");
-        toolbar.className = "device-row";
+        toolbar.className = "device-row device-controls";
         toolbar.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;";
         const ipInput = document.createElement("input");
         ipInput.type = "text";
@@ -706,9 +746,10 @@
         }
         list.forEach(d => {
           const row = document.createElement("div");
-          row.className = "device-row";
+          row.className = "device-row device-card";
           row.innerHTML = "<div><div style='font-weight:600;color:#fff;font-size:13px;'>" + escapeHtml(d.name || d.id) + "</div><div style='font-size:11px;color:#86868b;margin-top:2px;'>" + escapeHtml(d.os || "device") + " • " + escapeHtml(d.address) + (d.port && Number(d.port) !== 52520 ? ":" + escapeHtml(d.port) : "") + "</div></div>";
           const actions = document.createElement("div");
+          actions.className = "device-card-actions";
           actions.style.cssText = "display:flex;gap:6px;align-items:center;";
           if (!d.trusted) {
             const invite = document.createElement("button");

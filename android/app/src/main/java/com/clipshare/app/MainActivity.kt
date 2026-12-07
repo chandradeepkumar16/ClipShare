@@ -496,7 +496,7 @@ fun ModernClipScreen(
                             .padding(horizontal = 8.dp, vertical = 2.dp)
                     ) {
                         Text(
-                        "${peers.count { peer -> pairing.peers.any { it.id == peer.id } }} connected",
+                        "${peers.distinctBy { it.id }.count { peer -> pairing.peers.any { it.id == peer.id } }} trusted online",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFF30D158)
@@ -538,7 +538,7 @@ fun ModernClipScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             Text(
-                "Automatic clipboard sync works while ClipShare is open. From other apps, use Share or the Sync Clipboard tile.",
+                "Android limits background clipboard access. Keep ClipShare open for automatic sync; from other apps, use Share or Quick Settings → Sync Clipboard.",
                 color = Color(0xFF86868B),
                 fontSize = 12.sp,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)

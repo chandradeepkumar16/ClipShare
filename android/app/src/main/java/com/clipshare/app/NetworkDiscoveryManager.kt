@@ -47,6 +47,7 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
     private var discoveryListener: NsdManager.DiscoveryListener? = null
 
     private val _peersMap = ConcurrentHashMap<String, DevicePeer>()
+    private val peerLock = Any()
     private val _failCounts = ConcurrentHashMap<String, Int>()
     private val _manualEndpoints = CopyOnWriteArraySet<String>()
     private val _peersList = MutableLiveData<List<DevicePeer>>(emptyList())
@@ -312,8 +313,17 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
                 }
                 _failCounts["$ip:$peerPort"] = 0
                 _failCounts["$ip:$port"] = 0
-                _peersMap[id] = peer
-                publishSortedPeers()
+                synchronized(peerLock) {
+                    // A peer may return a new UUID after reinstalling. The
+                    // current ping is authoritative for this address and port.
+                    for ((oldId, oldPeer) in _peersMap) {
+                        if (oldId != id && oldPeer.host == urlHost && oldPeer.port == peerPort) {
+                            _peersMap.remove(oldId, oldPeer)
+                        }
+                    }
+                    _peersMap[id] = peer
+                    publishSortedPeers()
+                }
             } else {
                 handleProbeFailure(ip, port)
             }
@@ -333,9 +343,11 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
         val count = (_failCounts[endpointKey] ?: 0) + 1
         _failCounts[endpointKey] = count
         if (count >= 3) {
-            matching.forEach { _peersMap.remove(it.id) }
-            _failCounts.remove(endpointKey)
-            publishSortedPeers()
+            synchronized(peerLock) {
+                matching.forEach { _peersMap.remove(it.id, it) }
+                _failCounts.remove(endpointKey)
+                publishSortedPeers()
+            }
         }
     }
 }

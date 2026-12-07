@@ -36,6 +36,7 @@ const { PhotoDismissals } = require('./photo-dismissals');
 const { parseScreenMetrics } = require('./screen-info');
 const { safeFileName, saveReceivedFile } = require('./received-file');
 const { RemoteSessions } = require('./remote-sessions');
+const { upsertDiscoveredPeer } = require('./device-registry');
 const { EXTENSION_ROUTES, isLocalHost, originPolicy, validToken } = require('./local-auth');
 
 const PORT = 52520;
@@ -513,9 +514,12 @@ function probeHost(ip, port = 52520, retries = 0) {
           try {
             const info = JSON.parse(body);
             if (!info.id || info.id === DEVICE_ID) { finish(false); return; }
-            discoveredPeers.set(String(info.id), {
+            const peerPort = Number(info.port) || port;
+            // A reinstalled peer can answer from the same endpoint with a new
+            // UUID. Keep the identity returned by the current ping only.
+            upsertDiscoveredPeer(discoveredPeers, {
               id: String(info.id), name: info.name || `Device (${ip})`,
-              os: info.os || 'unknown', address: ip, port: Number(info.port) || port,
+              os: info.os || 'unknown', address: ip, port: peerPort,
               lastSeen: Date.now()
             });
             finish(true);
