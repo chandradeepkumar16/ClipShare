@@ -1089,6 +1089,11 @@ $script:W_PEEK = 406.0
 $script:H_PEEK = 84.0
 $script:W_EXPANDED = 664.0
 $script:H_EXPANDED = 252.0
+$script:notchAnchor = 'center'
+try {
+    $savedAnchor = [string](Get-ItemPropertyValue -Path 'HKCU:\Software\ClipShare' -Name 'NotchAnchor' -ErrorAction Stop)
+    if ($savedAnchor -in @('left', 'center', 'right')) { $script:notchAnchor = $savedAnchor }
+} catch {}
 
 # Concave Hardware Bezier Geometry Builder (exact Apple M4 curve math)
 function Build-NotchGeometry([double]$w, [double]$h, [double]$topR, [double]$botR) {
@@ -1138,14 +1143,28 @@ $notchShell.Add_SizeChanged({
     }
 })
 
-# DPI & Multi-Monitor Safe Top-Center Positioning
+# DPI-safe placement within the primary screen work area.
 function Update-NotchWindowPosition {
     try {
         $wa = [System.Windows.SystemParameters]::WorkArea
-        $sw = [System.Windows.SystemParameters]::PrimaryScreenWidth
-        $win.Left = [Math]::Round(($sw - $win.Width) / 2.0)
+        $left = switch ($script:notchAnchor) {
+            'left' { $wa.Left + 16 }
+            'right' { $wa.Right - $win.Width - 16 }
+            default { $wa.Left + (($wa.Width - $win.Width) / 2.0) }
+        }
+        $win.Left = [Math]::Round([Math]::Max($wa.Left, [Math]::Min($left, $wa.Right - $win.Width)))
         $win.Top = [Math]::Max(0.0, $wa.Top)
     } catch {}
+}
+
+function Set-NotchAnchor([string]$anchor) {
+    if ($anchor -notin @('left', 'center', 'right')) { return }
+    $script:notchAnchor = $anchor
+    Update-NotchWindowPosition
+    try {
+        New-Item -Path 'HKCU:\Software\ClipShare' -Force | Out-Null
+        Set-ItemProperty -Path 'HKCU:\Software\ClipShare' -Name 'NotchAnchor' -Value $anchor
+    } catch { [Console]::Error.WriteLine("[notch] could not save position: $($_.Exception.Message)") }
 }
 
 $script:displayChangedHandler = [EventHandler]{
@@ -2253,6 +2272,10 @@ $notchShell.Add_MouseRightButtonUp({
     }
     Add-DarkMenuItem $cm "Sync Clipboard to All" "#0A84FF" { Invoke-ApiPostAsync "/api/send-all" @{ syncPcClipboard = $true } } | Out-Null
     Add-DarkMenuItem $cm "Scan Wi-Fi Devices" "#FFFFFF" { Invoke-ApiPostAsync "/api/scan" $null; Set-NotchLocalAlert "Scanning Wi-Fi" "Probing nearby devices..." "info" } | Out-Null
+    $cm.Items.Add((New-Object System.Windows.Controls.Separator)) | Out-Null
+    Add-DarkMenuItem $cm "Move notch left" "#FFFFFF" { Set-NotchAnchor 'left' } | Out-Null
+    Add-DarkMenuItem $cm "Move notch center" "#FFFFFF" { Set-NotchAnchor 'center' } | Out-Null
+    Add-DarkMenuItem $cm "Move notch right" "#FFFFFF" { Set-NotchAnchor 'right' } | Out-Null
     $cm.Items.Add((New-Object System.Windows.Controls.Separator)) | Out-Null
     Add-DarkMenuItem $cm "Open ClipShare Dashboard" "#FFFFFF" { Restore-Dashboard } | Out-Null
     Add-DarkMenuItem $cm "Tuck Notch for 25 Seconds" "#FFB340" { Tuck-Temporarily } | Out-Null
