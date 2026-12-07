@@ -39,6 +39,7 @@ const { RemoteSessions } = require('./remote-sessions');
 const { EXTENSION_ROUTES, isLocalHost, originPolicy, validToken } = require('./local-auth');
 
 const PORT = 52520;
+const NOTCH_ON_STARTUP = process.argv.includes('--notch-on-startup');
 const LOCAL_SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
 
 // Persistent Device ID
@@ -2498,8 +2499,17 @@ udpInputServer.bind(PORT, '0.0.0.0', () => {
 
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`🚀 ClipShare Native Window launched on http://127.0.0.1:${PORT}`);
-  launchNativeAppWindow();
-  ensureNotchReady().catch(error => console.error(`[notch] prewarm failed: ${error.message}`));
+  if (NOTCH_ON_STARTUP) {
+    notchActive = true;
+    ensureNotchReady().catch(error => {
+      notchActive = false;
+      console.error(`[notch] startup failed: ${error.message}`);
+      launchNativeAppWindow();
+    });
+  } else {
+    launchNativeAppWindow();
+    ensureNotchReady().catch(error => console.error(`[notch] prewarm failed: ${error.message}`));
+  }
   startBonjourDiscovery();
   startClipboardMonitor();
   console.log('[discovery] manager initialized; mDNS active, subnet fallback every 300s');
@@ -2597,7 +2607,7 @@ function handlePortInUse() {
     res.on('end', () => {
       let isClipShare = false;
       try { const ping = JSON.parse(body); isClipShare = res.statusCode === 200 && ping.status === 'ok' && Number(ping.port) === PORT; } catch (e) {}
-      if (isClipShare) launchNativeAppWindow();
+      if (isClipShare && !NOTCH_ON_STARTUP) launchNativeAppWindow();
       else reportStartupFailure('Port 52520 is already in use by another application. Close it and start ClipShare again.');
       setTimeout(() => shutdownClipShare(), 200);
     });

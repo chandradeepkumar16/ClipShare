@@ -1,3 +1,7 @@
 Set WshShell = CreateObject("WScript.Shell")
 appDir = CreateObject("Scripting.FileSystemObject").GetParentFolderName(WScript.ScriptFullName)
-WshShell.Run """" & appDir & "\ClipShare.exe""", 0, False
+command = """" & appDir & "\ClipShare.exe"""
+If WScript.Arguments.Count > 0 Then
+    If WScript.Arguments(0) = "--notch-on-startup" Then command = command & " --notch-on-startup"
+End If
+WshShell.Run command, 0, False

@@ -72,7 +72,7 @@ Section "ClipShare" SecMain
     WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClipShare" "NoRepair" 1
 
     ; Auto-start on Windows login (silent)
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ClipShare" 'wscript.exe "$INSTDIR\ClipShare-Silent.vbs"'
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ClipShare" 'wscript.exe "$INSTDIR\ClipShare-Silent.vbs" --notch-on-startup'
 SectionEnd
 
 Section "Uninstall"
