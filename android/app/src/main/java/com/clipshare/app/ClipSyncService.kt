@@ -11,6 +11,7 @@ import android.content.Intent
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.os.Bundle
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -27,6 +28,7 @@ class ClipSyncService : Service() {
         const val ACTION_SYNC_CLIP = "com.clipshare.app.ACTION_SYNC_CLIP"
         const val ACTION_ACCEPT_SCREENSHOT = "com.clipshare.app.ACTION_ACCEPT_SCREENSHOT"
         const val ACTION_DISMISS_SCREENSHOT = "com.clipshare.app.ACTION_DISMISS_SCREENSHOT"
+        const val ACTION_QUIT = "com.clipshare.app.ACTION_QUIT"
     }
 
     private val binder = LocalBinder()
@@ -46,6 +48,13 @@ class ClipSyncService : Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_QUIT) {
+            sendBroadcast(Intent(ACTION_QUIT).setPackage(packageName))
+            stopService(Intent(this, PhoneShareService::class.java))
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val notif = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(101, notif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -464,6 +473,10 @@ class ClipSyncService : Service() {
     }
 
     private fun buildNotification(): Notification {
+        val openIntent = PendingIntent.getActivity(this, 1,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val clickIntent = Intent(this, QuickSyncActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
         }
@@ -473,21 +486,28 @@ class ClipSyncService : Service() {
             clickIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val quitIntent = PendingIntent.getService(this, 102,
+            Intent(this, ClipSyncService::class.java).setAction(ACTION_QUIT),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
         val builder = NotificationCompat.Builder(this, "clipshare_persistent_service")
-            .setContentTitle("ClipShare Active")
-            .setContentText("Tap to Sync Clipboard to PC")
-            .setSmallIcon(android.R.drawable.ic_menu_share)
+            .setContentTitle("ClipShare")
+            .setContentText("Sync active")
+            .setSmallIcon(R.drawable.ic_clipshare_status)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(pIntent)
+            .setContentIntent(openIntent)
             .setOngoing(true)
             .setAutoCancel(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(android.R.drawable.ic_menu_send, "📤 Send Clipboard", pIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Quit ClipShare", quitIntent)
 
         if (Build.VERSION.SDK_INT >= 34) {
             builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        if (Build.VERSION.SDK_INT >= 36) {
+            builder.addExtras(Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
         }
 
         val notification = builder.build()

@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.Intent
 import android.content.ServiceConnection
 import android.net.Uri
@@ -63,6 +65,12 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
+    private val quitReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ClipSyncService.ACTION_QUIT) finishAffinity()
+        }
+    }
+
     private val _livePeers = MutableStateFlow<List<DevicePeer>>(emptyList())
     private val _mediaState = MutableStateFlow(MediaState())
     private var syncService: ClipSyncService? = null
@@ -103,6 +111,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val quitFilter = IntentFilter(ClipSyncService.ACTION_QUIT)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(quitReceiver, quitFilter, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(quitReceiver, quitFilter)
 
         // Poll media state from Windows peer every 2.5s
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -389,6 +400,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        unregisterReceiver(quitReceiver)
         if (isBound) {
             unbindService(connection)
             isBound = false

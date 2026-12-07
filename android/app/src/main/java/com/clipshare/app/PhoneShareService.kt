@@ -69,8 +69,14 @@ class PhoneShareService : Service() {
         val notification = Notification.Builder(this, "clipshare_screen")
             .setSmallIcon(android.R.drawable.ic_menu_view).setContentTitle("ClipShare is sharing your screen")
             .setContentText("Tap to manage screen sharing")
+            .setOngoing(true)
             .setContentIntent(openIntent)
-            .addAction(Notification.Action.Builder(null, "Stop", stopIntent).build()).build()
+            .addAction(Notification.Action.Builder(null, "Stop", stopIntent).build())
+            .apply {
+                // Android 16 Live Updates can promote an active screencast to a status chip.
+                // Realme Live Alerts still makes the final OEM-side eligibility decision.
+                if (Build.VERSION.SDK_INT >= 36) extras.putBoolean("android.requestPromotedOngoing", true)
+            }.build()
         startForeground(1407, notification)
         try {
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
