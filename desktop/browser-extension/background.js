@@ -89,14 +89,14 @@ async function getBrowserName() {
 
 async function resolveDesktopEndpoint() {
   try {
-    const res = await fetch(`${activeBaseUrl}/api/ping`, { cache: "no-store" });
+    const res = await fetch(`${activeBaseUrl}/api/ping`, { cache: "no-store", headers: { "X-ClipShare-Extension": "1" } });
     if (res.ok) return activeBaseUrl;
   } catch (_) {}
 
   for (const p of CANDIDATE_PORTS) {
     const candidate = `http://127.0.0.1:${p}`;
     try {
-      const res = await fetch(`${candidate}/api/ping`, { cache: "no-store" });
+      const res = await fetch(`${candidate}/api/ping`, { cache: "no-store", headers: { "X-ClipShare-Extension": "1" } });
       if (res.ok) {
         activeBaseUrl = candidate;
         return candidate;
@@ -171,7 +171,7 @@ async function pushSessionsToDesktop() {
   try {
     const res = await fetch(`${endpoint}/api/media/browser-sessions`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-ClipShare-Extension": "1" },
       body: JSON.stringify({
         clientId,
         browserName,
@@ -264,7 +264,7 @@ async function startCommandLongPoll() {
     const abortTimeout = setTimeout(() => controller.abort(), 19000);
     try {
       const url = `${endpoint}/api/media/browser-commands?clientId=${encodeURIComponent(clientId)}&waitMs=15000`;
-      const res = await fetch(url, { signal: controller.signal, cache: "no-store" });
+      const res = await fetch(url, { signal: controller.signal, cache: "no-store", headers: { "X-ClipShare-Extension": "1" } });
       clearTimeout(abortTimeout);
       if (res.ok) {
         const data = await res.json();

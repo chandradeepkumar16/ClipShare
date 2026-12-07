@@ -1,6 +1,7 @@
 ﻿param(
     [switch]$Force,
-    [switch]$Prewarm
+    [switch]$Prewarm,
+    [string]$SessionToken = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -1155,6 +1156,7 @@ $win.Add_Loaded({
 function Invoke-ApiPostAsync([string]$path, $bodyObj) {
     try {
         $wc = New-Object System.Net.WebClient
+        $wc.Headers.Add('X-ClipShare-Session', $SessionToken)
         $wc.Proxy = $null
         $wc.Encoding = [System.Text.Encoding]::UTF8
         $wc.Headers.Add("Content-Type", "application/json")
@@ -1398,6 +1400,7 @@ function Update-MediaArtworkUI([string]$b64, [string]$artUrl = "") {
     if ($artUrl -and ($artUrl.StartsWith("http://") -or $artUrl.StartsWith("https://"))) {
         try {
             $wc = New-Object System.Net.WebClient
+            $wc.Headers.Add('X-ClipShare-Session', $SessionToken)
             $wc.Add_DownloadDataCompleted({
                 param($sender, $args)
                 if ($args.Cancelled -or $args.Error -or -not $args.Result) { return }
@@ -2125,6 +2128,7 @@ function Update-NotchFromServerState($state) {
 }
 
 $script:stateWebClient = New-Object System.Net.WebClient
+$script:stateWebClient.Headers.Add('X-ClipShare-Session', $SessionToken)
 $script:stateWebClient.Encoding = [System.Text.Encoding]::UTF8
 $script:stateWebClient.Add_DownloadStringCompleted({
     param($s, $e)
@@ -2331,6 +2335,7 @@ function Restore-Dashboard {
     Show-DashboardWindow | Out-Null
     try {
         $wc = New-Object System.Net.WebClient
+        $wc.Headers.Add('X-ClipShare-Session', $SessionToken)
         $null = $wc.UploadString("$($script:baseUrl)/api/window/restore", "POST", "{}")
     } catch {
         $win.Opacity = 1
@@ -2343,6 +2348,7 @@ function Restore-Dashboard {
 function Invoke-QuitClipShare {
     try {
         $wc = New-Object System.Net.WebClient
+        $wc.Headers.Add('X-ClipShare-Session', $SessionToken)
         $null = $wc.UploadString("$($script:baseUrl)/api/app/quit", "POST", "{}")
     } catch {}
     $win.Close()
@@ -2360,6 +2366,7 @@ function Invoke-UninstallClipShare {
     if ($ans -ne [System.Windows.MessageBoxResult]::Yes) { return }
     try {
         $wc = New-Object System.Net.WebClient
+        $wc.Headers.Add('X-ClipShare-Session', $SessionToken)
         $wc.Headers["Content-Type"] = "application/json"
         $null = $wc.UploadString("$($script:baseUrl)/api/app/uninstall", "POST", "{}")
     } catch {}

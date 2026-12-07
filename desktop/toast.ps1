@@ -5,6 +5,7 @@ param(
   [string]$GlyphHex = 'E794',
   [string]$ResolveUrl = '',
   [string]$ResolveId = '',
+  [string]$SessionToken = '',
   [string]$AcceptLabel = 'Save',
   [string]$RejectLabel = 'Dismiss',
   [int]$Width = 400,
@@ -237,7 +238,7 @@ if ($ResolveUrl -ne '') {
     $save.Add_Click({
       try {
         $payload = @{ id = $ResolveId; accept = $true } | ConvertTo-Json -Compress
-        Invoke-RestMethod -Uri $ResolveUrl -Method Post -ContentType 'application/json' -Body $payload | Out-Null
+        Invoke-RestMethod -Uri $ResolveUrl -Method Post -ContentType 'application/json' -Headers @{ 'X-ClipShare-Session' = $SessionToken } -Body $payload | Out-Null
       } catch {}
       Close-Toast $script:toastWin
     })
@@ -246,7 +247,7 @@ if ($ResolveUrl -ne '') {
     $dismiss.Add_Click({
       try {
         $payload = @{ id = $ResolveId; accept = $false } | ConvertTo-Json -Compress
-        Invoke-RestMethod -Uri $ResolveUrl -Method Post -ContentType 'application/json' -Body $payload | Out-Null
+        Invoke-RestMethod -Uri $ResolveUrl -Method Post -ContentType 'application/json' -Headers @{ 'X-ClipShare-Session' = $SessionToken } -Body $payload | Out-Null
       } catch {}
       Close-Toast $script:toastWin
     })

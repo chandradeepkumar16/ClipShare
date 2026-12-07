@@ -4,6 +4,7 @@
     [switch]$RemoveReceivedFiles,
     [int]$WaitPid = 0,
     [string]$InstallDir = "",
+    [string]$SessionToken = "",
     [switch]$ShowUI,
     [string]$SelfCleanupScriptPath = ""
 )
@@ -347,7 +348,9 @@ try {
 
 # Step 2: Gracefully ask server to quit, then terminate remaining ClipShare processes strictly
 try {
-    Invoke-RestMethod -Uri "http://127.0.0.1:52520/api/app/quit" -Method Post -TimeoutSec 1 -ErrorAction SilentlyContinue | Out-Null
+    if ($SessionToken) {
+        Invoke-RestMethod -Uri "http://127.0.0.1:52520/api/app/quit" -Method Post -Headers @{ 'X-ClipShare-Session' = $SessionToken } -TimeoutSec 1 -ErrorAction SilentlyContinue | Out-Null
+    }
     Start-Sleep -Milliseconds 350
 } catch {}
 

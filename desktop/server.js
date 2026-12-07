@@ -36,8 +36,10 @@ const { PhotoDismissals } = require('./photo-dismissals');
 const { parseScreenMetrics } = require('./screen-info');
 const { safeFileName, saveReceivedFile } = require('./received-file');
 const { RemoteSessions } = require('./remote-sessions');
+const { EXTENSION_ROUTES, isLocalHost, originPolicy, validToken } = require('./local-auth');
 
 const PORT = 52520;
+const LOCAL_SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
 
 // Persistent Device ID
 const CONFIG_PATH = path.join(os.homedir(), '.clipshare_id');
@@ -145,9 +147,18 @@ const broadcastedHashes = new Set();
 
 const app = express();
 app.use((req, res, next) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-ClipShare-Id, X-ClipShare-Time, X-ClipShare-Nonce, X-ClipShare-Signature');
+  if (isLocalRequest(req) && !isLocalHost(req.headers.host, PORT)) return res.status(403).json({ error: 'Invalid local Host' });
+  const extensionHeader = req.headers['x-clipshare-extension'] === '1' ||
+    (req.method === 'OPTIONS' && String(req.headers['access-control-request-headers'] || '').toLowerCase().includes('x-clipshare-extension')) ? '1' : '';
+  const policy = originPolicy(req.headers.origin, req.path, PORT, extensionHeader);
+  if (!policy.allowed) return res.status(403).json({ error: 'Cross-origin request denied' });
+  if (policy.corsOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', policy.corsOrigin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-ClipShare-Extension');
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+  }
   if (req.method === 'OPTIONS') return res.status(204).end();
   next();
 });
@@ -218,9 +229,14 @@ app.use('/api', (req, res, next) => {
   const route = req.originalUrl.split('?')[0];
   if (req.method === 'GET' && route === '/api/ping') return next();
   if (req.method === 'POST' && ['/api/pair/request', '/api/pair/accept'].includes(route)) return next();
-  if (LOCAL_PAIR_ROUTES.has(route)) return isLocalRequest(req) ? next() : res.status(403).json({ error: 'Local pairing UI only' });
   if (req.method === 'POST' && route === '/api/pair/finalize') return next();
-  if (isLocalRequest(req)) return next();
+  if (isLocalRequest(req)) {
+    if (validToken(req.headers['x-clipshare-session'], LOCAL_SESSION_TOKEN)) return next();
+    if (EXTENSION_ROUTES.has(route) && req.headers['x-clipshare-extension'] === '1') return next();
+    if (route === '/api/clipboard-history/events' && req.method === 'GET') return next();
+    return res.status(403).json({ error: 'Local session token required' });
+  }
+  if (LOCAL_PAIR_ROUTES.has(route)) return res.status(403).json({ error: 'Local pairing UI only' });
   if (!REMOTE_ROUTES.has(route)) return res.status(403).json({ error: 'Local app action only' });
   if (!pairing.verify(req.headers, req.method, route)) return res.status(403).json({ error: 'Device is not paired or request proof is invalid' });
   req.pairedDeviceId = String(req.headers['x-clipshare-id']);
@@ -324,6 +340,7 @@ function showNativeToast(opts) {
       '-Height', String(opts.height || 96),
       '-DurationMs', String(opts.duration || 4000)
     ];
+    args.push('-SessionToken', LOCAL_SESSION_TOKEN);
 
     let bodyArg = String(opts.body || '');
     let bodyFile = null;
@@ -395,10 +412,11 @@ function formatScreenshotNotificationBody(senderName, fileName) {
 }
 
 app.get('/', (req, res) => {
+  if (!isLocalRequest(req)) return res.status(403).end();
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.set('Pragma', 'no-cache');
   res.set('Expires', '0');
-  res.type('html').send(UI_HTML);
+  res.type('html').send(UI_HTML.replace('__CLIPSHARE_SESSION_TOKEN__', LOCAL_SESSION_TOKEN));
 });
 
 app.get('/icon.png', (req, res) => {
@@ -1675,7 +1693,7 @@ function ensureNotchReady() {
   if (notchLaunchPromise) return notchLaunchPromise;
   const notchScript = path.join(appDir, 'notch.ps1');
   if (!fs.existsSync(notchScript)) return Promise.reject(new Error('Notch script missing'));
-  const proc = spawn('powershell', ['-Sta', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', notchScript, '-Force', '-Prewarm'], {
+  const proc = spawn('powershell', ['-Sta', '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', notchScript, '-Force', '-Prewarm', '-SessionToken', LOCAL_SESSION_TOKEN], {
     detached: false, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
   });
   notchProc = proc;
@@ -1788,6 +1806,7 @@ app.post('/api/app/uninstall', (req, res) => {
         '-ShowUI',
         '-WaitPid', String(process.pid),
         '-InstallDir', installDir,
+        '-SessionToken', LOCAL_SESSION_TOKEN,
         '-SelfCleanupScriptPath', stagedPs
       ];
       if (removeDownloads) args.push('-RemoveReceivedFiles');
