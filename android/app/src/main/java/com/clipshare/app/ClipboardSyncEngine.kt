@@ -176,12 +176,12 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                             Log.w(TAG, "Incoming clipboard event queue is full; source=${payload.senderName} bytes=$utf8Bytes")
                         }
                         call.respond(ClipboardResponse("received", utf8Bytes))
-                        if (PairingManager.state.value.role == "admin") {
-                            val others = PairingManager.trustedPeers(
-                                ClipSyncService.instance?.discoveryManager?.peersList?.value ?: emptyList()
-                            ).filter { it.id != payload.senderId }
-                            others.forEach { peer -> sendTextToPeer(payload.text, peer, deviceId, deviceName) {} }
-                        }
+                        // Every trusted member can relay to the rest of the group;
+                        // the admin role controls invitations, not synchronization.
+                        val others = PairingManager.trustedPeers(
+                            ClipSyncService.instance?.discoveryManager?.peersList?.value ?: emptyList()
+                        ).filter { it.id != payload.senderId }
+                        others.forEach { peer -> sendTextToPeer(payload.text, peer, deviceId, deviceName) {} }
                     }
                     post("/api/upload") {
                         val transferId = call.request.headers["X-ClipShare-Transfer-Id"]?.trim()

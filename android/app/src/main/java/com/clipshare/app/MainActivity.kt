@@ -458,7 +458,6 @@ fun ModernClipScreen(
 
     Scaffold(
         topBar = {
-            // Apple Dynamic Island Capsule Top Header
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -474,56 +473,29 @@ fun ModernClipScreen(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF30D158)))
+                    Spacer(Modifier.width(10.dp))
+                    Text("ClipShare", fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                        color = Color.White, letterSpacing = (-0.3).sp)
+                    Spacer(Modifier.width(8.dp))
                     Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF30D158))
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        "ClipShare",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = Color.White,
-                        letterSpacing = (-0.3).sp
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                        Modifier.clip(RoundedCornerShape(999.dp))
                             .background(Color(0x1430D158))
                             .padding(horizontal = 8.dp, vertical = 2.dp)
                     ) {
                         Text(
-                        "${peers.distinctBy { it.id }.count { peer -> pairing.peers.any { it.id == peer.id } }} trusted online",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF30D158)
+                            "${peers.distinctBy { it.id }.count { peer -> pairing.peers.any { it.id == peer.id } }} trusted online",
+                            fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF30D158)
                         )
                     }
-
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    // Remote Control icon button (Apple Blue)
-                    IconButton(
-                        onClick = { onOpenMirror() },
-                        modifier = Modifier.size(34.dp)
-                    ) {
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = onOpenMirror, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Default.Computer, contentDescription = "Mirror", tint = Color(0xFF0A84FF), modifier = Modifier.size(20.dp))
                     }
-                    // Trackpad icon button
-                    IconButton(
-                        onClick = { onOpenTouchpad() },
-                        modifier = Modifier.size(34.dp)
-                    ) {
+                    IconButton(onClick = onOpenTouchpad, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Default.PhoneAndroid, contentDescription = "Trackpad", tint = Color(0xFF86868B), modifier = Modifier.size(19.dp))
                     }
-                    // Add IP button
-                    IconButton(
-                        onClick = { showIpDialog = true },
-                        modifier = Modifier.size(34.dp)
-                    ) {
+                    IconButton(onClick = { showIpDialog = true }, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Default.Add, contentDescription = "Add IP", tint = Color(0xFF86868B), modifier = Modifier.size(20.dp))
                     }
                 }
@@ -537,12 +509,6 @@ fun ModernClipScreen(
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            Text(
-                "Android limits background clipboard access. Keep ClipShare open for automatic sync; from other apps, use Share or Quick Settings → Sync Clipboard.",
-                color = Color(0xFF86868B),
-                fontSize = 12.sp,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
-            )
             // Live Media Island Card (ONLY when audio/video is actively playing or paused)
             AnimatedVisibility(visible = media.hasMedia && media.title.isNotEmpty() && (media.playing || media.status == "Playing" || media.status == "Paused")) {
                 Box(

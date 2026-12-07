@@ -233,7 +233,8 @@ app.use('/api', (req, res, next) => {
   if (req.method === 'POST' && ['/api/pair/request', '/api/pair/accept'].includes(route)) return next();
   if (req.method === 'POST' && route === '/api/pair/finalize') return next();
   if (isLocalRequest(req)) {
-    if (validToken(req.headers['x-clipshare-session'], LOCAL_SESSION_TOKEN)) return next();
+    if (validToken(req.headers['x-clipshare-session'], LOCAL_SESSION_TOKEN) ||
+      (req.method === 'GET' && route.endsWith('/preview') && validToken(req.query.session, LOCAL_SESSION_TOKEN))) return next();
     if (EXTENSION_ROUTES.has(route) && req.headers['x-clipshare-extension'] === '1') return next();
     if (route === '/api/clipboard-history/events' && req.method === 'GET') return next();
     return res.status(403).json({ error: 'Local session token required' });
