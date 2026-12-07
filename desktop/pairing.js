@@ -68,9 +68,11 @@ class PairingManager {
     this.save();
   }
 
-  relinquishAdmin() {
+  async relinquishAdmin() {
     if (this.role !== 'admin') throw new Error('This device is not the admin');
-    if (this.peers.size > 0) throw new Error('Remove or ask all trusted devices to leave before changing admin');
+    // A peer may have left while this device was offline. Revoke every saved
+    // membership here so stale entries cannot permanently lock the admin role.
+    await Promise.all([...this.peers.keys()].map(id => this.revoke(id)));
     this.role = 'unpaired';
     this.adminId = null;
     this.save();

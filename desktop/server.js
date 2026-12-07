@@ -266,8 +266,8 @@ app.post('/api/pair/admin', (req, res) => {
   try { pairing.becomeAdmin(); res.json(pairing.snapshot()); }
   catch (error) { res.status(409).json({ error: error.message }); }
 });
-app.post('/api/pair/relinquish-admin', (req, res) => {
-  try { pairing.relinquishAdmin(); res.json(pairing.snapshot()); }
+app.post('/api/pair/relinquish-admin', async (req, res) => {
+  try { await pairing.relinquishAdmin(); res.json(pairing.snapshot()); }
   catch (error) { res.status(409).json({ error: error.message }); }
 });
 app.post('/api/pair/invite', async (req, res) => {

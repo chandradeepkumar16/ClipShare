@@ -6,6 +6,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigInteger
@@ -100,10 +103,18 @@ object PairingManager {
         check(role == "unpaired") { "Leave the current group first" }
         role = "admin"; persist()
     }
-    @Synchronized fun relinquishAdmin() {
-        check(role == "admin") { "This device is not the admin" }
-        check(peers.isEmpty()) { "Remove or ask all trusted devices to leave before changing admin" }
-        role = "unpaired"; adminId = null; persist()
+    suspend fun relinquishAdmin() {
+        val ids = synchronized(this) {
+            check(role == "admin") { "This device is not the admin" }
+            peers.keys.toList()
+        }
+        // Notify online members concurrently. revoke() removes stale offline
+        // entries too, so old membership cannot lock the admin role forever.
+        coroutineScope { ids.map { id -> async { revoke(id) } }.awaitAll() }
+        synchronized(this) {
+            check(role == "admin") { "Admin role changed during removal" }
+            role = "unpaired"; adminId = null; persist()
+        }
     }
     @Synchronized fun isTrusted(id: String) = peers.containsKey(id) && (role == "admin" || id == adminId)
     @Synchronized fun trustedPeers(candidates: List<DevicePeer>) = candidates.filter { isTrusted(it.id) }

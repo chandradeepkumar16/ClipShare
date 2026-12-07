@@ -62,12 +62,43 @@ test('two devices require approval and matching proof before sync', async () => 
     const normalized = Object.fromEntries(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]));
     assert.equal(member.verify(normalized, 'POST', '/api/clipboard'), true);
     assert.equal(member.verify(normalized, 'POST', '/api/clipboard'), false, 'replay must fail');
-    await admin.revoke(memberId);
+    // A member leaving must disappear from the admin's persisted roster.
+    await member.revoke(adminId);
     assert.equal(admin.isTrusted(memberId), false);
     assert.equal(member.isTrusted(adminId), false);
+    const secondRequest = await admin.invite({ id: memberId, name: 'Member', address: '127.0.0.1', port: member.port });
+    await member.accept();
+    await admin.confirm(secondRequest);
+    assert.equal(member.isTrusted(adminId), true);
+    await admin.relinquishAdmin();
+    assert.equal(admin.snapshot().role, 'unpaired');
+    assert.equal(member.snapshot().role, 'unpaired');
   } finally {
     if (adminServer) await new Promise(resolve => adminServer.close(resolve));
     if (memberServer) await new Promise(resolve => memberServer.close(resolve));
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('admin can relinquish after an offline member leaves without notification', async () => {
+  const tempRoot = process.env.CLIPSHARE_TEST_TEMP || 'E:\\Tools\\Temp';
+  const temp = fs.mkdtempSync(path.join(tempRoot, 'clipshare-stale-member-'));
+  const file = path.join(temp, 'admin.json');
+  try {
+    const admin = new PairingManager(file, crypto.randomUUID(), 'Admin', 52520);
+    admin.becomeAdmin();
+    admin.peers.set('offline-member', {
+      id: 'offline-member', name: 'Old phone', host: '127.0.0.1', port: 1,
+      key: crypto.randomBytes(32).toString('base64')
+    });
+    admin.save();
+    await admin.relinquishAdmin();
+    assert.equal(admin.snapshot().role, 'unpaired');
+    assert.equal(admin.snapshot().peers.length, 0);
+    const restarted = new PairingManager(file, admin.deviceId, 'Admin', 52520);
+    assert.equal(restarted.snapshot().role, 'unpaired');
+    assert.equal(restarted.snapshot().peers.length, 0);
+  } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
 });
