@@ -52,6 +52,9 @@ import io.ktor.server.routing.routing
 import kotlinx.coroutines.*
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
@@ -188,15 +191,15 @@ class DesktopEngine {
 
     private suspend fun probe(ip: String) {
         try {
-            val response: Map<String, String> = httpClient.get("http://$ip:$port/api/ping").body()
-            val id = response["id"] ?: ip
+            val response: JsonObject = httpClient.get("http://$ip:$port/api/ping").body()
+            val id = response["id"]?.jsonPrimitive?.content ?: ip
             if (id != deviceId) {
                 val peer = DevicePeer(
                     id = id,
-                    name = response["name"] ?: "Device ($ip)",
-                    os = response["os"] ?: "unknown",
+                    name = response["name"]?.jsonPrimitive?.content ?: "Device ($ip)",
+                    os = response["os"]?.jsonPrimitive?.content ?: "unknown",
                     host = ip,
-                    port = port
+                    port = response["port"]?.jsonPrimitive?.intOrNull ?: port
                 )
                 withContext(Dispatchers.Main) {
                     peers[ip] = peer
