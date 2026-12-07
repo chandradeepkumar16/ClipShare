@@ -155,12 +155,13 @@ final class NetworkDiscoveryManager: ObservableObject {
                     }
                 }
 
-                let prefix = self.getSubnetPrefix() ?? "192.168.1"
+                guard let prefix = self.getSubnetPrefix() else {
+                    try? await Task.sleep(nanoseconds: 120_000_000_000)
+                    continue
+                }
                 var targets: [(String, Int)] = []
-                for p in self.candidatePorts {
-                    for i in 1...254 {
-                        targets.append(("\(prefix).\(i)", p))
-                    }
+                for i in 1...254 {
+                    targets.append(("\(prefix).\(i)", 52520))
                 }
 
                 // Concurrent burst scan (chunks of 48)
@@ -176,7 +177,7 @@ final class NetworkDiscoveryManager: ObservableObject {
                     }
                 }
 
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                try? await Task.sleep(nanoseconds: 120_000_000_000)
             }
         }
     }

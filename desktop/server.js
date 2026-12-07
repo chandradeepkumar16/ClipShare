@@ -419,7 +419,9 @@ function getLocalIPv4Targets() {
       for (let host = firstHost; host <= lastHost; host++) {
         const ip = numberToIPv4(host);
         if (ip === net.address) continue;
-        for (const port of CANDIDATE_PORTS) targets.add(`${ip}:${port}`);
+        // Bonjour and manual IP handle non-default ports; the periodic fallback
+        // probes only the standard port to avoid tripling LAN traffic.
+        targets.add(`${ip}:${PORT}`);
       }
     }
   }
@@ -483,7 +485,7 @@ let lastSubnetScan = 0;
 let discoveryStopped = false;
 let rescanAfterCurrent = false;
 let discoveryGeneration = 0;
-const SUBNET_SCAN_INTERVAL = 120000;
+const SUBNET_SCAN_INTERVAL = 300000;
 async function scanLocalSubnet(force = false) {
   if (discoveryStopped || scanInProgress) return false;
   if (Date.now() - lastSubnetScan < (force ? 15000 : SUBNET_SCAN_INTERVAL)) return false;
@@ -2388,9 +2390,9 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   ensureNotchReady().catch(error => console.error(`[notch] prewarm failed: ${error.message}`));
   startBonjourDiscovery();
   startClipboardMonitor();
-  console.log('[discovery] manager initialized; mDNS active, subnet fallback every 120s');
+  console.log('[discovery] manager initialized; mDNS active, subnet fallback every 300s');
   scanLocalSubnet();
-  setInterval(() => scanLocalSubnet(), 30000);
+  setInterval(() => scanLocalSubnet(), SUBNET_SCAN_INTERVAL);
   let networkSignature = JSON.stringify(os.networkInterfaces());
   setInterval(() => {
     const current = JSON.stringify(os.networkInterfaces());

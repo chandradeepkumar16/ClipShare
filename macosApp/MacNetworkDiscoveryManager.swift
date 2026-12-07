@@ -148,7 +148,7 @@ final class MacNetworkDiscoveryManager: ObservableObject {
         sweepTask = Task { [weak self] in
             while let self, !Task.isCancelled {
                 await self.performSingleSweep()
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                try? await Task.sleep(nanoseconds: 120_000_000_000)
             }
         }
     }
@@ -178,15 +178,12 @@ final class MacNetworkDiscoveryManager: ObservableObject {
             }
         }
 
-        let prefixes = getAllSubnetPrefixes()
-        let activePrefixes = prefixes.isEmpty ? ["192.168.1"] : prefixes
+        let activePrefixes = getAllSubnetPrefixes()
 
         for prefix in activePrefixes {
             var targets: [(String, Int)] = []
-            for port in candidatePorts {
-                for i in 1...254 {
-                    targets.append(("\(prefix).\(i)", port))
-                }
+            for i in 1...254 {
+                targets.append(("\(prefix).\(i)", 52520))
             }
             for chunkStart in stride(from: 0, to: targets.count, by: 48) {
                 if Task.isCancelled { return }

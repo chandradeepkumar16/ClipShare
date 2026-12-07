@@ -54,11 +54,14 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
 
     private val resolveQueue = ConcurrentLinkedQueue<NsdServiceInfo>()
     private val isResolving = AtomicBoolean(false)
+    private val sweepScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var sweepJob: Job? = null
 
     @Volatile
-    private var isScanning = true
+    private var isScanning = false
 
     fun start() {
+        if (isScanning) return
         isScanning = true
         acquireMulticastLock()
         registerNsdService()
@@ -68,6 +71,8 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
 
     fun stop() {
         isScanning = false
+        sweepJob?.cancel()
+        sweepJob = null
         stopNsd()
         try {
             if (multicastLock?.isHeld == true) {
@@ -219,10 +224,11 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
         return null
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun startPeriodicSweep() {
-        CoroutineScope(Dispatchers.IO).launch {
+        sweepJob = sweepScope.launch {
             while (isScanning) {
-                val prefix = getSubnetPrefix() ?: "192.168.1"
+                val prefix = getSubnetPrefix()
                 val dispatcher = Dispatchers.IO.limitedParallelism(48)
 
                 for (entry in _manualEndpoints) {
@@ -238,15 +244,14 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
                     }
                 }
 
-                // Sweep ports 52520..52522 so both MacBook and co-resident iOS Simulator on the same IP are discovered
-                val targets = candidatePorts.flatMap { port -> (1..254).map { i -> "$prefix.$i" to port } }
-                val jobs = targets.map { (ip, port) ->
-                    launch(dispatcher) {
-                        probeDevice(ip, port)
+                // Bonjour resolves non-default ports. The fallback probes one port.
+                if (prefix != null) {
+                    val jobs = (1..254).map { i ->
+                        launch(dispatcher) { probeDevice("$prefix.$i", 52520) }
                     }
+                    jobs.joinAll()
                 }
-                jobs.joinAll()
-                delay(4000)
+                delay(120000)
             }
         }
     }
