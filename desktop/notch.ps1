@@ -151,7 +151,7 @@ $xaml = @'
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         WindowStyle="None" AllowsTransparency="True" Background="{x:Null}"
         Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize" ShowActivated="False"
-        Width="700" SizeToContent="Height" Title="ClipShare Notch"
+        Width="352" SizeToContent="Height" Title="ClipShare Notch"
         WindowStartupLocation="Manual" UseLayoutRounding="True" SnapsToDevicePixels="True"
         FontFamily="Segoe UI Variable Text, Segoe UI">
   <Window.Resources>
@@ -355,7 +355,7 @@ $xaml = @'
     </Style>
   </Window.Resources>
 
-  <Grid Background="{x:Null}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,0,0,18">
+  <Grid Background="{x:Null}" HorizontalAlignment="Center" VerticalAlignment="Top">
     <!-- Morphing Obsidian Bezel Notch Shell -->
     <Grid x:Name="NotchShell" Width="352" Height="34" HorizontalAlignment="Center" VerticalAlignment="Top"
           RenderTransformOrigin="0.5,0" AllowDrop="True">
@@ -1127,7 +1127,16 @@ function Update-NotchGeometry {
     $notchClipGrid.Clip = $geom
 }
 
-$notchShell.Add_SizeChanged({ Update-NotchGeometry })
+$notchShell.Add_SizeChanged({
+    Update-NotchGeometry
+    # A transparent 700px WPF window still intercepts Chrome tabs outside the
+    # visible 352px shell. Match the real window to the animated shell bounds.
+    $width = [Math]::Ceiling($notchShell.ActualWidth)
+    if ($width -gt 0 -and [Math]::Abs($win.Width - $width) -ge 1) {
+        $win.Width = $width
+        Update-NotchWindowPosition
+    }
+})
 
 # DPI & Multi-Monitor Safe Top-Center Positioning
 function Update-NotchWindowPosition {
