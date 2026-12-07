@@ -33,6 +33,7 @@ const crypto = require('crypto');
 const { PairingManager } = require('./pairing');
 const { HistoryStore } = require('./history-store');
 const { PhotoDismissals } = require('./photo-dismissals');
+const { parseScreenMetrics } = require('./screen-info');
 
 const PORT = 52520;
 
@@ -635,9 +636,9 @@ app.get('/api/screen-frame', async (req, res) => {
   }
 });
 
-app.get('/api/screen-info', (req, res) => {
-  sendInputCmd('getcursor');
-  res.json({ width: 2880, height: 1800, cursorX: latestCursorX, cursorY: latestCursorY });
+app.get('/api/screen-info', async (req, res) => {
+  try { res.json(await getScreenInfo()); }
+  catch (error) { res.status(503).json({ error: error.message }); }
 });
 
 // Remote input: move/click/scroll the PC mouse cursor (low-latency via persistent PS process)
@@ -2283,8 +2284,23 @@ function launchNativeAppWindow() {
 
 // Persistent PowerShell process for low-latency mouse input (avoids spawning a process per event)
 let inputPs = null;
-let latestCursorX = 1440;
-let latestCursorY = 900;
+let lastScreenInfo = null;
+let screenInfoWaiters = [];
+let inputOutputBuffer = '';
+function getScreenInfo() {
+  return new Promise((resolve, reject) => {
+    const waiter = { resolve, reject };
+    const timer = setTimeout(() => {
+      screenInfoWaiters = screenInfoWaiters.filter(item => item !== waiter);
+      if (lastScreenInfo) resolve(lastScreenInfo);
+      else reject(new Error('Screen information unavailable'));
+    }, 1000);
+    waiter.resolve = value => { clearTimeout(timer); resolve(value); };
+    waiter.reject = error => { clearTimeout(timer); reject(error); };
+    screenInfoWaiters.push(waiter);
+    if (screenInfoWaiters.length === 1) sendInputCmd('getscreen');
+  });
+}
 function initInputPs() {
   const { spawn } = require('child_process');
   const initScript = `$ws = New-Object -ComObject WScript.Shell
@@ -2292,7 +2308,7 @@ Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 public struct Pt { public int X; public int Y; }
-public class M { [DllImport("user32.dll")] public static extern bool GetCursorPos(out Pt lpPoint); [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y); [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, int dwData, int dwExtraInfo); }
+public class M { [DllImport("user32.dll")] public static extern bool GetCursorPos(out Pt lpPoint); [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y); [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex); [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, int dwData, int dwExtraInfo); }
 "@
 while ($true) {
   $line = [Console]::ReadLine()
@@ -2310,12 +2326,13 @@ while ($true) {
     }
     'setpos_norm' {
       # Absolute normalized coordinates: $parts[1] = 0..65535, $parts[2] = 0..65535
-      [M]::mouse_event(0x8001, [uint32]$parts[1], [uint32]$parts[2], 0, 0)
+      # MOUSEEVENTF_VIRTUALDESK maps the entire multi-monitor desktop.
+      [M]::mouse_event(0xC001, [uint32]$parts[1], [uint32]$parts[2], 0, 0)
     }
-    'getcursor' {
+    'getscreen' {
       $p = New-Object Pt
       [M]::GetCursorPos([ref]$p) | Out-Null
-      [Console]::WriteLine("CURSOR " + $p.X + " " + $p.Y)
+      [Console]::WriteLine("SCREEN " + [M]::GetSystemMetrics(76) + " " + [M]::GetSystemMetrics(77) + " " + [M]::GetSystemMetrics(78) + " " + [M]::GetSystemMetrics(79) + " " + $p.X + " " + $p.Y)
     }
     'click' {
       $down = if ($parts[1] -eq 'left') {0x0002} elseif ($parts[1] -eq 'right') {0x0008} else {0x0020}
@@ -2351,14 +2368,21 @@ while ($true) {
   try { fs.writeFileSync(scriptPath, initScript, 'utf8'); } catch (e) {}
   inputPs = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   inputPs.stdout.on('data', (d) => {
-    const s = d.toString('utf8');
-    const m = s.match(/CURSOR\s+(\d+)\s+(\d+)/);
-    if (m) {
-      latestCursorX = parseInt(m[1], 10);
-      latestCursorY = parseInt(m[2], 10);
+    inputOutputBuffer += d.toString('utf8');
+    for (const line of inputOutputBuffer.split(/\r?\n/).slice(0, -1)) {
+      const info = parseScreenMetrics(line);
+      if (!info) continue;
+      lastScreenInfo = info;
+      for (const waiter of screenInfoWaiters.splice(0)) waiter.resolve(lastScreenInfo);
     }
+    inputOutputBuffer = inputOutputBuffer.split(/\r?\n/).at(-1).slice(-200);
   });
-  inputPs.on('exit', () => { inputPs = null; setTimeout(initInputPs, 1000); });
+  inputPs.on('exit', () => {
+    inputPs = null;
+    inputOutputBuffer = '';
+    for (const waiter of screenInfoWaiters.splice(0)) waiter.reject(new Error('Input service stopped'));
+    setTimeout(initInputPs, 1000);
+  });
 }
 function sendInputCmd(cmd) {
   if (!inputPs || !inputPs.stdin.writable) { initInputPs(); }
