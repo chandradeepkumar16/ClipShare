@@ -1431,7 +1431,10 @@ function Update-MediaArtworkUI([string]$b64, [string]$artUrl = "") {
             $wc.Headers.Add('X-ClipShare-Session', $SessionToken)
             $wc.Add_DownloadDataCompleted({
                 param($sender, $args)
-                if ($args.Cancelled -or $args.Error -or -not $args.Result) { return }
+                if ($args.Cancelled -or $args.Error -or -not $args.Result) {
+                    $script:currentArtworkUrl = ""
+                    return
+                }
                 try {
                     $ms = [System.IO.MemoryStream]::new($args.Result)
                     $bmp = New-Object System.Windows.Media.Imaging.BitmapImage
@@ -1442,7 +1445,7 @@ function Update-MediaArtworkUI([string]$b64, [string]$artUrl = "") {
                     $bmp.Freeze()
                     $ms.Dispose()
                     $win.Dispatcher.Invoke([action]{ Apply-ArtworkBitmap $bmp })
-                } catch {}
+                } catch { $script:currentArtworkUrl = "" }
             })
             $wc.DownloadDataAsync([Uri]$artUrl)
             return

@@ -93,6 +93,15 @@
   }
 
   function extractArtworkUrl(el) {
+    // YouTube's Media Session artwork can be a generic music icon. The video
+    // ID identifies the actual thumbnail currently playing.
+    try {
+      const url = new URL(location.href);
+      const vid = url.searchParams.get("v") || (url.hostname === "youtu.be" ? url.pathname.slice(1) : "");
+      if ((url.hostname.includes("youtube.com") || url.hostname === "youtu.be") && /^[\w-]{11}$/.test(vid)) {
+        return `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+      }
+    } catch (_) {}
     const msMeta = navigator.mediaSession && navigator.mediaSession.metadata;
     if (msMeta && Array.isArray(msMeta.artwork) && msMeta.artwork.length > 0) {
       const sorted = [...msMeta.artwork].sort((a, b) => {

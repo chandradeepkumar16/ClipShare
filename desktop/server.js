@@ -1443,7 +1443,13 @@ function mergeMediaSessions(smtcData) {
     return cachedMediaState;
   }
 
-  const primary = merged.find(s => s.sessionId === selectedMediaSessionId) || merged[0];
+  // Prefer the active browser tab when it supplies artwork. Windows SMTC often
+  // reports the same YouTube/Hotstar/Netflix playback as a generic music
+  // session with only a note icon; the extension has the page thumbnail.
+  const browserArtwork = merged.find(s =>
+    s.sourceType === 'extension' && s.isActiveTab && s.artworkUrl
+  );
+  const primary = browserArtwork || merged.find(s => s.sessionId === selectedMediaSessionId) || merged[0];
   selectedMediaSessionId = primary.sessionId;
   const trackKey = `${primary.app || primary.browserOrApp || ''}|${primary.title || ''}|${primary.artist || ''}`;
 
@@ -1508,7 +1514,7 @@ function queryMediaState(action = 'status', value = -1, forceArt = false, sessio
     if (value >= 0) args.push('-Value', String(value));
     if (position >= 0) args.push('-Position', String(position));
     if (forceArt) args.push('-WithArt');
-    execFile('powershell', args, { timeout: 4500, windowsHide: true, encoding: 'utf8' }, (err, stdout) => {
+    execFile('powershell', args, { timeout: forceArt ? 10000 : 4500, windowsHide: true, encoding: 'utf8' }, (err, stdout) => {
       if (!err && stdout && stdout.trim()) {
         try {
           const parsed = JSON.parse(stdout.trim());
