@@ -891,7 +891,7 @@ public static class ClipShareWindowSwitch {
 '@
 $script:dashboardHandle = [IntPtr]::Zero
 function Hide-DashboardWindow {
-    $windows = @(Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match 'ClipShare' })
+    $windows = @(Get-Process ClipShareWindow -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })
     foreach ($process in $windows) {
         $script:dashboardHandle = $process.MainWindowHandle
         [ClipShareWindowSwitch]::ShowWindow($script:dashboardHandle, 0) | Out-Null

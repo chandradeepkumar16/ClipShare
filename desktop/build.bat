@@ -17,6 +17,9 @@ if not exist "node_modules\pkg\package.json" (
 echo Building ClipShare.exe...
 call npm run build:exe
 if errorlevel 1 exit /b 1
+echo Building native ClipShare window...
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "native\build-window.ps1"
+if errorlevel 1 exit /b 1
 
 set "MAKENSIS="
 if exist "%ProgramFiles(x86)%\NSIS\makensis.exe" set "MAKENSIS=%ProgramFiles(x86)%\NSIS\makensis.exe"

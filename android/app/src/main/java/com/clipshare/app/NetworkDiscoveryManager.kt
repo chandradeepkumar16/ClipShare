@@ -70,6 +70,14 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
         startPeriodicSweep()
     }
 
+    fun rescan() {
+        if (!isScanning) { start(); return }
+        sweepScope.launch {
+            sweepJob?.cancelAndJoin()
+            if (isScanning) startPeriodicSweep()
+        }
+    }
+
     fun stop() {
         isScanning = false
         sweepJob?.cancel()

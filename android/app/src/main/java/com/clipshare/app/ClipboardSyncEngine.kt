@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -102,6 +103,21 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                     }
                 }
                 routing {
+                    get("/api/group/devices") {
+                        if (PairingManager.state.value.role != "admin") {
+                            call.respond(HttpStatusCode.Conflict, mapOf("error" to "Ask the admin for the group list"))
+                            return@get
+                        }
+                        val online = ClipSyncService.instance?.discoveryManager?.peersList?.value.orEmpty()
+                        val members = mutableListOf(mapOf("id" to deviceId, "name" to deviceName,
+                            "os" to "android", "online" to "true"))
+                        PairingManager.state.value.peers.forEach { peer ->
+                            val live = online.firstOrNull { it.id == peer.id }
+                            members.add(mapOf("id" to peer.id, "name" to (live?.name ?: peer.name),
+                                "os" to (live?.os ?: "device"), "online" to (live != null).toString()))
+                        }
+                        call.respond(members)
+                    }
                     get("/api/ping") {
                         call.respond(mapOf(
                             "status" to "ok",
@@ -148,6 +164,20 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                             call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Sender identity mismatch"))
                             return@post
                         }
+                        val targetId = call.request.headers["X-ClipShare-Target-Id"].orEmpty()
+                        if (targetId.isNotEmpty() && targetId != deviceId) {
+                            val sourceId = call.request.headers["X-ClipShare-Id"].orEmpty()
+                            val target = ClipSyncService.instance?.discoveryManager?.peersList?.value
+                                ?.firstOrNull { it.id == targetId }
+                            if (PairingManager.state.value.role != "admin" || !PairingManager.isTrusted(targetId) ||
+                                sourceId == targetId || target == null) {
+                                call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Invalid group destination"))
+                                return@post
+                            }
+                            sendTextToPeer(payload.text, target, deviceId, deviceName) {}
+                            call.respond(ClipboardResponse("received", payload.text.toByteArray(Charsets.UTF_8).size))
+                            return@post
+                        }
                         val utf8Bytes = payload.text.toByteArray(Charsets.UTF_8).size
                         if (payload.senderId == deviceId) {
                             call.respond(ClipboardResponse("received", utf8Bytes))
@@ -184,6 +214,13 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                         others.forEach { peer -> sendTextToPeer(payload.text, peer, deviceId, deviceName) {} }
                     }
                     post("/api/upload") {
+                        val targetId = call.request.headers["X-ClipShare-Target-Id"].orEmpty()
+                        val sourceId = call.request.headers["X-ClipShare-Id"]
+                        if (targetId.isNotEmpty() && targetId != deviceId &&
+                            (PairingManager.state.value.role != "admin" || !PairingManager.isTrusted(targetId) || targetId == sourceId)) {
+                            call.respond(HttpStatusCode.Forbidden, mapOf("status" to "failed", "error" to "Invalid group destination"))
+                            return@post
+                        }
                         val transferId = call.request.headers["X-ClipShare-Transfer-Id"]?.trim()
                         if (!transferId.isNullOrEmpty()) {
                             val prev = transferStates.putIfAbsent(transferId, "PROCESSING")
@@ -226,6 +263,12 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                                 part.dispose()
                             }
                             if (savedFileName.isNotEmpty() && savedDestFile != null) {
+                                if (targetId.isNotEmpty() && targetId != deviceId) {
+                                    relayGroupFile(savedDestFile!!, savedFileName, senderName, sourceId, false, targetId)
+                                    savedDestFile!!.delete()
+                                    call.respond(mapOf("status" to "saved", "relayed" to "true"))
+                                    return@post
+                                }
                                 if (!transferId.isNullOrEmpty()) {
                                     transferStates[transferId] = "COMPLETED:$savedFileName"
                                 }
@@ -238,6 +281,8 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                                     statusMessage = if (senderName.isNotEmpty()) "From $senderName" else "Saved in Downloads"
                                 )
                                 _incomingFiles.tryEmit(savedFileName)
+                                relayGroupFile(savedDestFile!!, savedFileName, senderName,
+                                    call.request.headers["X-ClipShare-Id"], false)
                                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                                     android.widget.Toast.makeText(
                                         this@ClipboardSyncEngine.context,
@@ -257,6 +302,13 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                         }
                     }
                     post("/api/upload-screenshot") {
+                        val targetId = call.request.headers["X-ClipShare-Target-Id"].orEmpty()
+                        val sourceId = call.request.headers["X-ClipShare-Id"]
+                        if (targetId.isNotEmpty() && targetId != deviceId &&
+                            (PairingManager.state.value.role != "admin" || !PairingManager.isTrusted(targetId) || targetId == sourceId)) {
+                            call.respond(HttpStatusCode.Forbidden, mapOf("status" to "failed", "error" to "Invalid group destination"))
+                            return@post
+                        }
                         val multipart = call.receiveMultipart()
                         var tempFile: File? = null
                         var fileName = "screenshot.png"
@@ -283,6 +335,14 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                         }
 
                         if (tempFile != null && tempFile!!.exists()) {
+                            if (targetId.isNotEmpty() && targetId != deviceId) {
+                                relayGroupFile(tempFile!!, fileName, senderName, sourceId, true, targetId)
+                                tempFile!!.delete()
+                                call.respond(mapOf("status" to "saved", "relayed" to "true"))
+                                return@post
+                            }
+                            relayGroupFile(tempFile!!, fileName, senderName,
+                                call.request.headers["X-ClipShare-Id"], true)
                             ClipSyncService.instance?.showIncomingScreenshotNotification(senderName, fileName, tempFile!!.absolutePath, contentHash)
                             call.respond(mapOf("status" to "pending"))
                         } else {
@@ -345,9 +405,10 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
         peer: DevicePeer,
         deviceId: String,
         deviceName: String,
+        groupTargetId: String = "",
         onComplete: (Boolean) -> Unit
-    ) {
-        CoroutineScope(Dispatchers.IO).launch {
+    ): Job {
+        return CoroutineScope(Dispatchers.IO).launch {
             try {
                 val payload = ClipboardPayload(
                     text = text,
@@ -356,6 +417,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                 )
                 val response: ClipboardResponse = httpClient.post("http://${peer.host}:${peer.port}/api/clipboard") {
                     PairingManager.sign(peer.id, "POST", "/api/clipboard").forEach { (name, value) -> header(name, value) }
+                    if (groupTargetId.isNotEmpty()) header("X-ClipShare-Target-Id", groupTargetId)
                     contentType(ContentType.Application.Json)
                     setBody(payload)
                 }.body()
@@ -370,9 +432,10 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
         uri: Uri,
         peer: DevicePeer,
         transferId: String = UUID.randomUUID().toString(),
+        groupTargetId: String = "",
         onComplete: (Boolean, String) -> Unit
-    ) {
-        CoroutineScope(Dispatchers.IO).launch {
+    ): Job {
+        return CoroutineScope(Dispatchers.IO).launch {
             try {
                 var fileName = "file"
                 context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -391,6 +454,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                 val httpResponse = httpClient.post("http://${peer.host}:${peer.port}/api/upload") {
                     PairingManager.sign(peer.id, "POST", "/api/upload").forEach { (name, value) -> header(name, value) }
                     header("X-ClipShare-Transfer-Id", transferId)
+                    if (groupTargetId.isNotEmpty()) header("X-ClipShare-Target-Id", groupTargetId)
                     header("X-ClipShare-Sender-Name", localDeviceName)
                     header("X-ClipShare-File-Name", fileName)
                     setBody(MultiPartFormDataContent(
@@ -418,6 +482,37 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                 onComplete(saved, fileName)
             } catch (e: Exception) {
                 onComplete(false, e.message ?: "Failed sending file")
+            }
+        }
+    }
+
+    private suspend fun relayGroupFile(file: File, fileName: String, senderName: String,
+                                       senderId: String?, screenshot: Boolean, targetId: String = "") {
+        if (PairingManager.state.value.role != "admin" || senderId.isNullOrBlank() ||
+            !PairingManager.isTrusted(senderId)) return
+        val peers = PairingManager.trustedPeers(
+            ClipSyncService.instance?.discoveryManager?.peersList?.value ?: emptyList()
+        ).distinctBy { it.id }.filter { it.id != senderId && (targetId.isEmpty() || it.id == targetId) }
+        if (peers.isEmpty()) return
+        val bytes = withContext(Dispatchers.IO) { file.readBytes() }
+        val route = if (screenshot) "/api/upload-screenshot" else "/api/upload"
+        peers.forEach { peer ->
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val response = httpClient.post("http://${peer.host}:${peer.port}$route") {
+                        PairingManager.sign(peer.id, "POST", route).forEach { (name, value) -> header(name, value) }
+                        header("X-ClipShare-Transfer-Id", UUID.randomUUID().toString())
+                        setBody(MultiPartFormDataContent(formData {
+                            append("senderName", senderName)
+                            append("file", bytes, Headers.build {
+                                append(HttpHeaders.ContentDisposition, "filename=\"$fileName\"")
+                            })
+                        }))
+                    }
+                    if (!response.status.isSuccess()) Log.w(TAG, "Group relay rejected by ${peer.id}: ${response.status}")
+                } catch (error: Exception) {
+                    Log.w(TAG, "Group relay failed for ${peer.id}: ${error.message}")
+                }
             }
         }
     }
@@ -459,7 +554,8 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                     ))
                 }
                 val bodyText = httpResponse.bodyAsText()
-                val pending = httpResponse.status.isSuccess() && bodyText.contains("\"pending\"")
+                val pending = httpResponse.status.isSuccess() &&
+                    (bodyText.contains("\"pending\"") || bodyText.contains("\"saved\""))
                 if (pending) {
                     FileHistoryStore.getInstance(context).addRecord(
                         fileName = fileName,

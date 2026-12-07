@@ -151,6 +151,13 @@ class ClipSyncService : Service() {
     // Tracks MediaStore IDs of screenshots already broadcast so deletion of a
     // newer image cannot cause an already-sent (older) screenshot to be re-sent.
     private val sentScreenshotIds = mutableSetOf<Long>()
+
+    fun markManuallySharedImage(uri: android.net.Uri) {
+        if (uri.authority != android.provider.MediaStore.AUTHORITY) return
+        val id = uri.lastPathSegment?.toLongOrNull() ?: return
+        sentScreenshotIds.add(id)
+        sentPhotoIds.add(id)
+    }
     private val sentPhotoIds = mutableSetOf<Long>()
     private var lastObservedPhotoId: Long = -1L
     // Tracks names of screenshots received from other devices so they are not
@@ -181,17 +188,18 @@ class ClipSyncService : Service() {
         if (now - lastScreenshotTime < 1500) return
         lastScreenshotTime = now
 
-        val projection = arrayOf(
+        val projection = mutableListOf(
             android.provider.MediaStore.Images.Media._ID,
             android.provider.MediaStore.Images.Media.DISPLAY_NAME,
             android.provider.MediaStore.Images.Media.DATE_ADDED
         )
+        if (Build.VERSION.SDK_INT >= 29) projection.add(android.provider.MediaStore.Images.Media.RELATIVE_PATH)
         val sortOrder = "${android.provider.MediaStore.Images.Media.DATE_ADDED} DESC"
 
         try {
             contentResolver.query(
                 android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                projection,
+                projection.toTypedArray(),
                 null,
                 null,
                 sortOrder
@@ -201,6 +209,11 @@ class ClipSyncService : Service() {
                     val nameCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DISPLAY_NAME)
                     val id = cursor.getLong(idCol)
                     val name = cursor.getString(nameCol) ?: ""
+                    // Received group media is saved in Downloads. Never treat it as a
+                    // newly captured local photo and send it back into the group.
+                    val folderColumn = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.RELATIVE_PATH)
+                    val folder = if (folderColumn >= 0) cursor.getString(folderColumn).orEmpty() else ""
+                    if (folder.startsWith("Download", ignoreCase = true)) return@use
 
                     val dateAddedCol = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.DATE_ADDED)
                     val dateAdded = if (dateAddedCol >= 0) cursor.getLong(dateAddedCol) * 1000L else 0L

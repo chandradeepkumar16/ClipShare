@@ -215,6 +215,7 @@ class MainActivity : ComponentActivity() {
                         onSendFileToPeer = { peer, uri -> sendFile(peer, uri) },
                         onBroadcast = { text -> broadcastText(text) },
                         onAddManualIp = { ip -> syncService?.discoveryManager?.addManualPeer(ip) },
+                        onRescan = { syncService?.discoveryManager?.rescan() },
                         onReadClipboard = {
                             val clip = clipboardManager.primaryClip
                             if (clip != null && clip.itemCount > 0) {
@@ -226,7 +227,8 @@ class MainActivity : ComponentActivity() {
                         onSharePhoneScreen = { peer -> openPhoneShare(peer) },
                         onMediaControl = { act -> controlMedia(act) },
                         onOpenHistoryFile = { record -> openHistoryFile(record) },
-                        onDeleteHistoryFile = { record -> FileHistoryStore.getInstance(this@MainActivity).removeRecord(record.id) }
+                        onDeleteHistoryFile = { record -> FileHistoryStore.getInstance(this@MainActivity).removeRecord(record.id) },
+                        onClearFileHistory = { FileHistoryStore.getInstance(this@MainActivity).clearHistory() }
                     )
                 }
             }
@@ -427,13 +429,15 @@ fun ModernClipScreen(
     onSendFileToPeer: (DevicePeer, Uri) -> Unit,
     onBroadcast: (String) -> Unit,
     onAddManualIp: (String) -> Unit,
+    onRescan: () -> Unit,
     onReadClipboard: () -> String,
     onOpenTouchpad: () -> Unit,
     onOpenMirror: () -> Unit,
     onSharePhoneScreen: (DevicePeer) -> Unit,
     onMediaControl: (String) -> Unit,
     onOpenHistoryFile: (FileTransferRecord) -> Unit,
-    onDeleteHistoryFile: (FileTransferRecord) -> Unit
+    onDeleteHistoryFile: (FileTransferRecord) -> Unit,
+    onClearFileHistory: () -> Unit
 ) {
     var textInput by remember { mutableStateOf(initialText) }
     var showIpDialog by remember { mutableStateOf(false) }
@@ -752,8 +756,11 @@ fun ModernClipScreen(
                         color = Color(0xFFF5F5F7)
                     )
                 }
-                TextButton(onClick = { showIpDialog = true }) {
-                    Text("+ Add IP", color = Color(0xFF0A84FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Row {
+                    TextButton(onClick = onRescan) { Text("Rescan", fontSize = 12.sp) }
+                    TextButton(onClick = { showIpDialog = true }) {
+                        Text("+ Add IP", color = Color(0xFF0A84FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
 
@@ -807,6 +814,8 @@ fun ModernClipScreen(
                                 fontSize = 14.sp,
                                 color = Color(0xFFF5F5F7)
                             )
+                            Spacer(modifier = Modifier.weight(1f))
+                            TextButton(onClick = onClearFileHistory) { Text("Clear", fontSize = 12.sp) }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                     fileHistory.forEach { record ->

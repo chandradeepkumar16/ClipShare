@@ -225,6 +225,7 @@ function isLocalRequest(req) {
 const LOCAL_PAIR_ROUTES = new Set(['/api/pair/state', '/api/pair/admin', '/api/pair/relinquish-admin', '/api/pair/invite',
   '/api/pair/respond', '/api/pair/confirm']);
 const REMOTE_ROUTES = new Set(['/api/devices', '/api/ring', '/api/clipboard', '/api/upload',
+  '/api/group/devices',
   '/api/upload-screenshot', '/api/media', '/api/media/control', '/api/screen-frame',
   '/api/screen-info', '/api/input', '/api/pc-clipboard', '/api/pair/revoke',
   '/api/phone-mirror/frame', '/api/phone-mirror/stop']);
@@ -582,6 +583,7 @@ async function scanLocalSubnet(force = false) {
 
 // --- REST Endpoints ---
 app.get('/api/ping', (req, res) => {
+  if (req.query.open === '1' && isLocalRequest(req)) setImmediate(reopenDashboard);
   res.json({
     status: 'ok',
     id: DEVICE_ID,
@@ -596,6 +598,16 @@ app.get('/api/devices', (req, res) => {
   const nearby = Array.from(discoveredPeers.values());
   res.json((isLocalRequest(req) ? nearby : nearby.filter(p => pairing.isTrusted(p.id)))
     .map(p => ({ ...p, trusted: pairing.isTrusted(p.id) })));
+});
+
+app.get('/api/group/devices', (req, res) => {
+  if (pairing.role !== 'admin') return res.status(409).json({ error: 'Group directory is available from the admin' });
+  const members = [{ id: DEVICE_ID, name: DEVICE_NAME, os: 'windows', online: true }];
+  for (const [id, paired] of pairing.peers) {
+    const active = discoveredPeers.get(id);
+    members.push({ id, name: active?.name || paired.name, os: active?.os || 'device', online: !!active });
+  }
+  res.json(members);
 });
 
 app.post('/api/devices/add', async (req, res) => {
@@ -850,6 +862,43 @@ function deduplicatedPeerList() {
   return list;
 }
 
+// A member only authenticates with its admin. The admin forwards accepted
+// group uploads using its own pairing proof for each other member.
+async function relayGroupUpload(filePath, fileName, senderName, senderId, screenshot, targetId = '') {
+  if (pairing.role !== 'admin' || !senderId || !pairing.isTrusted(senderId)) return;
+  const route = screenshot ? '/api/upload-screenshot' : '/api/upload';
+  const peers = deduplicatedPeerList().filter(peer => peer.id !== senderId && (!targetId || peer.id === targetId));
+  if (!peers.length) return;
+  const stat = await fs.promises.stat(filePath);
+  const boundary = `clipshare-${crypto.randomUUID()}`;
+  const name = safeFileName(fileName);
+  const pre = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="senderName"\r\n\r\n${senderName}\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: application/octet-stream\r\n\r\n`);
+  const post = Buffer.from(`\r\n--${boundary}--\r\n`);
+  await Promise.all(peers.map(peer => new Promise(resolve => {
+    const request = http.request({ hostname: peer.address, port: peer.port, path: route,
+      method: 'POST', timeout: 30000, headers: {
+        'Content-Type': `multipart/form-data; boundary=${boundary}`,
+        'Content-Length': pre.length + stat.size + post.length,
+        'X-ClipShare-Transfer-Id': crypto.randomUUID(),
+        ...pairing.sign(peer.id, 'POST', route)
+      } }, response => {
+      response.resume();
+      response.on('end', () => {
+        if (response.statusCode < 200 || response.statusCode >= 300)
+          console.warn(`[group] relay rejected destination=${peer.id} status=${response.statusCode}`);
+        resolve();
+      });
+    });
+    request.on('timeout', () => request.destroy(new Error('timeout')));
+    request.on('error', error => { console.warn(`[group] relay failed destination=${peer.id} reason=${error.message}`); resolve(); });
+    request.write(pre);
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', error => request.destroy(error));
+    stream.on('end', () => request.end(post));
+    stream.pipe(request, { end: false });
+  })));
+}
+
 const multer = require('multer');
 const downloadsDir = path.join(os.homedir(), 'Downloads');
 const tempDir = path.join(os.tmpdir(), 'clipshare_pending');
@@ -946,6 +995,16 @@ app.post('/api/upload', checkDuplicateUploadTransfer, trackIncomingUploadProgres
   const transferId = String(req.headers['x-clipshare-transfer-id'] || (req.body && req.body.transferId) || '').trim();
   const senderName = String((req.body && req.body.senderName) || 'Network Peer').trim();
   if (req.file) {
+    const targetId = String(req.headers['x-clipshare-target-id'] || '');
+    if (targetId && targetId !== DEVICE_ID) {
+      if (pairing.role !== 'admin' || !req.pairedDeviceId || !pairing.isTrusted(targetId) || targetId === req.pairedDeviceId) {
+        await fs.promises.unlink(req.file.path).catch(() => {});
+        return res.status(403).json({ status: 'failed', error: 'Invalid group destination' });
+      }
+      await relayGroupUpload(req.file.path, req.file.originalname, senderName, req.pairedDeviceId, false, targetId);
+      await fs.promises.unlink(req.file.path).catch(() => {});
+      return res.json({ status: 'saved', relayed: true });
+    }
     let saved;
     try {
       saved = await saveReceivedFile(req.file.path, req.file.originalname, downloadsDir, req.file.size,
@@ -1002,6 +1061,8 @@ app.post('/api/upload', checkDuplicateUploadTransfer, trackIncomingUploadProgres
         duration: 5000
       });
     }
+    if (req.pairedDeviceId) relayGroupUpload(saved.path, saved.name, senderName, req.pairedDeviceId, false)
+      .catch(error => console.warn(`[group] file relay failed: ${error.message}`));
     return res.json({ status: 'saved', file: saved.name, bytes: saved.size, sha256: saved.sha256 });
   }
   recordTransfer({
@@ -1023,6 +1084,16 @@ app.post('/api/upload', checkDuplicateUploadTransfer, trackIncomingUploadProgres
 // Endpoint for screenshot notifications
 app.post('/api/upload-screenshot', receiveSingleFile(uploadScreenshot), async (req, res) => {
   if (req.file) {
+    const targetId = String(req.headers['x-clipshare-target-id'] || '');
+    if (targetId && targetId !== DEVICE_ID) {
+      if (pairing.role !== 'admin' || !req.pairedDeviceId || !pairing.isTrusted(targetId) || targetId === req.pairedDeviceId) {
+        await fs.promises.unlink(req.file.path).catch(() => {});
+        return res.status(403).json({ status: 'failed', error: 'Invalid group destination' });
+      }
+      await relayGroupUpload(req.file.path, req.file.originalname, String(req.body?.senderName || 'Remote Device'), req.pairedDeviceId, true, targetId);
+      await fs.promises.unlink(req.file.path).catch(() => {});
+      return res.json({ status: 'saved', relayed: true });
+    }
     const id = Date.now().toString();
     const senderName = String((req.body && req.body.senderName) || 'Remote Device').trim();
     if (trustedSenders.has(senderName)) {
@@ -1046,6 +1117,8 @@ app.post('/api/upload-screenshot', receiveSingleFile(uploadScreenshot), async (r
           localPath: saved.path
         });
         console.log(`📸 Auto-saved trusted screenshot from ${senderName} to ${saved.path}`);
+        if (req.pairedDeviceId) relayGroupUpload(saved.path, saved.name, senderName, req.pairedDeviceId, true)
+          .catch(error => console.warn(`[group] screenshot relay failed: ${error.message}`));
         return res.json({ status: 'saved', id, file: saved.name, trusted: true, bytes: saved.size, sha256: saved.sha256 });
       } catch (error) {
         await fs.promises.unlink(req.file.path).catch(() => {});
@@ -1081,6 +1154,8 @@ app.post('/api/upload-screenshot', receiveSingleFile(uploadScreenshot), async (r
       resolveId: id
     });
 
+    if (req.pairedDeviceId) await relayGroupUpload(item.tempPath, item.originalName, senderName, req.pairedDeviceId, true)
+      .catch(error => console.warn(`[group] screenshot relay failed: ${error.message}`));
     return res.json({ status: 'pending', id });
   }
   res.status(400).json({ status: 'failed' });
@@ -1734,6 +1809,7 @@ app.get('/api/notch-state', (req, res) => {
 // The active notch is the WPF process started by ensureNotchReady().
 // Keep the main-window restore path for unexpected notch exits.
 let notchActive = false;
+let dashboardProc = null;
 
 function restoreMainWindow() {
   const script = `Add-Type -AssemblyName System.Windows.Forms
@@ -1745,17 +1821,24 @@ public class W {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 }
 "@
-$all = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
+$all = Get-Process ClipShareWindow -ErrorAction SilentlyContinue
 foreach ($p in $all) {
-  if ($p.MainWindowTitle -match 'ClipShare') {
+  if ($p -and $p.MainWindowHandle -ne 0) {
     [W]::ShowWindow($p.MainWindowHandle, 3) | Out-Null
     [W]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
   }
 }
+
 `;
   const tmpPath = path.join(os.tmpdir(), 'clipshare_restore_main.ps1');
   try { fs.writeFileSync(tmpPath, script, 'utf8'); } catch (e) {}
   exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000, windowsHide: true }, () => {});
+}
+
+function reopenDashboard() {
+  if (notchActive) notchActive = false;
+  if (dashboardProc && dashboardProc.exitCode === null) restoreMainWindow();
+  else launchNativeAppWindow();
 }
 
 let notchProc = null;
@@ -1828,6 +1911,7 @@ app.post('/api/window/minimize', async (req, res) => {
 app.post('/api/window/restore', (req, res) => {
   notchActive = false;
   res.json({ status: 'restored' });
+  setImmediate(reopenDashboard);
 });
 
 app.post('/api/app/quit', (req, res) => {
@@ -1851,6 +1935,7 @@ function shutdownClipShare() {
   if (clipboardMonitorRestart) clearTimeout(clipboardMonitorRestart);
   if (clipboardMonitor) clipboardMonitor.kill();
   try { if (notchProc) notchProc.kill(); } catch (e) {}
+  try { if (dashboardProc) dashboardProc.kill(); } catch (e) {}
   try { if (inputPs) inputPs.kill(); } catch (e) {}
   try { server.close(); } catch (e) {}
   try { udpInputServer.close(); } catch (e) {}
@@ -1979,6 +2064,14 @@ function clipboardFingerprint(text) {
 app.post('/api/clipboard', async (req, res) => {
   const { text, senderId, senderName } = req.body || {};
   if (!isLocalRequest(req) && senderId !== req.pairedDeviceId) return res.status(403).json({ error: 'Sender identity mismatch' });
+  const targetId = String(req.headers['x-clipshare-target-id'] || '');
+  if (targetId && targetId !== DEVICE_ID) {
+    const target = discoveredPeers.get(targetId);
+    if (pairing.role !== 'admin' || !req.pairedDeviceId || !pairing.isTrusted(targetId) ||
+        targetId === req.pairedDeviceId || !target) return res.status(403).json({ error: 'Invalid group destination' });
+    const sent = await sendToSinglePeer(target, text);
+    return res.status(sent ? 200 : 502).json({ status: sent ? 'received' : 'failed' });
+  }
   if (senderId && senderId === DEVICE_ID) {
     return res.json({ status: 'received', ignored: 'self', bytes: typeof text === 'string' ? Buffer.byteLength(text, 'utf8') : 0 });
   }
@@ -2430,15 +2523,22 @@ app.post('/api/recent-photos/clear', (req, res) => {
   } catch (error) { res.status(500).json({ error: error.message }); }
 });
 function launchNativeAppWindow() {
-  const edgePath = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+  if (dashboardProc && dashboardProc.exitCode === null) return restoreMainWindow();
+  const windowPath = path.join(appDir, 'ClipShareWindow.exe');
   const appUrl = `http://127.0.0.1:${PORT}`;
-  
-  if (fs.existsSync(edgePath)) {
-    const child = spawn(edgePath, ['--app=' + appUrl, '--window-size=820,680'], { detached: false, stdio: 'ignore' });
-
-  } else {
-    exec(`start ${appUrl}`);
-  }
+  if (!fs.existsSync(windowPath)) return reportStartupFailure('ClipShare desktop window is missing. Reinstall ClipShare.');
+  const child = spawn(windowPath, [appUrl], { detached: false, stdio: 'ignore' });
+  dashboardProc = child;
+  child.on('error', error => {
+    console.error(`[window] native launch failed: ${error.message}`);
+    reportStartupFailure(`ClipShare window could not start: ${error.message}`);
+  });
+  child.on('exit', code => {
+    if (dashboardProc !== child) return;
+    dashboardProc = null;
+    console.log(`[window] dashboard closed code=${code}`);
+    if (!notchActive && !shutdownStarted) shutdownClipShare();
+  });
 }
 
 // Persistent PowerShell process for low-latency mouse input (avoids spawning a process per event)
@@ -2673,14 +2773,14 @@ function handlePortInUse() {
   portConflictHandling = true;
   // If the occupied port belongs to ClipShare, reuse its window. Never kill
   // the process on this port: it may belong to another application.
-  const req = http.get({ hostname: '127.0.0.1', port: PORT, path: '/api/ping', timeout: 1200 }, (res) => {
+  const req = http.get({ hostname: '127.0.0.1', port: PORT,
+    path: NOTCH_ON_STARTUP ? '/api/ping' : '/api/ping?open=1', timeout: 1200 }, (res) => {
     let body = '';
     res.on('data', chunk => body += chunk);
     res.on('end', () => {
       let isClipShare = false;
       try { const ping = JSON.parse(body); isClipShare = res.statusCode === 200 && ping.status === 'ok' && Number(ping.port) === PORT; } catch (e) {}
-      if (isClipShare && !NOTCH_ON_STARTUP) launchNativeAppWindow();
-      else reportStartupFailure('Port 52520 is already in use by another application. Close it and start ClipShare again.');
+      if (!isClipShare) reportStartupFailure('Port 52520 is already in use by another application. Close it and start ClipShare again.');
       setTimeout(() => shutdownClipShare(), 200);
     });
   });

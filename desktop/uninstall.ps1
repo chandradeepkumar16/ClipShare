@@ -73,7 +73,7 @@ function Get-ClipShareProcesses {
         $exe = [string]$p.ExecutablePath
 
         $isMatch = $false
-        if ($name -ieq "ClipShare.exe") {
+        if ($name -ieq "ClipShare.exe" -or $name -ieq "ClipShareWindow.exe") {
             $isMatch = $true
         } elseif (($name -ieq "wscript.exe" -or $name -ieq "cscript.exe") -and $cmd -match "(ClipShare-Silent\.vbs|Run-Silent\.vbs)") {
             $isMatch = $true
