@@ -115,7 +115,9 @@ class DesktopEngine {
     private var serverEngine: io.ktor.server.engine.ApplicationEngine? = null
 
     fun startServer(onClipReceived: (String, String) -> Unit) {
-        serverEngine = embeddedServer(Netty, port = port, host = "0.0.0.0") {
+        // This legacy Compose client has no private-group pairing implementation.
+        // Keep its preview API local until it can authenticate the shared protocol.
+        serverEngine = embeddedServer(Netty, port = port, host = "127.0.0.1") {
             install(io.ktor.server.plugins.contentnegotiation.ContentNegotiation) {
                 json(Json { ignoreUnknownKeys = true })
             }
@@ -138,7 +140,6 @@ class DesktopEngine {
             }
         }.also { it.start(wait = false) }
 
-        startSubnetSweep()
     }
 
     fun stopServer() {
@@ -163,18 +164,7 @@ class DesktopEngine {
         } catch (e: Exception) {}
     }
 
-    fun startSubnetSweep() {
-        CoroutineScope(Dispatchers.IO).launch {
-            while (isActive) {
-                val prefix = getSubnetPrefix() ?: "192.168.1"
-                for (i in 1..254) {
-                    val ip = "$prefix.$i"
-                    probe(ip)
-                }
-                delay(6000)
-            }
-        }
-    }
+    fun startSubnetSweep() = Unit // LAN discovery is disabled for this unpaired prototype.
 
     private fun getSubnetPrefix(): String? {
         try {
@@ -220,24 +210,14 @@ class DesktopEngine {
     }
 
     fun sendToPeer(peer: DevicePeer, text: String, onDone: (Boolean) -> Unit) {
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val res: ClipboardResponse = httpClient.post("http://${peer.host}:${peer.port}/api/clipboard") {
-                    contentType(ContentType.Application.Json)
-                    setBody(ClipboardPayload(text, deviceId, deviceName))
-                }.body()
-                onDone(res.status == "received")
-            } catch (e: Exception) {
-                onDone(false)
-            }
-        }
+        onDone(false) // Never send unauthenticated clipboard text to LAN peers.
     }
 }
 
 fun main() = application {
     val engine = remember { DesktopEngine() }
     var textInput by remember { mutableStateOf("") }
-    var statusText by remember { mutableStateOf("ClipShare Desktop Ready") }
+    var statusText by remember { mutableStateOf("Local prototype: private-group network sync is unavailable") }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showUninstallConfirm by remember { mutableStateOf(false) }
     var alsoRemoveDownloads by remember { mutableStateOf(false) }
@@ -273,7 +253,7 @@ fun main() = application {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF22C55E)))
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text("ClipShare Desktop", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Color.White)
+                            Text("ClipShare Desktop Prototype", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Color.White)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("${engine.deviceName} • Port ${engine.port}", fontSize = 12.sp, color = Color(0xFF94A3B8))
@@ -298,7 +278,7 @@ fun main() = application {
                             OutlinedTextField(
                                 value = textInput,
                                 onValueChange = { textInput = it },
-                                placeholder = { Text("Type or paste text to send to devices...", color = Color(0xFF64748B)) },
+                                placeholder = { Text("Local text preview; network send requires the main ClipShare app", color = Color(0xFF64748B)) },
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = Color.Transparent,
                                     unfocusedBorderColor = Color.Transparent
@@ -326,7 +306,7 @@ fun main() = application {
                                         }
                                         statusText = "Sent to all ${engine.peers.size} devices!"
                                     },
-                                    enabled = textInput.isNotBlank() && engine.peers.isNotEmpty(),
+                                    enabled = false,
                                     shape = RoundedCornerShape(8.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6366F1))
                                 ) {
@@ -348,10 +328,7 @@ fun main() = application {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Connected Devices on Same Wi-Fi (${engine.peers.size})", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
-                        IconButton(onClick = { engine.startSubnetSweep() }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Scan", tint = Color(0xFF94A3B8))
-                        }
+                        Text("Network devices unavailable in this prototype", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -361,7 +338,7 @@ fun main() = application {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(44.dp), tint = Color(0xFF475569))
                                 Spacer(modifier = Modifier.height(10.dp))
-                                Text("Scanning local Wi-Fi for your phones & devices...", color = Color(0xFF94A3B8), fontSize = 14.sp)
+                                Text("Use the main ClipShare app to discover and pair trusted devices.", color = Color(0xFF94A3B8), fontSize = 14.sp)
                             }
                         }
                     } else {
@@ -400,7 +377,7 @@ fun main() = application {
                                                     statusText = if (ok) "Sent to ${peer.name}!" else "Failed sending"
                                                 }
                                             },
-                                            enabled = textInput.isNotBlank(),
+                                            enabled = false,
                                             shape = RoundedCornerShape(8.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4F46E5))
                                         ) {
