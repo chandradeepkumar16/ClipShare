@@ -5,6 +5,8 @@ param(
   [string]$GlyphHex = 'E794',
   [string]$ResolveUrl = '',
   [string]$ResolveId = '',
+  [string]$AcceptLabel = 'Save',
+  [string]$RejectLabel = 'Dismiss',
   [int]$Width = 400,
   [int]$Height = 96,
   [int]$DurationMs = 4000,
@@ -37,8 +39,8 @@ if ($ResolveUrl -ne '') {
           </Grid.RowDefinitions>
           <Border Grid.Row="0" Height="1" Background="#EDF1F7" Margin="0,0,0,12"/>
           <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button x:Name="DismissBtn" Content="Dismiss" Style="{StaticResource GhostBtn}"/>
-            <Button x:Name="SaveBtn" Content="Save" Style="{StaticResource PrimaryBtn}" Margin="8,0,0,0"/>
+            <Button x:Name="DismissBtn" Content="$RejectLabel" Style="{StaticResource GhostBtn}"/>
+            <Button x:Name="SaveBtn" Content="$AcceptLabel" Style="{StaticResource PrimaryBtn}" Margin="8,0,0,0"/>
           </StackPanel>
         </Grid>
 "@

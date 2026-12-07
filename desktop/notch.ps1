@@ -471,6 +471,9 @@ $xaml = @'
                 </StackPanel>
               </Border>
 
+              <Button x:Name="RemoteStopBtn" Style="{StaticResource HeaderCircleBtn}" Width="44" Visibility="Collapsed" Margin="0,0,5,0" ToolTip="Stop all remote control sessions">
+                <TextBlock Text="Stop" FontSize="8.5" FontWeight="Bold" Foreground="#FF6961"/>
+              </Button>
               <Button x:Name="PinBtn" Style="{StaticResource HeaderCircleBtn}" Margin="0,0,5,0" ToolTip="Keep notch open when pointer leaves">
                 <TextBlock x:Name="PinIconText" Text="Pin" FontSize="8.5" FontWeight="Bold"/>
               </Button>
@@ -952,6 +955,7 @@ $devicesTabBadgeText = $win.FindName("DevicesTabBadgeText")
 $headerActivityPill = $win.FindName("HeaderActivityPill")
 $headerActivityDot = $win.FindName("HeaderActivityDot")
 $headerActivityText = $win.FindName("HeaderActivityText")
+$remoteStopBtn = $win.FindName("RemoteStopBtn")
 $pinBtn = $win.FindName("PinBtn")
 $pinIconText = $win.FindName("PinIconText")
 $tuckBtn = $win.FindName("TuckBtn")
@@ -2091,6 +2095,33 @@ function Update-NotchFromServerState($state) {
             Apply-AlertUI $state.latestActivity
         }
     }
+
+    $remoteActive = @($state.remoteSession.active | Where-Object { $_ })
+    $remotePending = @($state.remoteSession.pending | Where-Object { $_ })
+    if ($remoteActive.Count -gt 0) {
+        $collapsedStatusDot.Fill = Get-Brush "#FF453A"
+        $collapsedLeftLabel.Text = "REMOTE ACTIVE"
+        $collapsedHeader.ToolTip = "Remote control is active. Expand the notch to stop it."
+        $headerActivityDot.Fill = Get-Brush "#FF453A"
+        $headerActivityText.Text = "Remote control active"
+        $headerActivityPill.Visibility = [System.Windows.Visibility]::Visible
+        $remoteStopBtn.Visibility = [System.Windows.Visibility]::Visible
+        $script:remoteIndicatorShown = $true
+    } elseif ($remotePending.Count -gt 0) {
+        $collapsedStatusDot.Fill = Get-Brush "#FF9F0A"
+        $collapsedLeftLabel.Text = "APPROVAL NEEDED"
+        $collapsedHeader.ToolTip = "A trusted device requests remote control approval."
+        $headerActivityDot.Fill = Get-Brush "#FF9F0A"
+        $headerActivityText.Text = "Remote approval needed"
+        $headerActivityPill.Visibility = [System.Windows.Visibility]::Visible
+        $remoteStopBtn.Visibility = [System.Windows.Visibility]::Collapsed
+        $script:remoteIndicatorShown = $true
+    } elseif ($script:remoteIndicatorShown) {
+        $remoteStopBtn.Visibility = [System.Windows.Visibility]::Collapsed
+        $headerActivityPill.Visibility = [System.Windows.Visibility]::Collapsed
+        $collapsedHeader.ToolTip = "Hover or click to open ClipShare Notch"
+        $script:remoteIndicatorShown = $false
+    }
 }
 
 $script:stateWebClient = New-Object System.Net.WebClient
@@ -2336,6 +2367,7 @@ function Invoke-UninstallClipShare {
 }
 
 $dashboardBtn.Add_Click({ Restore-Dashboard })
+$remoteStopBtn.Add_Click({ Invoke-ApiPostAsync "/api/remote/session/revoke" @{} })
 $quitBtn.Add_Click({ Invoke-QuitClipShare })
 
 # Incoming Screenshot Actions

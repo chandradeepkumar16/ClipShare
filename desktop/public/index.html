@@ -261,6 +261,13 @@
         <div class="guide-pill" onclick="openRemotePrompt()"><span class="icon">🖥️</span> Remote Control Active</div>
       </div>
 
+      <div id="remoteSessionBanner" class="desktop-only" style="display:none;align-items:center;gap:10px;padding:10px 20px;background:rgba(255,69,58,0.14);border-bottom:1px solid rgba(255,69,58,0.34);font-size:12px;">
+        <span id="remoteSessionText" style="flex:1;color:#fff;font-weight:600;"></span>
+        <button id="remoteAllow" class="btn btn-primary" style="display:none;">Allow 5 min</button>
+        <button id="remoteDecline" class="btn btn-ghost" style="display:none;">Decline</button>
+        <button id="remoteStop" class="btn btn-ghost" style="display:none;color:#ff6961;">Stop control</button>
+      </div>
+
       <!-- Live Media Island Controller (Apple Music / YouTube / Windows Now Playing) -->
       <div id="mediaIslandCard" style="display:none;padding:12px 20px;border-bottom:1px solid rgba(255,255,255,0.06);background:linear-gradient(90deg, rgba(10,132,255,0.12), rgba(0,0,0,0.3));align-items:center;justify-content:space-between;gap:14px;">
         <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1;">
@@ -995,6 +1002,35 @@
       setTimeout(() => { t.style.display = "none"; }, 2500);
     }
 
+    let pendingRemoteRequest = null;
+    async function remoteSessionAction(path, body) {
+      const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!response.ok) showToast("Remote control action failed");
+      await refreshRemoteSession();
+    }
+    document.getElementById("remoteAllow").onclick = () => pendingRemoteRequest && remoteSessionAction("/api/remote/session/decide", { id: pendingRemoteRequest.id, accept: true });
+    document.getElementById("remoteDecline").onclick = () => pendingRemoteRequest && remoteSessionAction("/api/remote/session/decide", { id: pendingRemoteRequest.id, accept: false });
+    document.getElementById("remoteStop").onclick = () => remoteSessionAction("/api/remote/session/revoke", {});
+    async function refreshRemoteSession() {
+      try {
+        const state = await fetch("/api/remote/session", { cache: "no-store" }).then(response => response.json());
+        const active = state.active || [];
+        const pending = state.pending || [];
+        pendingRemoteRequest = pending[0] || null;
+        const banner = document.getElementById("remoteSessionBanner");
+        const signature = JSON.stringify([active.map(item => item.peerId), pending.map(item => item.id)]);
+        if (banner.dataset.signature === signature) return;
+        banner.dataset.signature = signature;
+        banner.style.display = active.length || pending.length ? "flex" : "none";
+        document.getElementById("remoteSessionText").textContent = active.length
+          ? `Remote control active: ${active.map(item => item.name).join(", ")}`
+          : pendingRemoteRequest ? `${pendingRemoteRequest.name} requests screen and input access` : "";
+        document.getElementById("remoteAllow").style.display = !active.length && pendingRemoteRequest ? "inline-flex" : "none";
+        document.getElementById("remoteDecline").style.display = !active.length && pendingRemoteRequest ? "inline-flex" : "none";
+        document.getElementById("remoteStop").style.display = active.length ? "inline-flex" : "none";
+      } catch (error) { console.warn("Remote control state failed", error); }
+    }
+
     async function loadStatus() {
       try {
         const ping = await fetch("/api/ping").then(r => r.json());
@@ -1121,9 +1157,11 @@
     checkPendingScreenshots();
     loadClipboardHistory();
     loadStatus();
+    refreshRemoteSession();
     checkMediaStatus();
     setInterval(checkPendingScreenshots, 1500);
     setInterval(loadStatus, 3000);
+    setInterval(refreshRemoteSession, 2000);
     setInterval(checkMediaStatus, 2000);
     updateCounts();
     setInterval(refreshActiveTab, 2500);

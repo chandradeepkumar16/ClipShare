@@ -35,6 +35,7 @@ const { HistoryStore } = require('./history-store');
 const { PhotoDismissals } = require('./photo-dismissals');
 const { parseScreenMetrics } = require('./screen-info');
 const { safeFileName, saveReceivedFile } = require('./received-file');
+const { RemoteSessions } = require('./remote-sessions');
 
 const PORT = 52520;
 
@@ -55,6 +56,14 @@ try {
 const DEVICE_NAME = os.hostname() + " (PC)";
 const OS_TYPE = 'windows';
 const pairing = new PairingManager(path.join(os.homedir(), '.clipshare_pairing.json'), DEVICE_ID, DEVICE_NAME, PORT);
+const remoteSessions = new RemoteSessions({ onRequest: pending => {
+  console.log(`[remote] approval requested peer=${pending.peerId}`);
+  showNativeToast({ label: 'REMOTE CONTROL REQUEST', title: pending.name,
+    body: 'Allow this trusted device to view and control this PC for five minutes?', glyph: 'E7F4',
+    width: 440, height: 220, duration: 60000,
+    resolveUrl: `http://127.0.0.1:${PORT}/api/remote/session/decide`, resolveId: pending.id,
+    acceptLabel: 'Allow 5 min', rejectLabel: 'Decline' });
+} });
 
 // Deduplicate strictly by IP Address to prevent ghost devices
 const discoveredPeers = new Map();
@@ -204,6 +213,7 @@ const LOCAL_PAIR_ROUTES = new Set(['/api/pair/state', '/api/pair/admin', '/api/p
 const REMOTE_ROUTES = new Set(['/api/devices', '/api/ring', '/api/clipboard', '/api/upload',
   '/api/upload-screenshot', '/api/media', '/api/media/control', '/api/screen-frame',
   '/api/screen-info', '/api/input', '/api/pc-clipboard', '/api/pair/revoke']);
+const REMOTE_CONTROL_ROUTES = new Set(['/api/screen-frame', '/api/screen-info', '/api/input']);
 app.use('/api', (req, res, next) => {
   const route = req.originalUrl.split('?')[0];
   if (req.method === 'GET' && route === '/api/ping') return next();
@@ -214,7 +224,24 @@ app.use('/api', (req, res, next) => {
   if (!REMOTE_ROUTES.has(route)) return res.status(403).json({ error: 'Local app action only' });
   if (!pairing.verify(req.headers, req.method, route)) return res.status(403).json({ error: 'Device is not paired or request proof is invalid' });
   req.pairedDeviceId = String(req.headers['x-clipshare-id']);
+  if (REMOTE_CONTROL_ROUTES.has(route)) {
+    const peer = discoveredPeers.get(req.pairedDeviceId);
+    const consent = remoteSessions.request(req.pairedDeviceId, peer?.name || req.pairedDeviceId);
+    if (!consent.allowed) return res.status(403).json({ error: consent.denied ? 'remote_control_denied' : 'remote_control_approval_required' });
+  }
   next();
+});
+
+app.get('/api/remote/session', (req, res) => res.json(remoteSessions.snapshot()));
+app.post('/api/remote/session/decide', (req, res) => {
+  const decision = remoteSessions.decide(String(req.body?.id || ''), req.body?.accept === true);
+  if (!decision) return res.status(404).json({ error: 'Request expired or unavailable' });
+  console.log(`[remote] ${decision.accepted ? 'approved' : 'declined'} peer=${decision.peerId}`);
+  res.json({ status: decision.accepted ? 'approved' : 'declined' });
+});
+app.post('/api/remote/session/revoke', (req, res) => {
+  remoteSessions.revoke(String(req.body?.peerId || ''));
+  res.json({ status: 'revoked' });
 });
 
 app.get('/api/pair/state', (req, res) => res.json(pairing.snapshot()));
@@ -258,6 +285,7 @@ app.post('/api/pair/revoke', async (req, res) => {
     const id = isLocalRequest(req) ? String(req.body && req.body.peerId) : req.pairedDeviceId;
     if (isLocalRequest(req)) await pairing.revoke(id);
     else pairing.receiveRevoke(id);
+    remoteSessions.revoke(id);
     res.json({ status: 'revoked' });
   } catch (error) { res.status(400).json({ error: error.message }); }
 });
@@ -319,6 +347,8 @@ function showNativeToast(opts) {
     if (opts.resolveUrl) {
       args.push('-ResolveUrl', String(opts.resolveUrl));
       args.push('-ResolveId', String(opts.resolveId || ''));
+      if (opts.acceptLabel) args.push('-AcceptLabel', String(opts.acceptLabel));
+      if (opts.rejectLabel) args.push('-RejectLabel', String(opts.rejectLabel));
     }
     currentToast = spawn('powershell', args, {
       windowsHide: true,
@@ -1591,6 +1621,7 @@ app.get('/api/notch-state', (req, res) => {
     deviceName: DEVICE_NAME,
     port: PORT,
     notchActive,
+    remoteSession: remoteSessions.snapshot(),
     downloadsDir,
     peers: deduplicatedPeerList(),
     clipboard: clipPreview,
@@ -2430,10 +2461,12 @@ initInputPs();
 const udpInputServer = dgram.createSocket('udp4');
 udpInputServer.on('message', (msg) => {
   try {
-    const text = pairing.verifyUDP(msg.toString('utf8'));
-    if (text) {
-      sendInputCmd(text);
-    }
+    const packet = msg.toString('utf8');
+    const text = pairing.verifyUDP(packet);
+    if (!text) return;
+    const peerId = packet.split('|', 3)[1];
+    if (!remoteSessions.request(peerId, discoveredPeers.get(peerId)?.name || peerId).allowed) return;
+    sendInputCmd(text);
   } catch (e) {}
 });
 udpInputServer.on('error', (err) => {
