@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -62,6 +63,10 @@
             android:theme="@android:style/Theme.Material.Light.NoActionBar"
             android:screenOrientation="landscape"
             android:exported="false" />
+
+        <activity android:name=".PhoneShareActivity" android:exported="false" />
+        <service android:name=".PhoneShareService"
+            android:foregroundServiceType="mediaProjection" android:exported="false" />
 
         <service
             android:name=".ClipSyncService"

@@ -335,7 +335,7 @@ class ScreenMirrorActivity : Activity() {
                     }
                     conn.disconnect()
                 } catch (_: Exception) {}
-                delay(80)
+                delay(16)
             }
         }
     }

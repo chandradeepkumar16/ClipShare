@@ -208,10 +208,12 @@
   /* Content Grid */
   .island-body { padding: 14px 20px 42px; overflow: hidden; flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); align-content: start; gap: 10px; }
   .island-body.list-view { display: flex; flex-direction: column; gap: 8px; }
-  .island-body.devices-view { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); align-content: start; gap: 8px; padding: 12px 20px 18px; }
+  .island-body.devices-view { display: flex; flex-direction: column; align-content: start; gap: 8px; padding: 12px 20px 56px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #555862 transparent; }
+  .island-body.devices-view > * { flex-shrink: 0; }
   .devices-view .device-controls { grid-column: 1 / -1; }
-  .devices-view .device-card { min-width: 0; flex-wrap: wrap; gap: 8px; }
-  .devices-view .device-card-actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+  .devices-view .device-card { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .devices-view .device-card-main { flex: 1 1 220px; min-width: 0; }
+  .devices-view .device-card-actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; align-items: center; }
   .content-pager { display: flex; visibility: hidden; align-items: center; justify-content: center; gap: 12px; padding: 4px 12px 12px; color: #a1a1a6; font-size: 12px; }
   .content-pager button { background: rgba(255,255,255,0.08); color: #fff; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
 
@@ -351,6 +353,14 @@
   </div>
 
   <!-- Photo preview dialog -->
+  <div id="phoneMirrorViewer" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.94);z-index:2100;align-items:center;justify-content:center;flex-direction:column;gap:12px;">
+    <div style="width:min(96vw,900px);display:flex;justify-content:space-between;align-items:center;gap:12px;">
+      <div><strong id="phoneMirrorTitle">Phone screen</strong><span id="phoneMirrorFps" style="color:#86868b;font-size:12px;margin-left:10px"></span></div>
+      <button class="btn btn-ghost" onclick="closePhoneMirror()">Close viewer</button>
+    </div>
+    <img id="phoneMirrorFrame" alt="Shared phone screen" style="display:none;max-width:96vw;max-height:82vh;object-fit:contain;border-radius:14px;" />
+    <div id="phoneMirrorMessage" style="color:#aaa;">Waiting for your phone to start sharing…</div>
+  </div>
   <div id="photoPreview" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.88);z-index:2000;align-items:center;justify-content:center;flex-direction:column;">
     <img id="photoPreviewImg" style="max-width:88vw;max-height:75vh;border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,0.8);" />
     <div style="margin-top:16px;display:flex;gap:10px;">
@@ -416,39 +426,8 @@
       for (const item of items) item.style.display = "";
       if (!items.length) { contentPager.style.visibility = "hidden"; return; }
       if (pagedBody.classList.contains("devices-view")) {
-        const cards = items.filter(item => item.classList.contains("device-card"));
-        if (cards.length <= 2) { contentPage = 0; contentPager.style.visibility = "hidden"; return; }
-        const bottom = pagedBody.getBoundingClientRect().bottom - 18;
-        const rows = [];
-        for (const [index, card] of cards.entries()) {
-          const rect = card.getBoundingClientRect();
-          const last = rows[rows.length - 1];
-          if (last && Math.abs(last.top - rect.top) < 2) { last.end = index + 1; last.height = Math.max(last.height, rect.height); }
-          else rows.push({ top: rect.top, end: index + 1, start: index, height: rect.height });
-        }
-        const ranges = [];
-        const rowGap = parseFloat(getComputedStyle(pagedBody).rowGap) || 0;
-        const capacity = Math.max(rows[0].height, bottom - rows[0].top);
-        let start = 0;
-        let used = 0;
-        for (const row of rows) {
-          const next = used ? used + rowGap + row.height : row.height;
-          if (used && next > capacity) {
-            ranges.push([start, row.start]);
-            start = row.start;
-            used = row.height;
-          } else {
-            used = next;
-          }
-        }
-        ranges.push([start, cards.length]);
-        contentPage = Math.min(contentPage, ranges.length - 1);
-        const [first, last] = ranges[contentPage];
-        cards.forEach((card, index) => { card.style.display = index >= first && index < last ? "" : "none"; });
-        contentPager.style.visibility = ranges.length > 1 ? "visible" : "hidden";
-        document.getElementById("pageNumber").textContent = `${contentPage + 1} / ${ranges.length}`;
-        document.getElementById("pagePrevious").disabled = contentPage === 0;
-        document.getElementById("pageNext").disabled = contentPage >= ranges.length - 1;
+        contentPage = 0;
+        contentPager.style.visibility = "hidden";
         return;
       }
       const style = getComputedStyle(pagedBody);
@@ -737,6 +716,21 @@
         scanButton.onclick = () => scanForDevices(scanButton);
         toolbar.append(ipInput, addButton, scanButton);
         body.appendChild(toolbar);
+        const mirrorPanel = document.createElement("div");
+        mirrorPanel.className = "device-row device-controls";
+        mirrorPanel.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-color:rgba(10,132,255,.24);";
+        const mirrorInfo = document.createElement("div");
+        mirrorInfo.innerHTML = "<strong style='color:#fff'>Screen mirroring</strong><div style='color:#86868b;font-size:12px;margin-top:4px'>View a trusted phone here, or tap View PC on Android to show this screen on your phone.</div>";
+        mirrorPanel.appendChild(mirrorInfo);
+        const firstPhone = list.find(d => d.trusted && (d.os || "").toLowerCase() === "android");
+        if (firstPhone) {
+          const viewButton = document.createElement("button");
+          viewButton.className = "btn btn-primary";
+          viewButton.textContent = "View phone screen";
+          viewButton.onclick = () => openPhoneMirror(firstPhone);
+          mirrorPanel.appendChild(viewButton);
+        }
+        body.appendChild(mirrorPanel);
         if (!Array.isArray(list) || list.length === 0) {
           const e = document.createElement("div");
           e.className = "island-empty";
@@ -747,10 +741,9 @@
         list.forEach(d => {
           const row = document.createElement("div");
           row.className = "device-row device-card";
-          row.innerHTML = "<div><div style='font-weight:600;color:#fff;font-size:13px;'>" + escapeHtml(d.name || d.id) + "</div><div style='font-size:11px;color:#86868b;margin-top:2px;'>" + escapeHtml(d.os || "device") + " • " + escapeHtml(d.address) + (d.port && Number(d.port) !== 52520 ? ":" + escapeHtml(d.port) : "") + "</div></div>";
+          row.innerHTML = "<div class='device-card-main'><div style='font-weight:600;color:#fff;font-size:13px;'>" + escapeHtml(d.name || d.id) + "</div><div style='font-size:11px;color:#86868b;margin-top:2px;'>" + escapeHtml(d.os || "device") + " • " + escapeHtml(d.address) + (d.port && Number(d.port) !== 52520 ? ":" + escapeHtml(d.port) : "") + "</div></div>";
           const actions = document.createElement("div");
           actions.className = "device-card-actions";
-          actions.style.cssText = "display:flex;gap:6px;align-items:center;";
           if (!d.trusted) {
             const invite = document.createElement("button");
             invite.className = "btn btn-ghost";
@@ -802,6 +795,15 @@
             input.click();
           };
           actions.appendChild(sendFileBtn);
+
+          if ((d.os || "").toLowerCase() === "android") {
+            const mirror = document.createElement("button");
+            mirror.className = "btn btn-ghost";
+            mirror.textContent = "View phone screen";
+            mirror.title = "Ask this trusted phone to tap Mirror and approve Android screen sharing";
+            mirror.onclick = () => openPhoneMirror(d);
+            actions.appendChild(mirror);
+          }
 
           const btn = document.createElement("button");
           btn.className = "btn btn-primary";
@@ -882,6 +884,41 @@
 
     let currentPhotoId = null;
     function openPhotoPreview(id, name) { currentPhotoId = id; document.getElementById("photoPreviewImg").src = "/api/recent-photos/" + id + "/preview?session=" + encodeURIComponent(localSessionToken); document.getElementById("photoPreview").style.display = "flex"; }
+    let phoneMirrorOpen = false;
+    let phoneMirrorPeerId = null;
+    let phoneMirrorPollGeneration = 0;
+    function openPhoneMirror(peer) {
+      closePhoneMirror();
+      phoneMirrorPeerId = peer.id;
+      phoneMirrorOpen = true;
+      document.getElementById("phoneMirrorTitle").textContent = (peer.name || "Phone") + " screen";
+      document.getElementById("phoneMirrorViewer").style.display = "flex";
+      document.getElementById("phoneMirrorFrame").src = "/api/phone-mirror/stream?session=" + encodeURIComponent(localSessionToken);
+      pollPhoneMirror(++phoneMirrorPollGeneration);
+    }
+    function closePhoneMirror() {
+      phoneMirrorOpen = false;
+      phoneMirrorPollGeneration++;
+      document.getElementById("phoneMirrorViewer").style.display = "none";
+      const image = document.getElementById("phoneMirrorFrame");
+      image.style.display = "none";
+      image.removeAttribute("src");
+    }
+    async function pollPhoneMirror(generation) {
+      while (phoneMirrorOpen && generation === phoneMirrorPollGeneration) {
+        try {
+          const statusResponse = await fetch("/api/phone-mirror/status", { cache: "no-store" });
+          const status = await statusResponse.json();
+          const available = status.active && status.peerId === phoneMirrorPeerId;
+          document.getElementById("phoneMirrorFps").textContent = available ? (status.fps || 0) + " fps" : "";
+          document.getElementById("phoneMirrorMessage").textContent = available ? "" : "On your phone, tap Share phone and approve screen sharing.";
+          document.getElementById("phoneMirrorFrame").style.display = available ? "block" : "none";
+        } catch (error) {
+          document.getElementById("phoneMirrorMessage").textContent = "Waiting for the phone connection…";
+        }
+        await new Promise(resolve => setTimeout(resolve, 350));
+      }
+    }
     function closePhotoPreview() { document.getElementById("photoPreview").style.display = "none"; currentPhotoId = null; }
     async function savePhoto() {
       if (!currentPhotoId) return;

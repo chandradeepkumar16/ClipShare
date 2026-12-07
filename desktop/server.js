@@ -217,6 +217,7 @@ process.on('unhandledRejection', (reason) => {
 const Bonjour = require('bonjour-service');
 const bonjour = new Bonjour();
 app.use(express.json({ limit: '10mb' }));
+app.use('/api/phone-mirror/frame', express.raw({ type: 'image/jpeg', limit: '1mb' }));
 
 function isLocalRequest(req) {
   return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
@@ -225,7 +226,8 @@ const LOCAL_PAIR_ROUTES = new Set(['/api/pair/state', '/api/pair/admin', '/api/p
   '/api/pair/respond', '/api/pair/confirm']);
 const REMOTE_ROUTES = new Set(['/api/devices', '/api/ring', '/api/clipboard', '/api/upload',
   '/api/upload-screenshot', '/api/media', '/api/media/control', '/api/screen-frame',
-  '/api/screen-info', '/api/input', '/api/pc-clipboard', '/api/pair/revoke']);
+  '/api/screen-info', '/api/input', '/api/pc-clipboard', '/api/pair/revoke',
+  '/api/phone-mirror/frame', '/api/phone-mirror/stop']);
 const REMOTE_CONTROL_ROUTES = new Set(['/api/screen-frame', '/api/screen-info', '/api/input']);
 app.use('/api', (req, res, next) => {
   const route = req.originalUrl.split('?')[0];
@@ -234,7 +236,7 @@ app.use('/api', (req, res, next) => {
   if (req.method === 'POST' && route === '/api/pair/finalize') return next();
   if (isLocalRequest(req)) {
     if (validToken(req.headers['x-clipshare-session'], LOCAL_SESSION_TOKEN) ||
-      (req.method === 'GET' && route.endsWith('/preview') && validToken(req.query.session, LOCAL_SESSION_TOKEN))) return next();
+      (req.method === 'GET' && (route.endsWith('/preview') || route === '/api/phone-mirror/stream') && validToken(req.query.session, LOCAL_SESSION_TOKEN))) return next();
     if (EXTENSION_ROUTES.has(route) && req.headers['x-clipshare-extension'] === '1') return next();
     if (route === '/api/clipboard-history/events' && req.method === 'GET') return next();
     return res.status(403).json({ error: 'Local session token required' });
@@ -661,6 +663,65 @@ app.post('/api/ring-device', (req, res) => {
 });
 
 // Real-time screen capture for phone remote view
+// Only one trusted phone stream is displayed at a time. Frames are kept in memory and
+// expire quickly; no screen content is written to disk.
+let phoneMirror = { peerId: null, frame: null, updatedAt: 0 };
+const phoneMirrorFrameTimes = [];
+const phoneMirrorClients = new Set();
+function writePhoneMirrorFrame(client, frame) {
+  if (client.destroyed || client.writableNeedDrain) return;
+  client.write(`--clipshare-frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`);
+  client.write(frame);
+  client.write('\r\n');
+}
+app.post('/api/phone-mirror/frame', (req, res) => {
+  if (isLocalRequest(req)) return res.status(403).json({ error: 'A paired phone is required' });
+  if (!Buffer.isBuffer(req.body) || req.body.length < 4 || req.body.length > 1024 * 1024 ||
+      req.body[0] !== 0xff || req.body[1] !== 0xd8) return res.status(400).json({ error: 'JPEG frame required' });
+  if (phoneMirror.peerId && phoneMirror.peerId !== req.pairedDeviceId && Date.now() - phoneMirror.updatedAt < 4000)
+    return res.status(409).json({ error: 'Another phone is sharing its screen' });
+  phoneMirror = { peerId: req.pairedDeviceId, frame: req.body, updatedAt: Date.now() };
+  phoneMirrorFrameTimes.push(phoneMirror.updatedAt);
+  while (phoneMirrorFrameTimes.length && phoneMirrorFrameTimes[0] < phoneMirror.updatedAt - 1000)
+    phoneMirrorFrameTimes.shift();
+  for (const client of phoneMirrorClients) writePhoneMirrorFrame(client, req.body);
+  res.json({ status: 'ok' });
+});
+app.post('/api/phone-mirror/stop', (req, res) => {
+  if (!isLocalRequest(req) && phoneMirror.peerId === req.pairedDeviceId)
+    phoneMirror = { peerId: null, frame: null, updatedAt: 0 };
+  if (!phoneMirror.peerId) phoneMirrorFrameTimes.length = 0;
+  res.json({ status: 'ok' });
+});
+app.get('/api/phone-mirror/status', (req, res) => {
+  if (!isLocalRequest(req)) return res.status(403).end();
+  const active = !!phoneMirror.frame && Date.now() - phoneMirror.updatedAt < 4000 && pairing.isTrusted(phoneMirror.peerId);
+  res.json({ active, peerId: active ? phoneMirror.peerId : null,
+    updatedAt: active ? phoneMirror.updatedAt : null,
+    fps: active ? phoneMirrorFrameTimes.filter(time => time >= Date.now() - 1000).length : 0 });
+});
+app.get('/api/phone-mirror/stream', (req, res) => {
+  if (!isLocalRequest(req)) return res.status(403).end();
+  res.writeHead(200, {
+    'Content-Type': 'multipart/x-mixed-replace; boundary=clipshare-frame',
+    'Cache-Control': 'no-store, no-transform',
+    'Connection': 'keep-alive',
+    'X-Content-Type-Options': 'nosniff'
+  });
+  phoneMirrorClients.add(res);
+  if (phoneMirror.frame && Date.now() - phoneMirror.updatedAt < 4000 && pairing.isTrusted(phoneMirror.peerId))
+    writePhoneMirrorFrame(res, phoneMirror.frame);
+  req.on('close', () => phoneMirrorClients.delete(res));
+});
+app.get('/api/phone-mirror/frame', (req, res) => {
+  if (!isLocalRequest(req)) return res.status(403).end();
+  if (!phoneMirror.frame || Date.now() - phoneMirror.updatedAt >= 4000 || !pairing.isTrusted(phoneMirror.peerId))
+    return res.status(404).end();
+  res.setHeader('Content-Type', 'image/jpeg');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-ClipShare-Frame', String(phoneMirror.updatedAt));
+  res.end(phoneMirror.frame);
+});
 let lastScreenJpeg = null;
 let screenCaptureBusy = false;
 let lastCaptureTime = 0;
@@ -679,7 +740,7 @@ async function updateScreenFrame() {
 }
 
 app.get('/api/screen-frame', async (req, res) => {
-  if (!lastScreenJpeg || (Date.now() - lastCaptureTime > 600)) {
+  if (!lastScreenJpeg || (Date.now() - lastCaptureTime > 16)) {
     await updateScreenFrame();
   }
   if (lastScreenJpeg) {

@@ -21,6 +21,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -210,6 +212,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onOpenTouchpad = { openTouchpad() },
                         onOpenMirror = { openScreenMirror() },
+                        onSharePhoneScreen = { peer -> openPhoneShare(peer) },
                         onMediaControl = { act -> controlMedia(act) },
                         onOpenHistoryFile = { record -> openHistoryFile(record) },
                         onDeleteHistoryFile = { record -> FileHistoryStore.getInstance(this@MainActivity).removeRecord(record.id) }
@@ -285,6 +288,19 @@ class MainActivity : ComponentActivity() {
         } else {
             Toast.makeText(this, "No device connected", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun openPhoneShare(peer: DevicePeer) {
+        if (!PairingManager.isTrusted(peer.id)) {
+            Toast.makeText(this, "Trust this device first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        startActivity(Intent(this, PhoneShareActivity::class.java).apply {
+            putExtra("peerId", peer.id)
+            putExtra("peerName", peer.name)
+            putExtra("peerHost", peer.host)
+            putExtra("peerPort", peer.port)
+        })
     }
 
     private fun sendFile(peer: DevicePeer, uri: Uri) {
@@ -402,6 +418,7 @@ fun ModernClipScreen(
     onReadClipboard: () -> String,
     onOpenTouchpad: () -> Unit,
     onOpenMirror: () -> Unit,
+    onSharePhoneScreen: (DevicePeer) -> Unit,
     onMediaControl: (String) -> Unit,
     onOpenHistoryFile: (FileTransferRecord) -> Unit,
     onDeleteHistoryFile: (FileTransferRecord) -> Unit
@@ -507,6 +524,7 @@ fun ModernClipScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             // Live Media Island Card (ONLY when audio/video is actively playing or paused)
@@ -644,6 +662,35 @@ fun ModernClipScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
+            val trustedWindows = peers.firstOrNull { peer ->
+                peer.os.equals("windows", true) && pairing.peers.any { it.id == peer.id }
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xFF14141C))
+                    .border(1.dp, Color(0x330A84FF), RoundedCornerShape(18.dp))
+                    .padding(14.dp)
+            ) {
+                Text("Screen mirroring", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Text("Choose which screen to show", color = Color(0xFF86868B), fontSize = 12.sp)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = onOpenMirror, enabled = trustedWindows != null,
+                        modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) {
+                        Text("View PC", fontSize = 12.sp, maxLines = 1)
+                    }
+                    Button(onClick = { trustedWindows?.let(onSharePhoneScreen) }, enabled = trustedWindows != null,
+                        modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF))) {
+                        Text("Share phone", fontSize = 12.sp, maxLines = 1)
+                    }
+                }
+                if (trustedWindows == null) Text("Connect a trusted Windows PC to mirror screens.",
+                    color = Color(0xFF86868B), fontSize = 11.sp)
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
             Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
                 .background(Color(0xFF14141C)).padding(12.dp)) {
                 Text(when (pairing.role) {
@@ -700,15 +747,8 @@ fun ModernClipScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 16.dp)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (peers.isEmpty()) {
-                    item {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -721,9 +761,8 @@ fun ModernClipScreen(
                                 Text("Looking for devices on your Wi-Fi...", color = Color(0xFF636366), fontSize = 13.sp)
                             }
                         }
-                    }
                 } else {
-                    items(peers, key = { it.id }) { peer ->
+                    peers.forEach { peer ->
                         AnimatedVisibility(visible = true, enter = fadeIn() + slideInVertically()) {
                             DeviceTile(
                                 peer = peer,
@@ -735,14 +774,14 @@ fun ModernClipScreen(
                                 onSendFile = {
                                     selectedPeerForFile = peer
                                     filePicker.launch("*/*")
-                                }
+                                },
+                                onSharePhoneScreen = { onSharePhoneScreen(peer) }
                             )
                         }
                     }
                 }
 
                 if (fileHistory.isNotEmpty()) {
-                    item {
                         Spacer(modifier = Modifier.height(12.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -758,9 +797,7 @@ fun ModernClipScreen(
                             )
                         }
                         Spacer(modifier = Modifier.height(4.dp))
-                    }
-
-                    items(fileHistory, key = { it.id }) { record ->
+                    fileHistory.forEach { record ->
                         FileHistoryTile(
                             record = record,
                             onOpen = { onOpenHistoryFile(record) },
@@ -769,14 +806,16 @@ fun ModernClipScreen(
                     }
                 }
             }
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }
 
 @Composable
 fun DeviceTile(peer: DevicePeer, trusted: Boolean, canInvite: Boolean, onInvite: () -> Unit,
-               onRevoke: () -> Unit, onSend: () -> Unit, onSendFile: () -> Unit) {
-    Box(
+               onRevoke: () -> Unit, onSend: () -> Unit, onSendFile: () -> Unit,
+               onSharePhoneScreen: () -> Unit) {
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
@@ -810,30 +849,37 @@ fun DeviceTile(peer: DevicePeer, trusted: Boolean, canInvite: Boolean, onInvite:
             Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(peer.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color.White)
+                Text(peer.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color.White, maxLines = 1)
                 Text(
                     if (peer.port == 52520) "${peer.os.uppercase()} • ${peer.host}" else "${peer.os.uppercase()} • ${peer.host}:${peer.port}",
                     fontSize = 11.5.sp,
-                    color = Color(0xFF86868B)
+                    color = Color(0xFF86868B), maxLines = 1
                 )
             }
-
-            if (trusted) IconButton(onClick = onSendFile, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Default.AttachFile, contentDescription = "Send File", tint = Color(0xFFA1A1A6), modifier = Modifier.size(18.dp))
-            }
-
-            Spacer(modifier = Modifier.width(4.dp))
-
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
             Button(
                 onClick = if (trusted) onSend else onInvite,
                 enabled = trusted || canInvite,
+                modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(999.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF)),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
             ) {
                 Text(if (trusted) "Send" else if (canInvite) "Invite" else "Unpaired", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
-            if (trusted) TextButton(onClick = onRevoke) { Text("Remove") }
+            if (trusted && peer.os.equals("windows", true)) Button(
+                onClick = onSharePhoneScreen, modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF252A38)),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+            ) { Text("Share screen", fontSize = 12.sp, maxLines = 1) }
+        }
+        if (trusted) Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onSendFile) { Text("Send file", fontSize = 12.sp) }
+            TextButton(onClick = onRevoke) { Text("Remove", fontSize = 12.sp) }
         }
     }
 }

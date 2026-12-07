@@ -1,0 +1,105 @@
+package com.clipshare.app
+
+import android.app.Activity
+import android.content.Intent
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** Android's consent dialog lets the user choose the entire display or one app. */
+class PhoneShareActivity : ComponentActivity() {
+    private val requestCode = 1407
+    private var peerId = ""
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        peerId = intent.getStringExtra("peerId").orEmpty()
+        if (!PairingManager.isTrusted(peerId)) { finish(); return }
+        val peerName = intent.getStringExtra("peerName") ?: "trusted PC"
+        setContent {
+            val active by PhoneShareService.active.collectAsState()
+            Column(
+                modifier = Modifier.fillMaxSize().background(Color(0xFF05070D))
+                    .systemBarsPadding().padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                Text("Screen mirroring", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Column(
+                    modifier = Modifier.fillMaxWidth().background(Color(0xFF14141C), RoundedCornerShape(22.dp))
+                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(22.dp)).padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(10.dp).background(if (active) Color(0xFF30D158) else Color(0xFF86868B), CircleShape))
+                        Spacer(Modifier.width(10.dp))
+                        Text(if (active) "Sharing now" else "Ready to share", color = Color.White,
+                            fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Text("To $peerName", color = Color(0xFF0A84FF), fontSize = 14.sp)
+                    Text(
+                        if (active) "Your screen is visible on the PC. Open the app you want to show. Stop here or from the notification."
+                        else "Choose your entire screen or a single app in Android's permission prompt. Sharing begins only after you approve it.",
+                        color = Color(0xFFB6B6BC), fontSize = 14.sp, lineHeight = 21.sp
+                    )
+                    Button(
+                        onClick = { if (active) stopSharing() else requestSharing() },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = if (active) Color(0xFF35353C) else Color(0xFF0A84FF)),
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text(if (active) "Stop sharing" else "Choose screen or app", fontSize = 15.sp) }
+                    if (active) TextButton(onClick = { moveTaskToBack(true) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Return to apps", color = Color(0xFF0A84FF))
+                    }
+                }
+                Text("Only the selected trusted device can receive this stream.",
+                    color = Color(0xFF86868B), fontSize = 12.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+
+    private fun requestSharing() {
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        startActivityForResult(manager.createScreenCaptureIntent(), requestCode)
+    }
+
+    private fun stopSharing() {
+        startService(Intent(this, PhoneShareService::class.java).setAction(PhoneShareService.STOP))
+    }
+
+    @Deprecated("Used for the platform MediaProjection consent result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != this.requestCode || resultCode != Activity.RESULT_OK || data == null) return
+        if (!PairingManager.isTrusted(peerId)) return
+        val service = Intent(this, PhoneShareService::class.java).apply {
+            action = PhoneShareService.START
+            putExtra("peerId", peerId)
+            putExtra("peerHost", intent.getStringExtra("peerHost"))
+            putExtra("peerPort", intent.getIntExtra("peerPort", 52520))
+            putExtra("peerName", intent.getStringExtra("peerName"))
+            putExtra("resultCode", resultCode)
+            putExtra("projectionData", data)
+        }
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
+        Toast.makeText(this, "Sharing started. Open the app you want to show.", Toast.LENGTH_SHORT).show()
+        moveTaskToBack(true)
+    }
+}
