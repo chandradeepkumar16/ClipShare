@@ -66,6 +66,9 @@ class MainActivity : ComponentActivity() {
     private var syncService: ClipSyncService? = null
     private var isBound = false
     private val clipboardManager by lazy { getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
+    private val clipboardChangeListener = ClipboardManager.OnPrimaryClipChangedListener {
+        syncService?.triggerClipboardBroadcast()
+    }
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(className: ComponentName, service: IBinder) {
@@ -73,6 +76,7 @@ class MainActivity : ComponentActivity() {
             val s = binder.getService()
             syncService = s
             isBound = true
+            if (hasWindowFocus()) s.triggerClipboardBroadcast()
 
             runOnUiThread {
                 s.discoveryManager.peersList.observe(this@MainActivity) { peerList ->
@@ -217,6 +221,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        clipboardManager.addPrimaryClipChangedListener(clipboardChangeListener)
         val serviceIntent = Intent(this, ClipSyncService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(serviceIntent)
@@ -224,6 +229,16 @@ class MainActivity : ComponentActivity() {
             startService(serviceIntent)
         }
         syncService?.triggerClipboardBroadcast()
+    }
+
+    override fun onPause() {
+        clipboardManager.removePrimaryClipChangedListener(clipboardChangeListener)
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) syncService?.triggerClipboardBroadcast()
     }
 
     private fun sendText(peer: DevicePeer, text: String) {
@@ -522,6 +537,12 @@ fun ModernClipScreen(
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
+            Text(
+                "Automatic clipboard sync works while ClipShare is open. From other apps, use Share or the Sync Clipboard tile.",
+                color = Color(0xFF86868B),
+                fontSize = 12.sp,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+            )
             // Live Media Island Card (ONLY when audio/video is actively playing or paused)
             AnimatedVisibility(visible = media.hasMedia && media.title.isNotEmpty() && (media.playing || media.status == "Playing" || media.status == "Paused")) {
                 Box(

@@ -3,6 +3,7 @@ package com.clipshare.app
 import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 
@@ -22,15 +23,16 @@ class QuickSyncActivity : Activity() {
         val service = ClipSyncService.instance
 
         if (service == null) {
-            Toast.makeText(this, "ClipShare is starting...", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Open ClipShare to connect before syncing", Toast.LENGTH_SHORT).show()
+            startActivity(Intent(this, MainActivity::class.java))
             return
         }
 
-        val peers = (service.discoveryManager.peersList.value ?: emptyList())
-            .distinctBy { it.id }
-            .filter { it.id != service.discoveryManager.deviceId }
+        val peers = PairingManager.trustedPeers(
+            (service.discoveryManager.peersList.value ?: emptyList()).distinctBy { it.id }
+        )
         if (peers.isEmpty()) {
-            Toast.makeText(this, "No devices on Wi-Fi found", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "No trusted device is connected", Toast.LENGTH_SHORT).show()
             return
         }
 

@@ -30,8 +30,6 @@ class ClipSyncService : Service() {
     }
 
     private val binder = LocalBinder()
-    private var clipboardManager: ClipboardManager? = null
-    private var clipboardListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     lateinit var discoveryManager: NetworkDiscoveryManager
     lateinit var syncEngine: ClipboardSyncEngine
     lateinit var trustStore: TrustStore
@@ -132,14 +130,6 @@ class ClipSyncService : Service() {
 
         syncEngine.startServer(discoveryManager.deviceId, discoveryManager.deviceName)
         discoveryManager.start()
-
-        val clipboardManager = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        val listener = ClipboardManager.OnPrimaryClipChangedListener {
-            triggerClipboardBroadcast()
-        }
-        this.clipboardManager = clipboardManager
-        this.clipboardListener = listener
-        clipboardManager.addPrimaryClipChangedListener(listener)
 
         startScreenshotObserver()
     }
@@ -429,9 +419,6 @@ class ClipSyncService : Service() {
 
     override fun onDestroy() {
         pairingScope.cancel()
-        clipboardListener?.let { clipboardManager?.removePrimaryClipChangedListener(it) }
-        clipboardListener = null
-        clipboardManager = null
         screenshotObserver?.let { contentResolver.unregisterContentObserver(it) }
         discoveryManager.stop()
         this@ClipSyncService.syncEngine.stop()
