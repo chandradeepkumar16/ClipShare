@@ -48,12 +48,12 @@ class QuickSyncActivity : Activity() {
                         peer,
                         service.discoveryManager.deviceId,
                         service.discoveryManager.deviceName
-                    ) {}
+                    , onComplete = {})
                 }
                 Toast.makeText(this, "Synced to ${peers.size} device(s)!", Toast.LENGTH_SHORT).show()
             } else if (uri != null) {
                 peers.forEach { peer ->
-                    service.syncEngine.sendFileToPeer(uri, peer) { _, _ -> }
+                    service.syncEngine.sendFileToPeer(uri, peer, onComplete = { _, _ -> })
                 }
                 Toast.makeText(this, "Sent image to ${peers.size} device(s)!", Toast.LENGTH_SHORT).show()
             }

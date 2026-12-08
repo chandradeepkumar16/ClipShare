@@ -325,6 +325,21 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
         }
     }
 
+    fun rescan() {
+        if (!isScanning) {
+            start()
+            return
+        }
+        refreshWifiDiscovery()
+        val prefix = getSubnetPrefix() ?: return
+        val dispatcher = Dispatchers.IO.limitedParallelism(48)
+        sweepScope.launch {
+            (1..254).map { host ->
+                launch(dispatcher) { probeDevice("$prefix.$host", 52520) }
+            }.joinAll()
+        }
+    }
+
     private fun publishSortedPeers() {
         val sorted = _peersMap.values.sortedWith(compareBy<DevicePeer> { it.name.lowercase() }.thenBy { it.port })
         _peersList.postValue(sorted)

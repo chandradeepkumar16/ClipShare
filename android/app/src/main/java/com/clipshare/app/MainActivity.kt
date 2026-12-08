@@ -226,7 +226,9 @@ class MainActivity : ComponentActivity() {
                         onSharePhoneScreen = { peer -> openPhoneShare(peer) },
                         onMediaControl = { act -> controlMedia(act) },
                         onOpenHistoryFile = { record -> openHistoryFile(record) },
-                        onDeleteHistoryFile = { record -> FileHistoryStore.getInstance(this@MainActivity).removeRecord(record.id) }
+                        onDeleteHistoryFile = { record -> FileHistoryStore.getInstance(this@MainActivity).removeRecord(record.id) },
+                        onClearFileHistory = { FileHistoryStore.getInstance(this@MainActivity).clearHistory() },
+                        onRescan = { syncService?.discoveryManager?.rescan() }
                     )
                 }
             }
@@ -257,11 +259,11 @@ class MainActivity : ComponentActivity() {
 
     private fun sendText(peer: DevicePeer, text: String) {
         val s = syncService ?: return
-        s.syncEngine.sendTextToPeer(text, peer, s.discoveryManager.deviceId, s.discoveryManager.deviceName) { ok ->
+        s.syncEngine.sendTextToPeer(text, peer, s.discoveryManager.deviceId, s.discoveryManager.deviceName, onComplete = { ok ->
             runOnUiThread {
                 Toast.makeText(this, if (ok) "Sent to ${peer.name}!" else "Failed sending", Toast.LENGTH_SHORT).show()
             }
-        }
+        })
     }
 
     private fun pairingAction(action: suspend () -> Unit) {
@@ -316,11 +318,11 @@ class MainActivity : ComponentActivity() {
 
     private fun sendFile(peer: DevicePeer, uri: Uri) {
         val s = syncService ?: return
-        s.syncEngine.sendFileToPeer(uri, peer) { ok, name ->
+        s.syncEngine.sendFileToPeer(uri, peer, onComplete = { ok, name ->
             runOnUiThread {
                 Toast.makeText(this, if (ok) "Sent $name to ${peer.name}!" else "Failed sending file", Toast.LENGTH_SHORT).show()
             }
-        }
+        })
     }
 
     private fun broadcastText(text: String) {
@@ -433,7 +435,9 @@ fun ModernClipScreen(
     onSharePhoneScreen: (DevicePeer) -> Unit,
     onMediaControl: (String) -> Unit,
     onOpenHistoryFile: (FileTransferRecord) -> Unit,
-    onDeleteHistoryFile: (FileTransferRecord) -> Unit
+    onDeleteHistoryFile: (FileTransferRecord) -> Unit,
+    onClearFileHistory: () -> Unit,
+    onRescan: () -> Unit
 ) {
     var textInput by remember { mutableStateOf(initialText) }
     var showIpDialog by remember { mutableStateOf(false) }
@@ -752,8 +756,13 @@ fun ModernClipScreen(
                         color = Color(0xFFF5F5F7)
                     )
                 }
-                TextButton(onClick = { showIpDialog = true }) {
-                    Text("+ Add IP", color = Color(0xFF0A84FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onRescan) {
+                        Text("Rescan", color = Color(0xFF0A84FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                    TextButton(onClick = { showIpDialog = true }) {
+                        Text("+ Add IP", color = Color(0xFF0A84FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
 
@@ -801,12 +810,9 @@ fun ModernClipScreen(
                         ) {
                             Icon(Icons.Default.FolderOpen, contentDescription = null, tint = Color(0xFFF5F5F7), modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                "File History (${fileHistory.size})",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                color = Color(0xFFF5F5F7)
-                            )
+                            Text("File History (${fileHistory.size})", fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp, color = Color(0xFFF5F5F7), modifier = Modifier.weight(1f))
+                            TextButton(onClick = onClearFileHistory) { Text("Clear", color = Color(0xFF0A84FF), fontSize = 12.sp) }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                     fileHistory.forEach { record ->

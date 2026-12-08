@@ -225,7 +225,7 @@ function isLocalRequest(req) {
 const LOCAL_PAIR_ROUTES = new Set(['/api/pair/state', '/api/pair/admin', '/api/pair/relinquish-admin', '/api/pair/invite',
   '/api/pair/respond', '/api/pair/confirm']);
 const REMOTE_ROUTES = new Set(['/api/devices', '/api/ring', '/api/clipboard', '/api/upload',
-  '/api/upload-screenshot', '/api/media', '/api/media/control', '/api/screen-frame',
+  '/api/group/devices', '/api/upload-screenshot', '/api/media', '/api/media/control', '/api/screen-frame',
   '/api/screen-info', '/api/input', '/api/pc-clipboard', '/api/pair/revoke',
   '/api/phone-mirror/frame', '/api/phone-mirror/stop']);
 const REMOTE_CONTROL_ROUTES = new Set(['/api/screen-frame', '/api/screen-info', '/api/input']);
@@ -598,6 +598,17 @@ app.get('/api/devices', (req, res) => {
     .map(p => ({ ...p, trusted: pairing.isTrusted(p.id) })));
 });
 
+app.get('/api/group/devices', (req, res) => {
+  if (pairing.role !== 'admin') return res.status(409).json({ error: 'Group directory is available from its admin' });
+  const members = [{ id: DEVICE_ID, name: DEVICE_NAME, os: OS_TYPE, online: true }];
+  for (const peer of pairing.peers.values()) {
+    const active = discoveredPeers.get(peer.id);
+    members.push({ id: peer.id, name: active?.name || peer.name, os: active?.os || 'device', online: !!active });
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(members);
+});
+
 app.post('/api/devices/add', async (req, res) => {
   const { address, port } = req.body || {};
   const trimmed = String(address || '').trim();
@@ -850,6 +861,36 @@ function deduplicatedPeerList() {
   return list;
 }
 
+async function relayGroupUpload(filePath, fileName, senderName, senderId, screenshot, targetId = '', transferId = '') {
+  if (pairing.role !== 'admin' || !senderId || !pairing.isTrusted(senderId)) return [];
+  const route = screenshot ? '/api/upload-screenshot' : '/api/upload';
+  const peers = deduplicatedPeerList().filter(peer => peer.id !== senderId && pairing.isTrusted(peer.id) &&
+    (!targetId || peer.id === targetId));
+  if (!peers.length) return [];
+  const stat = await fs.promises.stat(filePath);
+  const boundary = 'clipshare-' + crypto.randomUUID();
+  const safeName = safeFileName(fileName);
+  const pre = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="senderName"\r\n\r\n${senderName}\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${safeName}"\r\nContent-Type: application/octet-stream\r\n\r\n`);
+  const post = Buffer.from(`\r\n--${boundary}--\r\n`);
+  return Promise.all(peers.map(peer => new Promise(resolve => {
+    const id = transferId || crypto.randomUUID();
+    const req = http.request({ hostname: peer.address, port: peer.port, path: route, method: 'POST', timeout: 30000,
+      headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}`,
+        'Content-Length': pre.length + stat.size + post.length, 'X-ClipShare-Transfer-Id': id,
+        'X-ClipShare-Group-Relay': DEVICE_ID, ...pairing.sign(peer.id, 'POST', route) } }, response => {
+      response.resume();
+      response.on('end', () => resolve(response.statusCode >= 200 && response.statusCode < 300));
+    });
+    req.on('error', error => { console.warn(`[group] relay failed to ${peer.id}: ${error.message}`); resolve(false); });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.write(pre);
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', error => req.destroy(error));
+    stream.on('end', () => req.end(post));
+    stream.pipe(req, { end: false });
+  })));
+}
+
 const multer = require('multer');
 const downloadsDir = path.join(os.homedir(), 'Downloads');
 const tempDir = path.join(os.tmpdir(), 'clipshare_pending');
@@ -946,6 +987,19 @@ app.post('/api/upload', checkDuplicateUploadTransfer, trackIncomingUploadProgres
   const transferId = String(req.headers['x-clipshare-transfer-id'] || (req.body && req.body.transferId) || '').trim();
   const senderName = String((req.body && req.body.senderName) || 'Network Peer').trim();
   if (req.file) {
+    const targetId = String(req.headers['x-clipshare-target-id'] || '').trim();
+    const relayed = Boolean(req.headers['x-clipshare-group-relay']);
+    if (targetId && targetId !== DEVICE_ID) {
+      if (pairing.role !== 'admin' || !req.pairedDeviceId || targetId === req.pairedDeviceId || !pairing.isTrusted(targetId)) {
+        await fs.promises.unlink(req.file.path).catch(() => {});
+        return res.status(403).json({ status: 'failed', error: 'Invalid group destination' });
+      }
+      const results = await relayGroupUpload(req.file.path, req.file.originalname, senderName, req.pairedDeviceId,
+        false, targetId, transferId);
+      await fs.promises.unlink(req.file.path).catch(() => {});
+      completedTransfers.set(transferId || crypto.randomUUID(), { file: req.file.originalname, time: Date.now() });
+      return res.status(results.some(Boolean) ? 200 : 502).json({ status: results.some(Boolean) ? 'saved' : 'failed', relayed: true });
+    }
     let saved;
     try {
       saved = await saveReceivedFile(req.file.path, req.file.originalname, downloadsDir, req.file.size,
@@ -961,6 +1015,10 @@ app.post('/api/upload', checkDuplicateUploadTransfer, trackIncomingUploadProgres
         const firstKey = completedTransfers.keys().next().value;
         completedTransfers.delete(firstKey);
       }
+    }
+    if (!relayed && !targetId && pairing.role === 'admin' && req.pairedDeviceId) {
+      relayGroupUpload(saved.path, saved.name, senderName, req.pairedDeviceId, false, '', transferId)
+        .catch(error => console.warn(`[group] upload relay failed: ${error.message}`));
     }
     const fileSize = saved.size;
     console.log(`📥 Received file: "${saved.name}" saved to ${downloadsDir}`);
@@ -1023,9 +1081,30 @@ app.post('/api/upload', checkDuplicateUploadTransfer, trackIncomingUploadProgres
 // Endpoint for screenshot notifications
 app.post('/api/upload-screenshot', receiveSingleFile(uploadScreenshot), async (req, res) => {
   if (req.file) {
-    const id = Date.now().toString();
+    const senderId = req.pairedDeviceId || '';
     const senderName = String((req.body && req.body.senderName) || 'Remote Device').trim();
-    if (trustedSenders.has(senderName)) {
+    const transferId = String(req.headers['x-clipshare-transfer-id'] || '').trim();
+    const targetId = String(req.headers['x-clipshare-target-id'] || '').trim();
+    const relayed = Boolean(req.headers['x-clipshare-group-relay']);
+    if (transferId && completedTransfers.has(transferId)) {
+      await fs.promises.unlink(req.file.path).catch(() => {});
+      return res.json({ status: 'saved', duplicate: true });
+    }
+    if (transferId) {
+      completedTransfers.set(transferId, { file: req.file.originalname, time: Date.now() });
+      if (completedTransfers.size > 500) completedTransfers.delete(completedTransfers.keys().next().value);
+    }
+    if (targetId && targetId !== DEVICE_ID) {
+      if (pairing.role !== 'admin' || !senderId || targetId === senderId || !pairing.isTrusted(targetId)) {
+        await fs.promises.unlink(req.file.path).catch(() => {});
+        return res.status(403).json({ status: 'failed', error: 'Invalid group destination' });
+      }
+      const results = await relayGroupUpload(req.file.path, req.file.originalname, senderName, senderId, true, targetId, transferId);
+      await fs.promises.unlink(req.file.path).catch(() => {});
+      return res.status(results.some(Boolean) ? 200 : 502).json({ status: results.some(Boolean) ? 'saved' : 'failed', relayed: true });
+    }
+    const id = Date.now().toString();
+    if (trustedSenders.has(senderName) || (senderId && pairing.isTrusted(senderId))) {
       try {
         const saved = await saveReceivedFile(req.file.path, req.file.originalname, downloadsDir, req.file.size,
           req.headers['x-clipshare-sha256']);
@@ -1046,6 +1125,8 @@ app.post('/api/upload-screenshot', receiveSingleFile(uploadScreenshot), async (r
           localPath: saved.path
         });
         console.log(`📸 Auto-saved trusted screenshot from ${senderName} to ${saved.path}`);
+        if (!relayed && !targetId && pairing.role === 'admin' && senderId) relayGroupUpload(saved.path, saved.name, senderName, senderId, true, '', transferId)
+          .catch(error => console.warn(`[group] screenshot relay failed: ${error.message}`));
         return res.json({ status: 'saved', id, file: saved.name, trusted: true, bytes: saved.size, sha256: saved.sha256 });
       } catch (error) {
         await fs.promises.unlink(req.file.path).catch(() => {});
@@ -1062,6 +1143,8 @@ app.post('/api/upload-screenshot', receiveSingleFile(uploadScreenshot), async (r
     };
     pendingScreenshots.push(item);
     console.log(`📸 Received pending screenshot from ${item.senderName}: "${item.originalName}"`);
+    if (!relayed && !targetId && pairing.role === 'admin' && senderId) relayGroupUpload(item.tempPath, item.originalName, senderName, senderId, true, '', transferId)
+      .catch(error => console.warn(`[group] screenshot relay failed: ${error.message}`));
     emitNotchActivity({
       title: 'Incoming Screenshot',
       subtitle: `From ${item.senderName}`,
@@ -1982,6 +2065,17 @@ app.post('/api/clipboard', async (req, res) => {
   if (senderId && senderId === DEVICE_ID) {
     return res.json({ status: 'received', ignored: 'self', bytes: typeof text === 'string' ? Buffer.byteLength(text, 'utf8') : 0 });
   }
+  const targetId = String(req.headers['x-clipshare-target-id'] || '').trim();
+  const relayed = Boolean(req.headers['x-clipshare-group-relay']);
+  if (targetId && targetId !== DEVICE_ID) {
+    if (pairing.role !== 'admin' || !req.pairedDeviceId || targetId === req.pairedDeviceId || !pairing.isTrusted(targetId)) {
+      return res.status(403).json({ error: 'Invalid group destination' });
+    }
+    const peer = deduplicatedPeerList().find(item => item.id === targetId);
+    if (!peer) return res.status(503).json({ error: 'Selected group member is offline' });
+    const sent = await sendToSinglePeer(peer, text, crypto.randomUUID().slice(0, 8), true);
+    return res.status(sent ? 200 : 502).json({ status: sent ? 'received' : 'failed' });
+  }
   if (typeof text === 'string') {
     const normalizedIncoming = normalizeClipText(text);
     const sender = senderName || 'Device';
@@ -1996,9 +2090,11 @@ app.post('/api/clipboard', async (req, res) => {
 
       try { clipboardHistory.add({ senderName: sender, text }); }
       catch (error) { console.warn(`[history] save failed: ${error.message}`); }
-      if (pairing.role === 'admin' && req.pairedDeviceId) {
-        for (const peer of deduplicatedPeerList().filter(p => p.id !== req.pairedDeviceId)) {
-          sendToSinglePeer(peer, text).catch(error => console.warn(`[clipboard] relay failed destination=${peer.id} reason=${error.message}`));
+      if (!relayed && !targetId && pairing.role === 'admin' && req.pairedDeviceId) {
+        const targets = deduplicatedPeerList().filter(p => p.id !== req.pairedDeviceId);
+        for (const peer of targets) {
+          sendToSinglePeer(peer, text, crypto.randomUUID().slice(0, 8), true)
+            .catch(error => console.warn(`[clipboard] relay failed destination=${peer.id} reason=${error.message}`));
         }
       }
 
@@ -2041,12 +2137,13 @@ app.post('/api/clipboard', async (req, res) => {
   res.status(400).json({ error: 'Invalid payload' });
 });
 
-function sendToSinglePeer(peer, text, eventId = crypto.randomUUID().slice(0, 8)) {
+function sendToSinglePeer(peer, text, eventId = crypto.randomUUID().slice(0, 8), groupRelay = false) {
   return new Promise((resolve) => {
     const payload = JSON.stringify({
       text,
       senderId: DEVICE_ID,
       senderName: DEVICE_NAME,
+      groupRelay,
       timestamp: Date.now()
     });
 
@@ -2069,7 +2166,8 @@ function sendToSinglePeer(peer, text, eventId = crypto.randomUUID().slice(0, 8))
         headers: {
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(payload),
-          ...pairing.sign(peer.id, 'POST', '/api/clipboard')
+          ...pairing.sign(peer.id, 'POST', '/api/clipboard'),
+          ...(groupRelay ? { 'X-ClipShare-Group-Relay': DEVICE_ID } : {})
         },
         timeout: 2500
       }, (res) => {

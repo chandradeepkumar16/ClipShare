@@ -153,6 +153,12 @@ class ClipSyncService : Service() {
     private val sentScreenshotIds = mutableSetOf<Long>()
     private val sentPhotoIds = mutableSetOf<Long>()
     private var lastObservedPhotoId: Long = -1L
+    fun markManuallySharedImage(uri: android.net.Uri) {
+        if (uri.authority != android.provider.MediaStore.AUTHORITY) return
+        val id = uri.lastPathSegment?.toLongOrNull() ?: return
+        sentScreenshotIds.add(id)
+        sentPhotoIds.add(id)
+    }
     // Tracks names of screenshots received from other devices so they are not
     // re-broadcast back to the sender after being saved into Downloads/MediaStore.
     private val receivedScreenshotNames = mutableSetOf<String>()
@@ -185,7 +191,9 @@ class ClipSyncService : Service() {
             android.provider.MediaStore.Images.Media._ID,
             android.provider.MediaStore.Images.Media.DISPLAY_NAME,
             android.provider.MediaStore.Images.Media.DATE_ADDED
-        )
+        ).let { columns ->
+            if (Build.VERSION.SDK_INT >= 29) columns + android.provider.MediaStore.Images.Media.RELATIVE_PATH else columns
+        }
         val sortOrder = "${android.provider.MediaStore.Images.Media.DATE_ADDED} DESC"
 
         try {
@@ -204,6 +212,9 @@ class ClipSyncService : Service() {
 
                     val dateAddedCol = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.DATE_ADDED)
                     val dateAdded = if (dateAddedCol >= 0) cursor.getLong(dateAddedCol) * 1000L else 0L
+                    val relativePathCol = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.RELATIVE_PATH)
+                    val relativePath = if (relativePathCol >= 0) cursor.getString(relativePathCol).orEmpty() else ""
+                    if (relativePath.startsWith("Download", ignoreCase = true)) return@use
                     val isScreenshot = name.contains("Screenshot", ignoreCase = true) || name.contains("screen", ignoreCase = true)
                     val isRecent = dateAdded == 0L || (System.currentTimeMillis() - dateAdded) < 120_000L
 
@@ -250,7 +261,7 @@ class ClipSyncService : Service() {
                                 }
                             } else {
                                 // Silent sync for camera photos: no toast, no download prompt on PC side handling via /api/upload
-                                this@ClipSyncService.syncEngine.sendFileToPeer(contentUri, peer) { _, _ -> }
+                                this@ClipSyncService.syncEngine.sendFileToPeer(contentUri, peer, onComplete = { _, _ -> })
                             }
                         }
                     }
@@ -422,7 +433,7 @@ class ClipSyncService : Service() {
                 lastSentTime = now
 
                 peers.forEach { peer ->
-                    this@ClipSyncService.syncEngine.sendTextToPeer(text, peer, discoveryManager.deviceId, discoveryManager.deviceName) {}
+                    this@ClipSyncService.syncEngine.sendTextToPeer(text, peer, discoveryManager.deviceId, discoveryManager.deviceName, onComplete = {})
                 }
                 if (showToast && peers.isNotEmpty()) {
                     Toast.makeText(this, "Synced text to ${peers.size} device(s)!", Toast.LENGTH_SHORT).show()
@@ -435,7 +446,7 @@ class ClipSyncService : Service() {
                 lastSentTime = now
 
                 peers.forEach { peer ->
-                    this@ClipSyncService.syncEngine.sendFileToPeer(uri, peer) { _, _ -> }
+                    this@ClipSyncService.syncEngine.sendFileToPeer(uri, peer, onComplete = { _, _ -> })
                 }
                 if (showToast && peers.isNotEmpty()) {
                     Toast.makeText(this, "Sent copied image to ${peers.size} device(s)!", Toast.LENGTH_SHORT).show()
