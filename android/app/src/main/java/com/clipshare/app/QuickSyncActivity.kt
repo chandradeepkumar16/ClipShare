@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.widget.Toast
 
 class QuickSyncActivity : Activity() {
 
@@ -23,7 +22,7 @@ class QuickSyncActivity : Activity() {
         val service = ClipSyncService.instance
 
         if (service == null) {
-            Toast.makeText(this, "Open ClipShare to connect before syncing", Toast.LENGTH_SHORT).show()
+            ClipSyncService.publishNotchEvent(this, "ClipShare is starting", "Please try syncing again")
             startActivity(Intent(this, MainActivity::class.java))
             return
         }
@@ -32,7 +31,7 @@ class QuickSyncActivity : Activity() {
             (service.discoveryManager.peersList.value ?: emptyList()).distinctBy { it.id }
         )
         if (peers.isEmpty()) {
-            Toast.makeText(this, "No trusted device is connected", Toast.LENGTH_SHORT).show()
+            ClipSyncService.publishNotchEvent(this, "No trusted device online", "Check Wi-Fi and rescan")
             return
         }
 
@@ -50,15 +49,15 @@ class QuickSyncActivity : Activity() {
                         service.discoveryManager.deviceName
                     , onComplete = {})
                 }
-                Toast.makeText(this, "Synced to ${peers.size} device(s)!", Toast.LENGTH_SHORT).show()
+                service.showNotchEvent("Clipboard sent", "Synced to ${peers.size} device(s)")
             } else if (uri != null) {
                 peers.forEach { peer ->
                     service.syncEngine.sendFileToPeer(uri, peer, onComplete = { _, _ -> })
                 }
-                Toast.makeText(this, "Sent image to ${peers.size} device(s)!", Toast.LENGTH_SHORT).show()
+                service.showNotchEvent("Image sent", "Sent to ${peers.size} device(s)")
             }
         } else {
-            Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+            ClipSyncService.publishNotchEvent(this, "Clipboard is empty", "Copy text or an image first")
         }
     }
 }

@@ -12,7 +12,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -97,7 +96,7 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 s.syncEngine.incomingFiles.collect { fileName ->
                     runOnUiThread {
-                        Toast.makeText(this@MainActivity, "📥 Received file: $fileName in Downloads", Toast.LENGTH_LONG).show()
+                        ClipSyncService.publishNotchEvent(this@MainActivity, "File received", "$fileName · Downloads")
                     }
                 }
             }
@@ -261,7 +260,7 @@ class MainActivity : ComponentActivity() {
         val s = syncService ?: return
         s.syncEngine.sendTextToPeer(text, peer, s.discoveryManager.deviceId, s.discoveryManager.deviceName, onComplete = { ok ->
             runOnUiThread {
-                Toast.makeText(this, if (ok) "Sent to ${peer.name}!" else "Failed sending", Toast.LENGTH_SHORT).show()
+                ClipSyncService.publishNotchEvent(this, if (ok) "Clipboard sent" else "Clipboard not sent", peer.name)
             }
         })
     }
@@ -270,7 +269,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try { action() }
             catch (error: Exception) {
-                Toast.makeText(this@MainActivity, error.message ?: "Pairing failed", Toast.LENGTH_LONG).show()
+                ClipSyncService.publishNotchEvent(this@MainActivity, "Pairing failed", error.message ?: "Try again")
             }
         }
     }
@@ -285,7 +284,7 @@ class MainActivity : ComponentActivity() {
             }
             startActivity(intent)
         } else {
-            Toast.makeText(this, "No device connected", Toast.LENGTH_SHORT).show()
+            ClipSyncService.publishNotchEvent(this, "No device connected", "Join a trusted group first")
         }
     }
 
@@ -299,13 +298,13 @@ class MainActivity : ComponentActivity() {
             }
             startActivity(intent)
         } else {
-            Toast.makeText(this, "No device connected", Toast.LENGTH_SHORT).show()
+            ClipSyncService.publishNotchEvent(this, "No device connected", "Join a trusted group first")
         }
     }
 
     private fun openPhoneShare(peer: DevicePeer) {
         if (!PairingManager.isTrusted(peer.id)) {
-            Toast.makeText(this, "Trust this device first", Toast.LENGTH_SHORT).show()
+            ClipSyncService.publishNotchEvent(this, "Device not trusted", "Trust it before sharing")
             return
         }
         startActivity(Intent(this, PhoneShareActivity::class.java).apply {
@@ -320,7 +319,7 @@ class MainActivity : ComponentActivity() {
         val s = syncService ?: return
         s.syncEngine.sendFileToPeer(uri, peer, onComplete = { ok, name ->
             runOnUiThread {
-                Toast.makeText(this, if (ok) "Sent $name to ${peer.name}!" else "Failed sending file", Toast.LENGTH_SHORT).show()
+                ClipSyncService.publishNotchEvent(this, if (ok) "File sent" else "File not sent", "$name · ${peer.name}")
             }
         })
     }
@@ -329,7 +328,7 @@ class MainActivity : ComponentActivity() {
         val selfId = syncService?.discoveryManager?.deviceId
         val peers = PairingManager.trustedPeers(_livePeers.value.distinctBy { it.id }).filter { it.id != selfId }
         if (peers.isEmpty()) {
-            Toast.makeText(this, "No devices connected on Wi-Fi", Toast.LENGTH_SHORT).show()
+            ClipSyncService.publishNotchEvent(this, "No trusted devices online", "Check Wi-Fi and rescan")
             return
         }
         for (peer in peers) sendText(peer, text)
@@ -384,7 +383,7 @@ class MainActivity : ComponentActivity() {
             }
 
             if (viewUri == null) {
-                Toast.makeText(this, "File no longer available on device", Toast.LENGTH_SHORT).show()
+                ClipSyncService.publishNotchEvent(this, "File unavailable", "It may have been moved or deleted")
                 return
             }
 
@@ -396,7 +395,7 @@ class MainActivity : ComponentActivity() {
             }
             startActivity(Intent.createChooser(viewIntent, "Open ${record.fileName}"))
         } catch (_: Exception) {
-            Toast.makeText(this, "No app found to open ${record.fileName}", Toast.LENGTH_SHORT).show()
+            ClipSyncService.publishNotchEvent(this, "Can't open file", record.fileName)
         }
     }
 

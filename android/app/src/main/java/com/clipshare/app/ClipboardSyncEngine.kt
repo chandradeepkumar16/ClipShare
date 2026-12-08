@@ -208,6 +208,13 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
 
                         lastReceivedText = payload.text
                         Log.d(TAG, "[clipboard] applied source=${payload.senderName} bytes=$utf8Bytes")
+                        // Incoming clipboard updates should use the persistent ClipShare
+                        // capsule as their only app-owned feedback surface.
+                        ClipSyncService.instance?.showNotchEvent(
+                            "Clipboard received",
+                            "From ${payload.senderName}",
+                            7000L
+                        )
                         if (!_incomingClips.tryEmit(payload)) {
                             Log.w(TAG, "Incoming clipboard event queue is full; source=${payload.senderName} bytes=$utf8Bytes")
                         }
@@ -293,13 +300,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                                 if (!isRelay && targetId.isEmpty() && PairingManager.state.value.role == "admin" && sourceId.isNotBlank()) {
                                     relayGroupFile(savedDestFile!!, savedFileName, senderName, sourceId, deviceId, null, transferId.orEmpty(), false)
                                 }
-                                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                    android.widget.Toast.makeText(
-                                        this@ClipboardSyncEngine.context,
-                                        "📥 Received file: $savedFileName in Downloads",
-                                        android.widget.Toast.LENGTH_LONG
-                                    ).show()
-                                }
+                                ClipSyncService.instance?.showNotchEvent("File received", "$savedFileName · Downloads")
                                 call.respond(mapOf("status" to "saved", "file" to savedFileName))
                             } else {
                                 if (!transferId.isNullOrEmpty()) transferStates.remove(transferId)
