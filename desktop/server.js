@@ -2604,6 +2604,12 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   }, 10000);
   const knownPeerFailures = new Map();
   setInterval(async () => {
+    // Reconnect paired devices even after transient probe failures removed
+    // them from the visible discovery list.
+    await Promise.all([...pairing.peers.values()].map(peer => {
+      if (!peer.host || !peer.port || discoveredPeers.has(peer.id)) return Promise.resolve();
+      return probeHost(peer.host, peer.port, 1);
+    }));
     for (const peer of Array.from(discoveredPeers.values())) {
       if (scanInProgress || discoveryStopped) break;
       const ok = await probeHost(peer.address, peer.port);
