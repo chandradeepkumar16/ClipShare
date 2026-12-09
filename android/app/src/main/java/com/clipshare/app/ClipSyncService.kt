@@ -15,11 +15,15 @@ import android.os.IBinder
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.lifecycle.Observer
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -67,6 +71,10 @@ class ClipSyncService : Service() {
     private val pairingScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val notchHandler = Handler(Looper.getMainLooper())
     private val notchEventGeneration = AtomicInteger(0)
+    val groupConnectionState = MutableStateFlow(GroupConnectionState.DISCONNECTED)
+    @Volatile private var connectionStatusText = "Not connected to a group"
+    @Volatile private var transientNotchEventActive = false
+    private var connectionPeerObserver: Observer<List<DevicePeer>>? = null
 
     inner class LocalBinder : Binder() {
         fun getService(): ClipSyncService = this@ClipSyncService
@@ -148,9 +156,15 @@ class ClipSyncService : Service() {
         syncEngine = ClipboardSyncEngine(this)
         discoveryManager = NetworkDiscoveryManager(this, syncEngine.port)
         PairingManager.configure(this, discoveryManager.deviceId, discoveryManager.deviceName, syncEngine.port)
+        discoveryManager.onNetworkStatusChanged = {
+            notchHandler.post { refreshConnectionStatus() }
+        }
+        connectionPeerObserver = Observer { refreshConnectionStatus() }
+        discoveryManager.peersList.observeForever(connectionPeerObserver!!)
         var lastInviteId: String? = null
         pairingScope.launch {
             PairingManager.state.collect { state ->
+                refreshConnectionStatus()
                 val invite = state.incoming
                 if (invite == null) {
                     if (lastInviteId != null) getSystemService(NotificationManager::class.java)?.cancel(103)
@@ -321,6 +335,7 @@ class ClipSyncService : Service() {
         val cleanTitle = title.trim().take(48).ifBlank { "ClipShare" }
         val cleanText = text.trim().take(100)
         val generation = notchEventGeneration.incrementAndGet()
+        transientNotchEventActive = true
         val manager = getSystemService(NotificationManager::class.java) ?: return
         // Refresh the active foreground-service notification through Service API.
         // Some OEM Live Alert implementations only observe this path reliably;
@@ -328,9 +343,49 @@ class ClipSyncService : Service() {
         updateForegroundNotification(buildNotification(cleanTitle, cleanText), manager)
         notchHandler.postDelayed({
             if (generation == notchEventGeneration.get() && instance === this) {
+                transientNotchEventActive = false
                 updateForegroundNotification(buildNotification(), manager)
             }
         }, durationMs.coerceIn(1800L, 10000L))
+    }
+
+    private fun refreshConnectionStatus() {
+        if (!::discoveryManager.isInitialized) return
+        val pairing = PairingManager.state.value
+        val trustedIds = when (pairing.role) {
+            "admin" -> pairing.peers.mapTo(HashSet()) { it.id }
+            "member" -> pairing.adminId?.let { setOf(it) }.orEmpty()
+            else -> emptySet()
+        }
+        val onlineCount = (discoveryManager.peersList.value ?: emptyList())
+            .distinctBy { it.id }
+            .count { it.id in trustedIds }
+        val configured = pairing.role == "member" || (pairing.role == "admin" && pairing.peers.isNotEmpty())
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val activeNetwork = connectivity?.activeNetwork
+        val capabilities = activeNetwork?.let { connectivity?.getNetworkCapabilities(it) }
+        val networkAvailable = capabilities?.let {
+            it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        } == true
+        val nextStatus = when {
+            onlineCount > 0 -> "$onlineCount trusted device${if (onlineCount == 1) "" else "s"} online"
+            !configured -> "Not connected to a group"
+            !networkAvailable -> "Group offline · waiting for network"
+            else -> "Reconnecting to group"
+        }
+        groupConnectionState.value = when {
+            onlineCount > 0 -> GroupConnectionState.CONNECTED
+            configured && networkAvailable -> GroupConnectionState.RECONNECTING
+            else -> GroupConnectionState.DISCONNECTED
+        }
+        if (nextStatus == connectionStatusText) return
+        connectionStatusText = nextStatus
+        if (!transientNotchEventActive) {
+            getSystemService(NotificationManager::class.java)?.let { manager ->
+                updateForegroundNotification(buildNotification(), manager)
+            }
+        }
     }
 
     private fun updateForegroundNotification(notification: Notification, manager: NotificationManager) {
@@ -519,6 +574,8 @@ class ClipSyncService : Service() {
 
     override fun onDestroy() {
         pairingScope.cancel()
+        connectionPeerObserver?.let { if (::discoveryManager.isInitialized) discoveryManager.peersList.removeObserver(it) }
+        connectionPeerObserver = null
         screenshotObserver?.let { contentResolver.unregisterContentObserver(it) }
         discoveryManager.stop()
         this@ClipSyncService.syncEngine.stop()
@@ -545,7 +602,7 @@ class ClipSyncService : Service() {
         }
     }
 
-    private fun buildNotification(title: String = "ClipShare", text: String = "Sync active"): Notification {
+    private fun buildNotification(title: String = "ClipShare", text: String = connectionStatusText): Notification {
         val openIntent = PendingIntent.getActivity(this, 1,
             Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP

@@ -17,11 +17,20 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -55,12 +64,87 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.sin
+
+enum class GroupConnectionState(val color: Color, val signalLevel: Float) {
+    CONNECTED(Color(0xFF30D158), 1f),
+    RECONNECTING(Color(0xFFFF9F0A), 0.30f),
+    DISCONNECTED(Color(0xFF858A93), 0f)
+}
+
+@Composable
+private fun ConnectionSignalPill(state: GroupConnectionState, onlineCount: Int) {
+    val amplitudeDp by animateFloatAsState(
+        targetValue = 4.8f * state.signalLevel,
+        animationSpec = tween(420),
+        label = "signal-amplitude"
+    )
+    val color by animateColorAsState(state.color, tween(420), label = "heartbeat-color")
+    val animation = rememberInfiniteTransition(label = "signal-flow")
+    val phase by animation.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Restart),
+        label = "signal-phase"
+    )
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(color.copy(alpha = 0.09f))
+            .padding(horizontal = 7.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Text(
+            text = when (state) {
+                GroupConnectionState.CONNECTED -> "$onlineCount online"
+                GroupConnectionState.RECONNECTING -> "Reconnecting"
+                GroupConnectionState.DISCONNECTED -> "Offline"
+            },
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = color,
+            maxLines = 1
+        )
+        Canvas(Modifier.size(width = 38.dp, height = 16.dp)) {
+            val width = size.width
+            val centerY = size.height / 2f
+            val amplitude = amplitudeDp.dp.toPx()
+            val baseline = Path().apply {
+                moveTo(0f, centerY)
+                lineTo(width, centerY)
+            }
+            drawPath(baseline, color.copy(alpha = 0.38f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round))
+
+            val waveform = Path()
+            val step = 1.dp.toPx().coerceAtLeast(1f)
+            var x = 0f
+            while (x <= width) {
+                // A continuously evaluated sine keeps the flow smooth with no frame loop seam.
+                val signal = sin(((x / width - phase) * 2f * PI.toFloat() * 1.5f).toDouble()).toFloat()
+                val y = centerY - signal * amplitude
+                if (x == 0f) waveform.moveTo(x, y) else waveform.lineTo(x, y)
+                x += step
+            }
+            if (amplitude > 0.1f) {
+                drawPath(waveform, color.copy(alpha = 0.20f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+            drawPath(waveform, color, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawCircle(color, radius = 1.5.dp.toPx(), center = androidx.compose.ui.geometry.Offset(phase * width, centerY))
+        }
+    }
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -71,6 +155,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val _livePeers = MutableStateFlow<List<DevicePeer>>(emptyList())
+    private val _connectionState = MutableStateFlow(GroupConnectionState.DISCONNECTED)
     private val _mediaState = MutableStateFlow(MediaState())
     private var syncService: ClipSyncService? = null
     private var isBound = false
@@ -85,6 +170,9 @@ class MainActivity : ComponentActivity() {
             val s = binder.getService()
             syncService = s
             isBound = true
+            lifecycleScope.launch {
+                s.groupConnectionState.collect { _connectionState.value = it }
+            }
             if (hasWindowFocus()) s.triggerClipboardBroadcast()
 
             runOnUiThread {
@@ -194,6 +282,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val peersState by _livePeers.collectAsState()
                     val pairingState by PairingManager.state.collectAsState()
+                    val connectionState by _connectionState.collectAsState()
                     val mediaState by _mediaState.collectAsState()
                     val fileHistoryState by FileHistoryStore.getInstance(this@MainActivity).records.collectAsState()
 
@@ -201,6 +290,7 @@ class MainActivity : ComponentActivity() {
                         initialText = initialText,
                         peers = peersState,
                         pairing = pairingState,
+                        connectionState = connectionState,
                         onBecomeAdmin = { pairingAction { PairingManager.becomeAdmin() } },
                         onRelinquishAdmin = { pairingAction { PairingManager.relinquishAdmin() } },
                         onInvite = { peer -> pairingAction { PairingManager.invite(peer) } },
@@ -415,6 +505,7 @@ fun ModernClipScreen(
     initialText: String,
     peers: List<DevicePeer>,
     pairing: PairingState,
+    connectionState: GroupConnectionState,
     onBecomeAdmin: () -> Unit,
     onRelinquishAdmin: () -> Unit,
     onInvite: (DevicePeer) -> Unit,
@@ -505,21 +596,15 @@ fun ModernClipScreen(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF30D158)))
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(connectionState.color))
                     Spacer(Modifier.width(10.dp))
                     Text("ClipShare", fontWeight = FontWeight.Bold, fontSize = 15.sp,
                         color = Color.White, letterSpacing = (-0.3).sp)
                     Spacer(Modifier.width(8.dp))
-                    Box(
-                        Modifier.clip(RoundedCornerShape(999.dp))
-                            .background(Color(0x1430D158))
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            "${peers.distinctBy { it.id }.count { peer -> pairing.peers.any { it.id == peer.id } }} trusted online",
-                            fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF30D158)
-                        )
-                    }
+                    ConnectionSignalPill(
+                        state = connectionState,
+                        onlineCount = peers.distinctBy { it.id }.count { peer -> pairing.peers.any { it.id == peer.id } }
+                    )
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = onOpenMirror, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Default.Computer, contentDescription = "Mirror", tint = Color(0xFF0A84FF), modifier = Modifier.size(20.dp))

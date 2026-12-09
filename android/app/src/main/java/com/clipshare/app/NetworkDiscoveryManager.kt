@@ -64,6 +64,7 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
     private var trustedProbeJob: Job? = null
     private var wifiRefreshJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    var onNetworkStatusChanged: (() -> Unit)? = null
 
     @Volatile
     private var isScanning = false
@@ -80,13 +81,19 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
                 PairingManager.state.value.peers.forEach { peer ->
                     if (peer.host.isNotBlank() && peer.port > 0) probeDevice(peer.host, peer.port)
                 }
-                delay(20000)
+                delay(5000)
             }
         }
         val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) { refreshWifiDiscovery() }
-            override fun onLost(network: Network) { refreshWifiDiscovery() }
+            override fun onAvailable(network: Network) {
+                onNetworkStatusChanged?.invoke()
+                refreshWifiDiscovery()
+            }
+            override fun onLost(network: Network) {
+                onNetworkStatusChanged?.invoke()
+                refreshWifiDiscovery()
+            }
         }
         try {
             connectivity.registerNetworkCallback(NetworkRequest.Builder()
