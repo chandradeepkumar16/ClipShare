@@ -160,6 +160,38 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                             call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid notification event"))
                         }
                     }
+                    post("/api/call/action") {
+                        val requester = call.request.headers["X-ClipShare-Id"].orEmpty()
+                        val state = PairingManager.state.value
+                        if (!PairingManager.isTrusted(requester) ||
+                            (state.role == "member" && requester != state.adminId)) {
+                            call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Call control is only accepted from a trusted group device"))
+                            return@post
+                        }
+                        try {
+                            val request = JSONObject(call.receiveText())
+                            val notificationId = request.optString("notificationId").take(96)
+                            val action = request.optString("action")
+                            if (notificationId.isBlank() || action !in setOf("answer", "decline", "mute", "end")) {
+                                call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid call action"))
+                                return@post
+                            }
+                            val listener = ClipShareNotificationListener.instance
+                            if (listener == null || !NotificationSyncPreferences.listenerAllowed(this@ClipboardSyncEngine.context)) {
+                                call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "Notification access is unavailable on the phone"))
+                                return@post
+                            }
+                            val executed = listener.performCallAction(notificationId, action)
+                            if (!executed) {
+                                call.respond(HttpStatusCode.Conflict, mapOf("error" to "This call is no longer active or Android did not expose this action"))
+                                return@post
+                            }
+                            call.respond(mapOf("status" to "action_sent", "action" to action))
+                        } catch (error: Exception) {
+                            Log.w(TAG, "Call action request failed: ${error.message}")
+                            call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid call action request"))
+                        }
+                    }
                     get("/api/ping") {
                         call.respond(mapOf(
                             "status" to "ok",

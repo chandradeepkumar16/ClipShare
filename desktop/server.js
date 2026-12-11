@@ -130,7 +130,7 @@ function recordTransfer(entry) {
   saveTransferHistory();
 }
 
-function emitNotchActivity({ title, subtitle = '', kind = 'info', localPath = null }) {
+function emitNotchActivity({ title, subtitle = '', kind = 'info', localPath = null, call = null }) {
   activitySeq += 1;
   latestActivity = {
     seq: activitySeq,
@@ -139,6 +139,7 @@ function emitNotchActivity({ title, subtitle = '', kind = 'info', localPath = nu
     subtitle: String(subtitle || ''),
     kind: String(kind || 'info'),
     localPath: localPath || null,
+    call: call || null,
     time: Date.now()
   };
 }
@@ -233,7 +234,7 @@ const LOCAL_PAIR_ROUTES = new Set(['/api/pair/state', '/api/pair/admin', '/api/p
 const REMOTE_ROUTES = new Set(['/api/devices', '/api/ring', '/api/clipboard', '/api/upload',
   '/api/group/devices', '/api/upload-screenshot', '/api/media', '/api/media/control', '/api/screen-frame',
   '/api/screen-info', '/api/input', '/api/pc-clipboard', '/api/pair/revoke',
-  '/api/phone-mirror/frame', '/api/phone-mirror/stop', '/api/notifications/event', '/api/notifications/dismiss']);
+  '/api/phone-mirror/frame', '/api/phone-mirror/stop', '/api/notifications/event', '/api/notifications/dismiss', '/api/call/action']);
 const REMOTE_CONTROL_ROUTES = new Set(['/api/screen-frame', '/api/screen-info', '/api/input']);
 app.use('/api', (req, res, next) => {
   const route = req.originalUrl.split('?')[0];
@@ -660,12 +661,29 @@ app.post('/api/notifications/event', async (req, res) => {
   const deliverLocally = targets.size === 0 || targets.has(DEVICE_ID);
   if (deliverLocally) {
     if (action === 'remove' || action === 'dismiss') {
+      const previous = notificationStore.list().find(item => item.key === key);
       notificationStore.remove(key); removeMirroredNotificationToast(key);
-      emitNotchActivity({ title: `${event.appName || 'Notification'} dismissed`, subtitle: enriched.sourceName, kind: 'info' });
+      if (previous?.callNotification === true) {
+        emitNotchActivity({ title: `${previous.appName || 'Phone'} call ended`, subtitle: enriched.sourceName, kind: 'call-ended' });
+      } else {
+        emitNotchActivity({ title: `${event.appName || 'Notification'} dismissed`, subtitle: enriched.sourceName, kind: 'info' });
+      }
     } else {
       notificationStore.upsert(enriched);
       showMirroredNotification(enriched);
-      emitNotchActivity({ title: event.appName || 'Notification', subtitle: String(event.title || 'New notification').slice(0, 100), kind: 'info' });
+      const safeCallActions = event.callNotification === true && Array.isArray(event.callActions)
+        ? event.callActions.filter(action => action && ['answer', 'decline', 'mute', 'end'].includes(action.id)).map(action => ({ id: action.id, label: String(action.label || action.id).slice(0, 24) }))
+        : [];
+      const callPhase = event.callPhase === 'active' ? 'active' : 'incoming';
+      const call = event.callNotification === true && event.callPhase !== 'ended' ? { sourceId: originId, notificationId, actions: safeCallActions, phase: callPhase } : null;
+      const appName = String(event.appName || 'Phone').slice(0, 60);
+      const caller = String(event.callDisplayName || event.title || '').trim();
+      const subtitle = caller && caller !== 'New notification'
+        ? caller.slice(0, 100)
+        : safeCallActions.some(action => ['answer', 'decline'].includes(action.id)) ? 'Tap to respond on your phone' : 'Open your phone to answer';
+      const endedCall = event.callNotification === true && event.callPhase === 'ended';
+      emitNotchActivity({ title: endedCall ? `Missed ${appName} call` : call ? (callPhase === 'active' ? `${appName} call in progress` : `Incoming ${appName} call`) : (event.appName || 'Notification'),
+        subtitle: call || endedCall ? subtitle : String(event.title || 'New notification').slice(0, 100), kind: call || endedCall ? 'call' : 'info', call });
     }
   }
   let relayed = 0;
@@ -698,6 +716,35 @@ app.post('/api/notifications/clear', (req, res) => {
   notificationStore.clear();
   for (const item of removed) removeMirroredNotificationToast(item.key);
   res.json({ status: 'cleared', count: removed.length });
+});
+
+app.post('/api/call/action', async (req, res) => {
+  const sourceId = String(req.body?.sourceId || '');
+  const notificationId = String(req.body?.notificationId || '');
+  const action = String(req.body?.action || '');
+  if (!sourceId || sourceId.length > 128 || !notificationId || notificationId.length > 96 || !['answer', 'decline', 'mute', 'end'].includes(action))
+    return res.status(400).json({ error: 'Invalid call action' });
+  const item = notificationStore.list().find(entry => entry.sourceId === sourceId && entry.notificationId === notificationId);
+  const actionAvailable = item?.callNotification === true && Array.isArray(item.callActions) && item.callActions.some(value => value?.id === action);
+  if (!actionAvailable) return res.status(409).json({ error: 'This call action is no longer available' });
+  if (!pairing.isTrusted(sourceId)) return res.status(403).json({ error: 'Call source is no longer trusted' });
+  const peer = deduplicatedPeerList().find(candidate => candidate.id === sourceId);
+  if (!peer) return res.status(503).json({ error: 'The phone is currently offline' });
+  const route = '/api/call/action';
+  const body = Buffer.from(JSON.stringify({ notificationId, action }), 'utf8');
+  const headers = { 'Content-Type': 'application/json', 'Content-Length': body.length, ...pairing.sign(sourceId, 'POST', route) };
+  const delivered = await new Promise(resolve => {
+    const request = http.request({ hostname: peer.address || peer.host, port: peer.port, path: route, method: 'POST', timeout: 4500, headers }, response => {
+      let responseBody = '';
+      response.setEncoding('utf8'); response.on('data', chunk => { responseBody += chunk; });
+      response.on('end', () => resolve({ ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode, body: responseBody }));
+    });
+    request.on('error', error => resolve({ ok: false, status: 0, body: error.message }));
+    request.on('timeout', () => request.destroy(new Error('timeout')));
+    request.end(body);
+  });
+  if (!delivered.ok) return res.status(delivered.status || 502).json({ error: delivered.body || 'Phone could not perform this call action' });
+  res.json({ status: 'action_sent', action });
 });
 
 app.post('/api/devices/add', async (req, res) => {

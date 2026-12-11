@@ -5,7 +5,9 @@ import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -74,6 +76,8 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                 var enabled by remember { mutableStateOf(prefs.enabled(this)) }
                 var hideContent by remember { mutableStateOf(prefs.hideContent(this)) }
                 var accessGranted by remember { mutableStateOf(prefs.listenerAllowed(this)) }
+                var callControlAllowed by remember { mutableStateOf(checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) == android.content.pm.PackageManager.PERMISSION_GRANTED) }
+                val callPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> callControlAllowed = granted }
                 var excluded by remember { mutableStateOf(prefs.excluded(this)) }
                 var appSearch by remember { mutableStateOf("") }
                 var trusted by remember { mutableStateOf(PairingManager.state.value.peers.map { NotificationRecipient(it.id, it.name, it.host) }) }
@@ -125,6 +129,16 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                                     Text(if (accessGranted) "Review access" else "Grant notification access")
                                 }
                                 if (!accessGranted) Text("After granting access, return here to enable sync.", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                            }
+                        }
+                        item {
+                            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                                Text("Call controls", color = MaterialTheme.colorScheme.onSurface)
+                                Text("Allow trusted ClipShare devices to end regular phone calls. WhatsApp calls can only be ended when WhatsApp exposes a decline or hang-up action.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                                Spacer(Modifier.height(7.dp))
+                                Button(onClick = { callPermissionLauncher.launch(android.Manifest.permission.ANSWER_PHONE_CALLS) }, enabled = !callControlAllowed) {
+                                    Text(if (callControlAllowed) "Call control enabled" else "Allow ending phone calls")
+                                }
                             }
                         }
                         item { PreferenceRow("Hide notification content", "Share app and event only; hide title and message", hideContent) { value ->
