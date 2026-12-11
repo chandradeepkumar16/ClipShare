@@ -15,6 +15,7 @@ final class MacNetworkDiscoveryManager: ObservableObject {
     private var peersMap: [String: DevicePeer] = [:]
     private var failCounts: [String: Int] = [:]
     private var sweepTask: Task<Void, Never>?
+    private var trustedHealthTask: Task<Void, Never>?
     private var bonjourBrowser: NWBrowser?
     private var pathMonitor: NWPathMonitor?
 
@@ -33,11 +34,14 @@ final class MacNetworkDiscoveryManager: ObservableObject {
         startPathMonitor()
         startBonjourBrowser()
         startPeriodicSweep()
+        startTrustedPeerHealthChecks()
     }
 
     func stop() {
         sweepTask?.cancel()
         sweepTask = nil
+        trustedHealthTask?.cancel()
+        trustedHealthTask = nil
         bonjourBrowser?.cancel()
         bonjourBrowser = nil
         pathMonitor?.cancel()
@@ -149,6 +153,36 @@ final class MacNetworkDiscoveryManager: ObservableObject {
             while let self, !Task.isCancelled {
                 await self.performSingleSweep()
                 try? await Task.sleep(nanoseconds: 120_000_000_000)
+            }
+        }
+    }
+
+    /// Probe only saved group members at a short cadence so the notch reflects
+    /// a real reachable peer promptly without repeating the full subnet scan.
+    private func startTrustedPeerHealthChecks() {
+        trustedHealthTask?.cancel()
+        trustedHealthTask = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                await self.checkTrustedPeers()
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
+    }
+
+    private func checkTrustedPeers() async {
+        guard networkAvailable else { return }
+        let pairing = PairingManager.shared.snapshot()
+        let members = pairing.role == "admin"
+            ? pairing.peers
+            : pairing.peers.filter { $0.id == pairing.adminId }
+        await withTaskGroup(of: Void.self) { group in
+            for member in members {
+                let active = peersMap[member.id]
+                let host = active?.host ?? member.host
+                let port = active?.port ?? member.port
+                group.addTask { @MainActor [weak self] in
+                    await self?.probeDevice(ip: host, port: port)
+                }
             }
         }
     }

@@ -64,6 +64,8 @@ class ClipShareNotificationListener : NotificationListenerService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sourceKeys = ConcurrentHashMap<String, String>()
     private val postedNotifications = ConcurrentHashMap<String, StatusBarNotification>()
+    private val activeCallStartedAt = ConcurrentHashMap<String, Long>()
+    private val knownCallPhases = ConcurrentHashMap<String, String>()
     @Volatile private var mutedRingerNotificationId: String? = null
     @Volatile private var previousRingerVolume: Int? = null
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -135,21 +137,59 @@ class ClipShareNotificationListener : NotificationListenerService() {
         val callLike = isTelephonyCall ||
             (sbn.packageName == "com.whatsapp" && (availableCallActions.isNotEmpty() ||
                 listOf(rawTitle, rawText).any { it.contains("call", ignoreCase = true) || it.contains("ringing", ignoreCase = true) }))
-        val hadAnswerAction = previousNotification?.notification?.let { callActions(it).any { action -> action.first == "answer" } } == true
-        val hasAnswerAction = availableCallActions.any { it.first == "answer" }
+        val text = "$rawTitle $rawText"
+        val callType = extras.takeIf { it.containsKey("android.callType") }?.getInt("android.callType", 0) ?: 0
+        val previousPhase = knownCallPhases[eventId]
+        val explicitActiveText = Regex("(?i)\\b(connected|in call|on call|talking|call in progress)\\b").containsMatchIn(text)
+        // Notification wording such as "calling" is not a reliable direction signal: some
+        // incoming-call notifications use it too. Prefer the actual CallStyle/actions.
+        val explicitOutgoingText = Regex("(?i)\\b(outgoing call|dialing|ringback|placing call)\\b").containsMatchIn(text)
+        val explicitIncomingText = Regex("(?i)\\b(incoming|ringing|call from|is calling you)\\b").containsMatchIn(text)
+        val hasIncomingCallAction = availableCallActions.any { it.first == "answer" || it.first == "decline" }
         val callPhase = when {
             !callLike -> ""
-            Regex("(?i)\\b(missed|ended|declined|rejected|disconnected)\\b").containsMatchIn("$rawTitle $rawText") -> "ended"
-            Regex("(?i)\\b(connected|ongoing|in call|on call|talking)\\b").containsMatchIn("$rawTitle $rawText") -> "active"
-            hadAnswerAction && !hasAnswerAction -> "active"
+            Regex("(?i)\\b(missed|ended|declined|rejected|disconnected)\\b").containsMatchIn(text) -> "ended"
+            explicitActiveText -> "active"
+            previousPhase == "active" -> "active"
+            // Answer/decline actions and CALL_TYPE_INCOMING are authoritative even when the
+            // app's body says "calling". This keeps decline available for WhatsApp incoming calls.
+            hasIncomingCallAction || callType == 1 || explicitIncomingText -> "incoming"
+            explicitOutgoingText -> "outgoing"
+            // Android CallStyle marks callType=2 as an ongoing call. Start the live timer from
+            // this platform state; textual "calling" alone remains in the connecting phase.
+            callType == 2 -> "active"
+            previousPhase == "outgoing" -> "outgoing"
             else -> "incoming"
         }
+        if (callPhase == "active") activeCallStartedAt.putIfAbsent(eventId, System.currentTimeMillis())
+        else activeCallStartedAt.remove(eventId)
+        if (callLike && callPhase != "ended") knownCallPhases[eventId] = callPhase
+        else { activeCallStartedAt.remove(eventId); knownCallPhases.remove(eventId) }
         postedNotifications[eventId] = sbn
-        val callActions = if (callLike && callPhase != "ended") availableCallActions else emptyList()
-        val actionMetadata = callActions.map { JSONObject().put("id", it.first).put("label", it.second) }.toMutableList()
-        if (callLike && callPhase != "ended" && callActions.none { it.first == "mute" }) actionMetadata.add(JSONObject().put("id", "mute").put("label", "Mute"))
-        if (callLike && callPhase != "ended" && isCarrierCall(sbn) && actionMetadata.none { it.optString("id") == "end" }) {
-            actionMetadata.add(JSONObject().put("id", "end").put("label", "End call"))
+        val callActions = if (!callLike || callPhase == "ended") emptyList() else availableCallActions.filter {
+            callPhase == "incoming" || it.first !in setOf("answer", "decline")
+        }
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val actionMetadata = callActions.map {
+            val label = if (callPhase == "incoming" && it.first == "end") "Decline" else it.second
+            JSONObject().put("id", it.first).put("label", label)
+        }.toMutableList()
+        if (callLike && callPhase != "ended" && callActions.none { it.first == "mute" }) {
+            val muted = callPhase != "incoming" && audio.isMicrophoneMute
+            actionMetadata.add(JSONObject().put("id", if (muted) "unmute" else "mute")
+                .put("label", if (callPhase == "incoming") "Mute ringer" else if (muted) "Unmute mic" else "Mute mic"))
+        } else if (callLike && callPhase != "ended") {
+            actionMetadata.replaceAll { item ->
+                if (item.optString("id") == "mute" && callPhase != "incoming") item.put("label", "Mute mic")
+                else if (item.optString("id") == "mute") item.put("label", "Mute ringer") else item
+            }
+        }
+        val phoneControlGranted = checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED
+        if (callLike && callPhase != "ended" && isCarrierCall(sbn) && phoneControlGranted) {
+            if (callPhase == "incoming" && actionMetadata.none { it.optString("id") == "answer" }) {
+                actionMetadata.add(JSONObject().put("id", "answer").put("label", "Answer"))
+            }
+            if (actionMetadata.none { it.optString("id") == "end" }) actionMetadata.add(JSONObject().put("id", "end").put("label", "End call"))
         }
         val callDisplayName = if (privateContent) "" else callDisplayName(rawTitle, rawText, appName)
         val event = JSONObject()
@@ -161,6 +201,7 @@ class ClipShareNotificationListener : NotificationListenerService() {
             .put("ongoing", sbn.isOngoing).put("clearable", sbn.isClearable)
             .put("callNotification", callLike)
             .put("callPhase", callPhase)
+            .put("callStartedAt", activeCallStartedAt[eventId] ?: 0L)
             .put("callDisplayName", callDisplayName)
             .put("callActions", JSONArray(actionMetadata))
             .put("appIcon", appIcon(sbn.packageName))
@@ -175,6 +216,7 @@ class ClipShareNotificationListener : NotificationListenerService() {
         if (!NotificationSyncPreferences.enabled(this) || sbn.packageName == packageName || sbn.packageName in NotificationSyncPreferences.excluded(this)) return
         sourceKeys.remove(id)
         postedNotifications.remove(id)
+        activeCallStartedAt.remove(id); knownCallPhases.remove(id)
         NotificationSyncOutbox.enqueue(this, JSONObject().put("action", "remove").put("notificationId", id)
             .put("packageName", sbn.packageName).put("timestamp", System.currentTimeMillis())
             .put("targetIds", JSONArray(NotificationSyncPreferences.targets(this))))
@@ -197,7 +239,7 @@ class ClipShareNotificationListener : NotificationListenerService() {
 
     /** Invokes only call actions exposed by the current trusted call notification. */
     internal fun performCallAction(notificationId: String, requestedAction: String): Boolean {
-        if (requestedAction !in setOf("answer", "decline", "mute", "end")) return false
+        if (requestedAction !in setOf("answer", "decline", "mute", "unmute", "end")) return false
         val sbn = postedNotifications[notificationId]
             ?: activeNotifications.orEmpty().firstOrNull { eventKey(it) == notificationId }
             ?: return false
@@ -211,7 +253,22 @@ class ClipShareNotificationListener : NotificationListenerService() {
             ).any { it.contains("call", ignoreCase = true) || it.contains("ringing", ignoreCase = true) }))
         if (!callLike) return false
         val action = availableCallActions.firstOrNull { it.first == requestedAction }
-        if (requestedAction == "mute" && action == null) return muteRinger(notificationId)
+        val phase = knownCallPhases[notificationId] ?: "incoming"
+        if (requestedAction == "mute" && action == null) {
+            return if (phase == "incoming") muteRinger(notificationId) else setMicrophoneMuted(notificationId, true)
+        }
+        if (requestedAction == "unmute" && action == null) return setMicrophoneMuted(notificationId, false)
+        if (requestedAction == "answer" && action == null) {
+            if (!isCarrierCall(sbn) || checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) return false
+            return try {
+                @Suppress("DEPRECATION")
+                (getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager).acceptRingingCall()
+                true
+            } catch (error: Exception) {
+                Log.w(TAG, "Android did not allow answering this call", error)
+                false
+            }
+        }
         if (requestedAction == "end" && action == null) {
             if (!isCarrierCall(sbn)) return false
             if (checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) {
@@ -227,11 +284,33 @@ class ClipShareNotificationListener : NotificationListenerService() {
             }
         }
         action ?: return false
-        return try { action.third.send(); true } catch (error: PendingIntent.CanceledException) {
+        return try {
+            action.third.send()
+            mainHandler.postDelayed({
+                val latest = activeNotifications.orEmpty().firstOrNull { eventKey(it) == notificationId }
+                if (latest != null) capturePostedNotification(latest, "call-action-refresh")
+            }, 450L)
+            true
+        } catch (error: PendingIntent.CanceledException) {
             Log.w(TAG, "Call action expired for $notificationId", error); false
         } catch (error: Exception) {
             Log.w(TAG, "Call action failed for $notificationId", error); false
         }
+    }
+
+    private fun setMicrophoneMuted(notificationId: String, muted: Boolean): Boolean = try {
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audio.isMicrophoneMute = muted
+        val applied = audio.isMicrophoneMute == muted
+        if (applied) {
+            postedNotifications[notificationId]?.let { current ->
+                mainHandler.post { capturePostedNotification(current, "call-mute-updated") }
+            }
+        }
+        applied
+    } catch (error: Exception) {
+        Log.w(TAG, "Android did not allow changing microphone mute state", error)
+        false
     }
 
     /** KDE-style mute fallback for call notifications without a published mute PendingIntent. */
@@ -253,6 +332,10 @@ class ClipShareNotificationListener : NotificationListenerService() {
             mainHandler.postDelayed(task, 120_000L)
         }
         return true
+    }
+
+    internal fun refreshActiveCallNotifications() {
+        activeNotifications.orEmpty().filter(::isTelephonyCall).forEach { capturePostedNotification(it, "call-control-permission") }
     }
 
     private fun restoreMutedRinger(notificationId: String) {
@@ -288,9 +371,10 @@ class ClipShareNotificationListener : NotificationListenerService() {
             val label = action.title?.toString()?.trim().orEmpty()
             val normalized = label.lowercase()
             val id = when {
-                Regex("\\b(answer|accept|join)\\b").containsMatchIn(normalized) -> "answer"
+                Regex("\\b(answer|accept|join|pick up)\\b").containsMatchIn(normalized) -> "answer"
                 Regex("\\b(decline|reject)\\b").containsMatchIn(normalized) -> "decline"
                 Regex("\\b(hang up|end call|disconnect)\\b|^end$").containsMatchIn(normalized) -> "end"
+                Regex("\\bunmute\\b").containsMatchIn(normalized) -> "unmute"
                 Regex("\\b(mute|silence)\\b").containsMatchIn(normalized) -> "mute"
                 else -> return@mapNotNull null
             }

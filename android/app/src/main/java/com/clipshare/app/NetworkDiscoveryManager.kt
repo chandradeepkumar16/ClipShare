@@ -102,14 +102,6 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
         } catch (e: Exception) { Log.w(TAG, "Wi-Fi callback unavailable: ${e.message}") }
     }
 
-    fun rescan() {
-        if (!isScanning) { start(); return }
-        sweepScope.launch {
-            sweepJob?.cancelAndJoin()
-            if (isScanning) startPeriodicSweep()
-        }
-    }
-
     fun stop() {
         isScanning = false
         sweepJob?.cancel()
@@ -340,18 +332,30 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun rescan() {
         if (!isScanning) {
             start()
             return
         }
         refreshWifiDiscovery()
-        val prefix = getSubnetPrefix() ?: return
-        val dispatcher = Dispatchers.IO.limitedParallelism(48)
         sweepScope.launch {
-            (1..254).map { host ->
-                launch(dispatcher) { probeDevice("$prefix.$host", 52520) }
-            }.joinAll()
+            sweepJob?.cancelAndJoin()
+            val dispatcher = Dispatchers.IO.limitedParallelism(48)
+            val probes = mutableListOf<Job>()
+            for (entry in _manualEndpoints) {
+                probes += launch(dispatcher) {
+                    val parts = entry.split(":")
+                    val port = parts.getOrNull(1)?.toIntOrNull()
+                    if (port != null) probeDevice(parts[0], port)
+                    else candidatePorts.forEach { candidate -> probeDevice(parts[0], candidate) }
+                }
+            }
+            getSubnetPrefix()?.let { prefix ->
+                probes += (1..254).map { host -> launch(dispatcher) { probeDevice("$prefix.$host", 52520) } }
+            }
+            probes.joinAll()
+            if (isScanning) startPeriodicSweep()
         }
     }
 

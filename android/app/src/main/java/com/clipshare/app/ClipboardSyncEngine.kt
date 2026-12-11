@@ -172,7 +172,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                             val request = JSONObject(call.receiveText())
                             val notificationId = request.optString("notificationId").take(96)
                             val action = request.optString("action")
-                            if (notificationId.isBlank() || action !in setOf("answer", "decline", "mute", "end")) {
+                            if (notificationId.isBlank() || action !in setOf("answer", "decline", "mute", "unmute", "end")) {
                                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid call action"))
                                 return@post
                             }
@@ -183,7 +183,13 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                             }
                             val executed = listener.performCallAction(notificationId, action)
                             if (!executed) {
-                                call.respond(HttpStatusCode.Conflict, mapOf("error" to "This call is no longer active or Android did not expose this action"))
+                                val reason = when (action) {
+                                    "mute", "unmute" -> "Android could not change the microphone mute state; use the calling app's call controls"
+                                    "answer" -> "Android or the calling app did not accept the answer action"
+                                    "end", "decline" -> "Android or the calling app did not end the call"
+                                    else -> "This call is no longer active"
+                                }
+                                call.respond(HttpStatusCode.Conflict, mapOf("error" to reason))
                                 return@post
                             }
                             call.respond(mapOf("status" to "action_sent", "action" to action))

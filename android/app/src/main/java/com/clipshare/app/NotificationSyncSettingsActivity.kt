@@ -77,7 +77,10 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                 var hideContent by remember { mutableStateOf(prefs.hideContent(this)) }
                 var accessGranted by remember { mutableStateOf(prefs.listenerAllowed(this)) }
                 var callControlAllowed by remember { mutableStateOf(checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) == android.content.pm.PackageManager.PERMISSION_GRANTED) }
-                val callPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> callControlAllowed = granted }
+                val callPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                    callControlAllowed = granted
+                    if (granted) ClipShareNotificationListener.instance?.refreshActiveCallNotifications()
+                }
                 var excluded by remember { mutableStateOf(prefs.excluded(this)) }
                 var appSearch by remember { mutableStateOf("") }
                 var trusted by remember { mutableStateOf(PairingManager.state.value.peers.map { NotificationRecipient(it.id, it.name, it.host) }) }
@@ -134,10 +137,10 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                         item {
                             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                                 Text("Call controls", color = MaterialTheme.colorScheme.onSurface)
-                                Text("Allow trusted ClipShare devices to end regular phone calls. WhatsApp calls can only be ended when WhatsApp exposes a decline or hang-up action.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                                Text("Allow trusted ClipShare devices to answer or end regular phone calls. WhatsApp calls can only be controlled when WhatsApp exposes an answer or decline action.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                                 Spacer(Modifier.height(7.dp))
                                 Button(onClick = { callPermissionLauncher.launch(android.Manifest.permission.ANSWER_PHONE_CALLS) }, enabled = !callControlAllowed) {
-                                    Text(if (callControlAllowed) "Call control enabled" else "Allow ending phone calls")
+                                    Text(if (callControlAllowed) "Call control enabled" else "Allow phone call controls")
                                 }
                             }
                         }

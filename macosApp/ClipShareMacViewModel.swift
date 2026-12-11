@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 final class ClipShareMacViewModel: ObservableObject {
     @Published var peers: [DevicePeer] = []
+    @Published private(set) var networkAvailable = true
     @Published var pairingState = PairingManager.shared.snapshot()
     @Published var clipboardHistory: [ClipboardHistoryItem] = []
     @Published var transferHistory: [FileTransferRecord] = []
@@ -78,6 +79,14 @@ final class ClipShareMacViewModel: ObservableObject {
     private var lastAutoPeekTrackKey = ""
     private var mediaProgressTimer: Timer?
 
+    var notchConnectionState: NotchConnectionState {
+        let groupConfigured = pairingState.role == "member" ||
+            (pairingState.role == "admin" && !pairingState.peers.isEmpty)
+        if networkAvailable && !deduplicatedPeers().isEmpty { return .connected }
+        if networkAvailable && groupConfigured { return .connecting }
+        return .disconnected
+    }
+
     init() {
         clipboardHistory = HistoryPersistenceStore.shared.loadClipboardHistory()
         transferHistory = HistoryPersistenceStore.shared.loadTransfers()
@@ -87,6 +96,13 @@ final class ClipShareMacViewModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] updated in
                 self?.peers = updated
+            }
+            .store(in: &cancellables)
+
+        discoveryManager.$networkAvailable
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] available in
+                self?.networkAvailable = available
             }
             .store(in: &cancellables)
 

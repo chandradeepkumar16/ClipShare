@@ -131,19 +131,15 @@ struct HardwareNotchView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(peers.isEmpty ? accentAmber : accentGreen)
+                            .fill(vm.notchConnectionState.color)
                             .frame(width: 6, height: 6)
                         if !layout.isStealthCollapsed {
                             Text("ClipShare")
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.92))
                         }
-                        if peers.count > 0 {
-                            Text("\(peers.count)")
-                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(accentGreen)
-                                .contentTransition(.numericText())
-                        }
+                        ConnectionHeartbeat(state: vm.notchConnectionState)
+                            .frame(width: 38, height: 16)
                     }
                     .padding(.horizontal, 10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -154,14 +150,16 @@ struct HardwareNotchView: View {
                 HStack(spacing: 0) {
                     if layout.isStealthCollapsed {
                         stealthLeftWing
-                        Color.clear
-                            .frame(width: metrics.notchWidth, height: layout.neckHeight)
+                        ConnectionHeartbeat(state: vm.notchConnectionState)
+                            .frame(width: layout.wingWidth, height: layout.neckHeight)
                         stealthRightWing
                     } else {
                         standardLeftWing
-                        // Strictly open space behind the physical MacBook Air camera housing
+                        // Keep the physical camera cutout clear; render in its visible right wing.
                         Color.clear
                             .frame(width: metrics.notchWidth, height: layout.neckHeight)
+                        ConnectionHeartbeat(state: vm.notchConnectionState)
+                            .frame(width: layout.wingWidth, height: layout.neckHeight)
                         standardRightWing
                     }
                 }
@@ -178,7 +176,7 @@ struct HardwareNotchView: View {
                 .fill(
                     !vm.activeTransfers.isEmpty
                         ? accentBlue
-                        : (!vm.pendingScreenshots.isEmpty ? accentAmber : (peers.isEmpty ? Color.white.opacity(0.35) : accentGreen))
+                        : (!vm.pendingScreenshots.isEmpty ? accentAmber : vm.notchConnectionState.color)
                 )
                 .frame(width: 5, height: 5)
                 .frame(width: layout.wingWidth, height: layout.neckHeight, alignment: .center)
@@ -1691,5 +1689,103 @@ private final class NotchSendMenuCoordinator: NSObject {
 
     @objc func broadcastAll() {
         viewModel?.pickAndSendFilesToAll(allowFolders: true)
+    }
+}
+
+enum NotchConnectionState: Equatable {
+    case connected
+    case connecting
+    case disconnected
+
+    var color: Color {
+        switch self {
+        case .connected: return Color(red: 0.19, green: 0.82, blue: 0.35)
+        case .connecting: return Color(red: 1.0, green: 0.62, blue: 0.04)
+        case .disconnected: return Color(red: 0.48, green: 0.50, blue: 0.54)
+        }
+    }
+
+    var signalLevel: CGFloat {
+        switch self {
+        case .connected: return 1
+        case .connecting: return 0.34
+        case .disconnected: return 0
+        }
+    }
+}
+
+/// A tiny programmatically rendered ECG. TimelineView keeps phase tied to monotonic
+/// wall time, so frames stay smooth when SwiftUI coalesces updates or the window animates.
+private struct ConnectionHeartbeat: View {
+    let state: NotchConnectionState
+
+    @State private var signalLevel: CGFloat = 0
+    @State private var strokeColor = NotchConnectionState.disconnected.color
+
+    private let period: CGFloat = 52
+    private let phaseRate: CGFloat = 62
+    private let keys: [(CGFloat, CGFloat)] = [
+        (0, 0), (5, 0), (8, 0.12), (11, 0.25), (14, 0),
+        (18, 0), (20, -0.18), (22, 1.55), (24, -0.38), (26, 0),
+        (31, 0), (35, 0.10), (39, 0.28), (43, 0), (52, 0)
+    ]
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: false)) { timeline in
+            Canvas { context, size in
+                guard size.width > 4, size.height > 4 else { return }
+                let phase = CGFloat(timeline.date.timeIntervalSinceReferenceDate) * phaseRate
+                let centerY = size.height / 2
+                let amplitude = min(5.0, size.height * 0.30) * signalLevel
+                var path = Path()
+                let step: CGFloat = 1.5
+                var x: CGFloat = 0
+                while x <= size.width {
+                    let y = centerY - (signal(at: x - phase) * amplitude)
+                    if x == 0 { path.move(to: CGPoint(x: x, y: y)) }
+                    else { path.addLine(to: CGPoint(x: x, y: y)) }
+                    x += step
+                }
+
+                if signalLevel > 0.02 {
+                    context.drawLayer { layer in
+                        layer.addFilter(.shadow(color: strokeColor.opacity(0.35), radius: 1.4))
+                        layer.stroke(path, with: .color(strokeColor), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                    }
+                } else {
+                    context.stroke(path, with: .color(strokeColor.opacity(0.82)), style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
+                }
+
+                let scannerX = phase.truncatingRemainder(dividingBy: max(size.width, 1))
+                let scanner = CGRect(x: scannerX - 1.6, y: centerY - 1.6, width: 3.2, height: 3.2)
+                context.fill(Path(ellipseIn: scanner), with: .color(strokeColor))
+            }
+        }
+        .onAppear { apply(state, animated: false) }
+        .onChange(of: state) { _, next in apply(next, animated: true) }
+        .accessibilityLabel(state == .connected ? "Connected heartbeat" : state == .connecting ? "Reconnecting" : "Disconnected flatline")
+    }
+
+    private func apply(_ newState: NotchConnectionState, animated: Bool) {
+        let changes = {
+            signalLevel = newState.signalLevel
+            strokeColor = newState.color
+        }
+        if animated { withAnimation(.easeInOut(duration: 0.42), changes) }
+        else { changes() }
+    }
+
+    private func signal(at rawPosition: CGFloat) -> CGFloat {
+        let position = (rawPosition.truncatingRemainder(dividingBy: period) + period)
+            .truncatingRemainder(dividingBy: period)
+        for index in 0..<(keys.count - 1) {
+            let a = keys[index]
+            let b = keys[index + 1]
+            if position >= a.0 && position <= b.0 {
+                let t = (position - a.0) / max(0.001, b.0 - a.0)
+                return a.1 + ((b.1 - a.1) * t)
+            }
+        }
+        return 0
     }
 }

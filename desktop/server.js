@@ -655,34 +655,42 @@ app.post('/api/notifications/event', async (req, res) => {
   const bodyTargets = Array.isArray(event.targetIds) ? event.targetIds.map(String).filter(Boolean) : [];
   const targets = new Set(bodyTargets);
   const key = `${originId}:${notificationId}`;
+  const previousNotification = notificationStore.list().find(item => item.key === key);
   const enriched = { ...event, key, sourceId: originId,
     sourceName: String(event.originDeviceName || discoveredPeers.get(originId)?.name || originId).slice(0, 100),
     receivedAt: Date.now() };
   const deliverLocally = targets.size === 0 || targets.has(DEVICE_ID);
   if (deliverLocally) {
     if (action === 'remove' || action === 'dismiss') {
-      const previous = notificationStore.list().find(item => item.key === key);
       notificationStore.remove(key); removeMirroredNotificationToast(key);
-      if (previous?.callNotification === true) {
-        emitNotchActivity({ title: `${previous.appName || 'Phone'} call ended`, subtitle: enriched.sourceName, kind: 'call-ended' });
+      if (previousNotification?.callNotification === true) {
+        emitNotchActivity({ title: `${previousNotification.appName || 'Phone'} call ended`, subtitle: enriched.sourceName, kind: 'call-ended' });
       } else {
         emitNotchActivity({ title: `${event.appName || 'Notification'} dismissed`, subtitle: enriched.sourceName, kind: 'info' });
       }
     } else {
       notificationStore.upsert(enriched);
       showMirroredNotification(enriched);
-      const safeCallActions = event.callNotification === true && Array.isArray(event.callActions)
-        ? event.callActions.filter(action => action && ['answer', 'decline', 'mute', 'end'].includes(action.id)).map(action => ({ id: action.id, label: String(action.label || action.id).slice(0, 24) }))
+      let safeCallActions = event.callNotification === true && Array.isArray(event.callActions)
+        ? event.callActions.filter(action => action && ['answer', 'decline', 'mute', 'unmute', 'end'].includes(action.id)).map(action => ({ id: action.id, label: String(action.label || action.id).slice(0, 24) }))
         : [];
-      const callPhase = event.callPhase === 'active' ? 'active' : 'incoming';
-      const call = event.callNotification === true && event.callPhase !== 'ended' ? { sourceId: originId, notificationId, actions: safeCallActions, phase: callPhase } : null;
+      const callPhase = ['incoming', 'outgoing', 'active'].includes(event.callPhase) ? event.callPhase : 'incoming';
+      if (event.callNotification === true && event.callPhase !== 'ended' && previousNotification?.callNotification === true) {
+        const actionMap = new Map(safeCallActions.map(action => [action.id, action]));
+        for (const action of previousNotification.callActions || []) if (!actionMap.has(action?.id)) actionMap.set(action.id, action);
+        safeCallActions = [...actionMap.values()].filter(action => callPhase === 'incoming' || !['answer', 'decline'].includes(action.id));
+      }
+      const callStartedAt = Number(event.callStartedAt) || (callPhase === 'active'
+        ? Number(previousNotification?.callStartedAt) || Date.now()
+        : 0);
+      const call = event.callNotification === true && event.callPhase !== 'ended' ? { sourceId: originId, notificationId, actions: safeCallActions, phase: callPhase, startedAt: callStartedAt } : null;
       const appName = String(event.appName || 'Phone').slice(0, 60);
       const caller = String(event.callDisplayName || event.title || '').trim();
       const subtitle = caller && caller !== 'New notification'
         ? caller.slice(0, 100)
-        : safeCallActions.some(action => ['answer', 'decline'].includes(action.id)) ? 'Tap to respond on your phone' : 'Open your phone to answer';
+        : callPhase === 'incoming' ? 'Incoming call' : callPhase === 'outgoing' ? 'Calling…' : 'Call connected';
       const endedCall = event.callNotification === true && event.callPhase === 'ended';
-      emitNotchActivity({ title: endedCall ? `Missed ${appName} call` : call ? (callPhase === 'active' ? `${appName} call in progress` : `Incoming ${appName} call`) : (event.appName || 'Notification'),
+      emitNotchActivity({ title: endedCall ? `${appName} call ended` : call ? (callPhase === 'incoming' ? `Incoming ${appName} call` : callPhase === 'outgoing' ? `Calling with ${appName}` : `${appName} call in progress`) : (event.appName || 'Notification'),
         subtitle: call || endedCall ? subtitle : String(event.title || 'New notification').slice(0, 100), kind: call || endedCall ? 'call' : 'info', call });
     }
   }
@@ -722,7 +730,7 @@ app.post('/api/call/action', async (req, res) => {
   const sourceId = String(req.body?.sourceId || '');
   const notificationId = String(req.body?.notificationId || '');
   const action = String(req.body?.action || '');
-  if (!sourceId || sourceId.length > 128 || !notificationId || notificationId.length > 96 || !['answer', 'decline', 'mute', 'end'].includes(action))
+  if (!sourceId || sourceId.length > 128 || !notificationId || notificationId.length > 96 || !['answer', 'decline', 'mute', 'unmute', 'end'].includes(action))
     return res.status(400).json({ error: 'Invalid call action' });
   const item = notificationStore.list().find(entry => entry.sourceId === sourceId && entry.notificationId === notificationId);
   const actionAvailable = item?.callNotification === true && Array.isArray(item.callActions) && item.callActions.some(value => value?.id === action);

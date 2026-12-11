@@ -531,13 +531,14 @@ $xaml = @'
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
                 <TextBlock x:Name="PeekAlertTitle" Text="" Foreground="#FFFFFF" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                 <TextBlock x:Name="PeekAlertSubtitle" Text="" Foreground="#A8FFFFFF" FontSize="10.5" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="PeekCallDuration" Text="" Foreground="#63E58B" FontSize="9.5" Visibility="Collapsed"/>
               </StackPanel>
               <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="PeekCallAnswerBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Margin="0,0,5,0" Background="#2430D158" Visibility="Collapsed" ToolTip="Answer this call on your phone">
                   <TextBlock Text="Answer" Foreground="#63E58B" FontSize="10.5" FontWeight="SemiBold"/>
                 </Button>
                 <Button x:Name="PeekCallMuteBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Margin="0,0,5,0" Background="#22FFFFFF" Visibility="Collapsed" ToolTip="Mute this call on your phone">
-                  <TextBlock Text="Mute" Foreground="#E5FFFFFF" FontSize="10.5" FontWeight="SemiBold"/>
+                  <TextBlock x:Name="PeekCallMuteText" Text="Mute" Foreground="#E5FFFFFF" FontSize="10.5" FontWeight="SemiBold"/>
                 </Button>
                 <Button x:Name="PeekCallEndBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Margin="0,0,5,0" Background="#24FF453A" Visibility="Collapsed" ToolTip="End or decline this call on your phone">
                   <TextBlock x:Name="PeekCallEndText" Text="End call" Foreground="#FF8A82" FontSize="10.5" FontWeight="SemiBold"/>
@@ -560,19 +561,20 @@ $xaml = @'
             </Grid.RowDefinitions>
 
             <!-- Priority Banners (Incoming Screenshot Approval / Live Transfer Bar) -->
-            <StackPanel Grid.Row="0" Margin="0,0,0,7">
+            <StackPanel x:Name="PriorityBanners" Grid.Row="0" Margin="0,0,0,7" Visibility="Collapsed">
               <Border x:Name="ExpandedCallBanner" Background="#1E0A84FF" BorderBrush="#550A84FF" BorderThickness="0.8"
                       CornerRadius="11" Padding="10,7" Margin="0,0,0,6" Visibility="Collapsed">
                 <DockPanel LastChildFill="True">
                   <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                     <Button x:Name="ExpandedCallAnswerBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Margin="0,0,5,0" Background="#2430D158" Visibility="Collapsed"><TextBlock Text="Answer" Foreground="#63E58B" FontSize="10.5" FontWeight="SemiBold"/></Button>
-                    <Button x:Name="ExpandedCallMuteBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Margin="0,0,5,0" Background="#22FFFFFF" Visibility="Collapsed"><TextBlock Text="Mute" Foreground="#E5FFFFFF" FontSize="10.5" FontWeight="SemiBold"/></Button>
+                    <Button x:Name="ExpandedCallMuteBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Margin="0,0,5,0" Background="#22FFFFFF" Visibility="Collapsed"><TextBlock x:Name="ExpandedCallMuteText" Text="Mute" Foreground="#E5FFFFFF" FontSize="10.5" FontWeight="SemiBold"/></Button>
                     <Button x:Name="ExpandedCallEndBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Margin="0,0,5,0" Background="#24FF453A" Visibility="Collapsed"><TextBlock x:Name="ExpandedCallEndText" Text="End call" Foreground="#FF8A82" FontSize="10.5" FontWeight="SemiBold"/></Button>
                     <Button x:Name="ExpandedCallDeclineBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Background="#24FF453A" Visibility="Collapsed"><TextBlock x:Name="ExpandedCallDeclineText" Text="Decline" Foreground="#FF8A82" FontSize="10.5" FontWeight="SemiBold"/></Button>
                   </StackPanel>
                   <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
                     <TextBlock x:Name="ExpandedCallTitle" Foreground="#FFFFFF" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                     <TextBlock x:Name="ExpandedCallSubtitle" Foreground="#A8FFFFFF" FontSize="10.5" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="ExpandedCallDuration" Text="" Foreground="#63E58B" FontSize="9.5" Visibility="Collapsed"/>
                   </StackPanel>
                 </DockPanel>
               </Border>
@@ -622,7 +624,7 @@ $xaml = @'
               </Grid.ColumnDefinitions>
 
               <!-- Left Column: Album Art + Media Transport + CoreAudio 0ms Hardware Volume -->
-              <StackPanel Grid.Column="0" VerticalAlignment="Center">
+              <StackPanel Grid.Column="0" VerticalAlignment="Top" Margin="0,14,0,0">
                 <Grid Margin="0,0,0,10">
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="60"/>
@@ -740,7 +742,7 @@ $xaml = @'
               <Border Grid.Column="1" Width="1" Height="148" Background="#1CFFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
 
               <!-- Right Column: Connected Devices + Clipboard Card + Quick Actions -->
-              <StackPanel Grid.Column="2" VerticalAlignment="Center">
+              <StackPanel Grid.Column="2" VerticalAlignment="Top" Margin="0,14,0,0">
                 <!-- Connected Row -->
                 <DockPanel Margin="0,0,0,8">
                   <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -974,15 +976,20 @@ $peekAlertSubtitle = $win.FindName("PeekAlertSubtitle")
 $peekRevealBtn = $win.FindName("PeekRevealBtn")
 $peekCallAnswerBtn = $win.FindName("PeekCallAnswerBtn")
 $peekCallMuteBtn = $win.FindName("PeekCallMuteBtn")
+$peekCallMuteText = $win.FindName("PeekCallMuteText")
+$peekCallDuration = $win.FindName("PeekCallDuration")
 $peekCallEndBtn = $win.FindName("PeekCallEndBtn")
 $peekCallEndText = $win.FindName("PeekCallEndText")
 $peekCallDeclineBtn = $win.FindName("PeekCallDeclineBtn")
 $peekCallDeclineText = $win.FindName("PeekCallDeclineText")
 $expandedCallBanner = $win.FindName("ExpandedCallBanner")
+$priorityBanners = $win.FindName("PriorityBanners")
 $expandedCallTitle = $win.FindName("ExpandedCallTitle")
 $expandedCallSubtitle = $win.FindName("ExpandedCallSubtitle")
 $expandedCallAnswerBtn = $win.FindName("ExpandedCallAnswerBtn")
 $expandedCallMuteBtn = $win.FindName("ExpandedCallMuteBtn")
+$expandedCallMuteText = $win.FindName("ExpandedCallMuteText")
+$expandedCallDuration = $win.FindName("ExpandedCallDuration")
 $expandedCallEndBtn = $win.FindName("ExpandedCallEndBtn")
 $expandedCallEndText = $win.FindName("ExpandedCallEndText")
 $expandedCallDeclineBtn = $win.FindName("ExpandedCallDeclineBtn")
@@ -1168,7 +1175,7 @@ function Update-NotchGeometry {
     $h = $notchShell.ActualHeight
     if ($h -le 1) { $h = $notchShell.Height }
 
-    $t = [Math]::Max(0.0, [Math]::Min(1.0, ($h - $script:H_COLLAPSED) / ($script:H_EXPANDED - $script:H_COLLAPSED)))
+    $t = if ($script:presentation -eq "expanded") { 1.0 } else { [Math]::Max(0.0, [Math]::Min(1.0, ($h - $script:H_COLLAPSED) / ($script:H_EXPANDED - $script:H_COLLAPSED))) }
     $topR = 6.0 + (6.0 * $t)
     $botR = 11.0 + (11.0 * $t)
 
@@ -1238,8 +1245,18 @@ function Invoke-ApiPostAsync([string]$path, $bodyObj) {
         $uploadCompleted = {
             param($sender, $args)
             if ($args.Error -and $requestPath -eq "/api/call/action") {
-                $script:peekAlertSubtitle.Text = "Call control failed · check phone permission or call availability"
-                $script:expandedCallSubtitle.Text = "Call control failed · check phone permission or call availability"
+                $message = "Call action failed"
+                try {
+                    $response = $args.Error.Response
+                    if ($response) {
+                        $reader = New-Object System.IO.StreamReader($response.GetResponseStream())
+                        $body = $reader.ReadToEnd(); $reader.Dispose(); $response.Dispose()
+                        $detail = ($body | ConvertFrom-Json -ErrorAction Stop).error
+                        if ($detail) { $message = [string]$detail }
+                    } elseif ($args.Error.InnerException) { $message = [string]$args.Error.InnerException.Message }
+                } catch {}
+                $script:peekAlertSubtitle.Text = $message
+                $script:expandedCallSubtitle.Text = $message
             }
             try { $sender.Dispose() } catch {}
         }.GetNewClosure()
@@ -1263,12 +1280,59 @@ function Select-NotchTab([string]$tab) {
 
     if ($tab -ne "notch") { Close-QuickNoteInput }
     if ($tab -ne "devices") { Close-ManualIpInput }
+    if ($script:presentation -eq "expanded") { Update-ExpandedNotchSize }
 }
 
 $easeOut = New-Object System.Windows.Media.Animation.QuarticEase
 $easeOut.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseOut
 $easeInOut = New-Object System.Windows.Media.Animation.CubicEase
 $easeInOut.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseInOut
+
+function Get-ExpandedNotchSize {
+    $panel = switch ($script:selectedTab) {
+        "tray" { $trayTabPanel }
+        "devices" { $devicesTabPanel }
+        default { $notchTabPanel }
+    }
+    $workArea = [System.Windows.SystemParameters]::WorkArea
+    $maxW = [Math]::Max(540.0, [Math]::Min(980.0, $workArea.Width - 36.0))
+    $maxH = [Math]::Max(220.0, [Math]::Min(600.0, $workArea.Height - 72.0))
+    $infinite = [double]::PositiveInfinity
+
+    # Measure the selected tab and any visible priority banner at natural size.
+    # The notch is then bounded to the monitor, with scroll viewers handling overflow.
+    $panel.Measure([System.Windows.Size]::new($infinite, $infinite))
+    $priorityBanners.Measure([System.Windows.Size]::new($infinite, $infinite))
+    $naturalWidth = [Math]::Max($panel.DesiredSize.Width, $priorityBanners.DesiredSize.Width)
+    if ([double]::IsNaN($naturalWidth) -or [double]::IsInfinity($naturalWidth) -or $naturalWidth -lt 1) {
+        $naturalWidth = $script:W_EXPANDED - 36.0
+    }
+    $width = [Math]::Ceiling([Math]::Max(540.0, [Math]::Min($maxW, $naturalWidth + 36.0)))
+
+    $expandedBody.Measure([System.Windows.Size]::new($width, $infinite))
+    $naturalHeight = $expandedBody.DesiredSize.Height + 34.0
+    if ([double]::IsNaN($naturalHeight) -or [double]::IsInfinity($naturalHeight) -or $naturalHeight -lt 1) {
+        $naturalHeight = $script:H_EXPANDED
+    }
+    $height = [Math]::Ceiling([Math]::Max(190.0, [Math]::Min($maxH, $naturalHeight)))
+    return [PSCustomObject]@{ Width = $width; Height = $height }
+}
+
+function Update-ExpandedNotchSize([int]$durationMs = 150) {
+    if ($script:presentation -ne "expanded" -or $expandedBody.Visibility -ne [System.Windows.Visibility]::Visible) { return }
+    $target = Get-ExpandedNotchSize
+    $currentW = if ($notchShell.ActualWidth -gt 1) { $notchShell.ActualWidth } else { $notchShell.Width }
+    $currentH = if ($notchShell.ActualHeight -gt 1) { $notchShell.ActualHeight } else { $notchShell.Height }
+    if ([Math]::Abs($currentW - $target.Width) -lt 3 -and [Math]::Abs($currentH - $target.Height) -lt 3) { return }
+
+    $duration = [TimeSpan]::FromMilliseconds($durationMs)
+    $widthAnimation = New-Object System.Windows.Media.Animation.DoubleAnimation($currentW, $target.Width, $duration)
+    $heightAnimation = New-Object System.Windows.Media.Animation.DoubleAnimation($currentH, $target.Height, $duration)
+    $widthAnimation.EasingFunction = $easeOut
+    $heightAnimation.EasingFunction = $easeOut
+    $notchShell.BeginAnimation([System.Windows.FrameworkElement]::WidthProperty, $widthAnimation)
+    $notchShell.BeginAnimation([System.Windows.FrameworkElement]::HeightProperty, $heightAnimation)
+}
 
 function Set-NotchPresentation([string]$targetState) {
     if ($script:presentation -eq $targetState) { return }
@@ -1285,8 +1349,6 @@ function Set-NotchPresentation([string]$targetState) {
         $durMs = 170
         $ease = $easeOut
     } elseif ($targetState -eq "expanded") {
-        $targetW = $script:W_EXPANDED
-        $targetH = $script:H_EXPANDED
         $durMs = 190
         $ease = $easeOut
     }
@@ -1298,6 +1360,13 @@ function Set-NotchPresentation([string]$targetState) {
     $expandedHeader.Visibility = if ($targetState -eq "expanded") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $expandedBody.Visibility = if ($targetState -eq "expanded") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $notchShadow.Opacity = if ($targetState -eq "collapsed") { 0.0 } elseif ($targetState -eq "peek") { 0.44 } else { 0.60 }
+
+    if ($targetState -eq "expanded") {
+        $expandedBody.UpdateLayout()
+        $expandedSize = Get-ExpandedNotchSize
+        $targetW = $expandedSize.Width
+        $targetH = $expandedSize.Height
+    }
 
     $startW = if ($notchShell.ActualWidth -gt 1) { $notchShell.ActualWidth } else { $notchShell.Width }
     $startH = if ($notchShell.ActualHeight -gt 1) { $notchShell.ActualHeight } else { $notchShell.Height }
@@ -1565,6 +1634,28 @@ function Set-NotchLocalAlert([string]$title, [string]$subtitle, [string]$kind) {
     Apply-AlertUI $alertObj
 }
 
+function Update-CallDurationUI {
+    $call = $script:currentAlert.call
+    if (-not $call -or [string]$call.phase -ne "active" -or [double]$call.startedAt -le 0) {
+        $peekCallDuration.Visibility = [System.Windows.Visibility]::Collapsed
+        $expandedCallDuration.Visibility = [System.Windows.Visibility]::Collapsed
+        return
+    }
+    $elapsed = [Math]::Max(0, ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [double]$call.startedAt) / 1000.0)
+    $label = "Live call · " + (Format-MediaDuration $elapsed)
+    $peekCallDuration.Text = $label
+    $expandedCallDuration.Text = $label
+    $peekCallDuration.Visibility = [System.Windows.Visibility]::Visible
+    $expandedCallDuration.Visibility = [System.Windows.Visibility]::Visible
+}
+
+function Update-PriorityBannerLayout {
+    $visible = @($expandedCallBanner, $pendingScreenshotBanner, $expandedTransferBanner) |
+        Where-Object { $_ -and $_.Visibility -eq [System.Windows.Visibility]::Visible }
+    $priorityBanners.Visibility = if ($visible.Count -gt 0) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    if ($script:presentation -eq "expanded") { Update-ExpandedNotchSize }
+}
+
 function Apply-AlertUI($alert) {
     $script:currentAlert = $alert
     if (-not $alert) {
@@ -1572,9 +1663,11 @@ function Apply-AlertUI($alert) {
         $peekAlertPanel.Visibility = [System.Windows.Visibility]::Collapsed
         $peekCallAnswerBtn.Visibility = [System.Windows.Visibility]::Collapsed
         $peekCallMuteBtn.Visibility = [System.Windows.Visibility]::Collapsed
+        $peekCallDuration.Visibility = [System.Windows.Visibility]::Collapsed
         $peekCallEndBtn.Visibility = [System.Windows.Visibility]::Collapsed
         $peekCallDeclineBtn.Visibility = [System.Windows.Visibility]::Collapsed
         $expandedCallBanner.Visibility = [System.Windows.Visibility]::Collapsed
+        Update-PriorityBannerLayout
         return
     }
     $tint = Get-KindTint ([string]$alert.kind)
@@ -1593,29 +1686,41 @@ function Apply-AlertUI($alert) {
     $peekCallAnswerBtn.Visibility = if ($callActionIds -contains "answer") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $peekCallMuteBtn.Visibility = if ($callActionIds -contains "mute") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $hasEndAction = $callActionIds -contains "end"
-    $endLabel = if ([string]$alert.call.phase -eq "active") { "End call" } else { "Decline" }
+    $phase = [string]$alert.call.phase
+    $endLabel = if ($phase -eq "incoming") { "Decline" } else { "End call" }
     $peekCallEndBtn.Tag = "end"
     $expandedCallEndBtn.Tag = "end"
     $peekCallEndText.Text = $endLabel
     $expandedCallEndText.Text = $endLabel
     $hasDeclineAction = $callActionIds -contains "decline"
-    $preferDecline = $hasDeclineAction -and [string]$alert.call.phase -ne "active"
+    $preferDecline = $hasDeclineAction -and $phase -eq "incoming"
     $showEndAction = $hasEndAction -and -not $preferDecline
     $showDeclineAction = $hasDeclineAction -and -not $showEndAction
     $peekCallEndBtn.Visibility = if ($showEndAction) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $peekCallDeclineBtn.Visibility = if ($showDeclineAction) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $expandedCallEndBtn.Visibility = if ($showEndAction) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $expandedCallDeclineBtn.Visibility = if ($showDeclineAction) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
-    $declineLabel = if ([string]$alert.call.phase -eq "active") { "End call" } else { "Decline" }
+    $declineLabel = "Decline"
     $peekCallDeclineBtn.Tag = "decline"
     $expandedCallDeclineBtn.Tag = "decline"
     $peekCallDeclineText.Text = $declineLabel
     $expandedCallDeclineText.Text = $declineLabel
     $expandedCallBanner.Visibility = if ($alert.call) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    Update-PriorityBannerLayout
     $expandedCallTitle.Text = [string]$alert.title
     $expandedCallSubtitle.Text = [string]$alert.subtitle
-    $expandedCallAnswerBtn.Visibility = if ($callActionIds -contains "answer") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
-    $expandedCallMuteBtn.Visibility = if ($callActionIds -contains "mute") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    $expandedCallAnswerBtn.Visibility = if ($phase -eq "incoming" -and $callActionIds -contains "answer") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    $peekCallAnswerBtn.Visibility = if ($phase -eq "incoming" -and $callActionIds -contains "answer") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    $expandedCallMuteBtn.Visibility = if (($callActionIds -contains "mute") -or ($callActionIds -contains "unmute")) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    $peekCallMuteBtn.Visibility = $expandedCallMuteBtn.Visibility
+    $muteAction = if ($callActionIds -contains "unmute") { "unmute" } else { "mute" }
+    $muteMeta = @($alert.call.actions | Where-Object { [string]$_.id -eq $muteAction } | Select-Object -First 1)
+    $muteLabel = if ($muteMeta.Count -gt 0) { [string]$muteMeta[0].label } else { if ($phase -eq "incoming") { "Mute ringer" } else { "Mute mic" } }
+    $peekCallMuteText.Text = $muteLabel
+    $expandedCallMuteText.Text = $muteLabel
+    $peekCallMuteBtn.Tag = $muteAction
+    $expandedCallMuteBtn.Tag = $muteAction
+    Update-CallDurationUI
 
     if ($alert.localPath -and (Test-Path -LiteralPath ([string]$alert.localPath))) {
         $localP = [string]$alert.localPath
@@ -1630,6 +1735,7 @@ function Apply-AlertUI($alert) {
         $peekAlertPanel.Visibility = [System.Windows.Visibility]::Visible
         $peekProgressPanel.Visibility = [System.Windows.Visibility]::Collapsed
     }
+    Update-PriorityBannerLayout
 
     if ($script:presentation -eq "collapsed" -and -not $script:isTucked) {
         Set-NotchPresentation "peek"
@@ -1656,11 +1762,11 @@ function Invoke-PhoneCallAction([string]$action) {
     Invoke-ApiPostAsync "/api/call/action" @{ sourceId = [string]$call.sourceId; notificationId = [string]$call.notificationId; action = $action }
 }
 $peekCallAnswerBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction "answer" })
-$peekCallMuteBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction "mute" })
+$peekCallMuteBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction ([string]$s.Tag) })
 $peekCallEndBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction ([string]$s.Tag) })
 $peekCallDeclineBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction ([string]$s.Tag) })
 $expandedCallAnswerBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction "answer" })
-$expandedCallMuteBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction "mute" })
+$expandedCallMuteBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction ([string]$s.Tag) })
 $expandedCallEndBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction ([string]$s.Tag) })
 $expandedCallDeclineBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction ([string]$s.Tag) })
 
@@ -2260,6 +2366,8 @@ function Update-NotchFromServerState($state) {
         $collapsedHeader.ToolTip = "Hover or click to open ClipShare Notch"
         $script:remoteIndicatorShown = $false
     }
+
+    if ($script:presentation -eq "expanded") { Update-ExpandedNotchSize }
 }
 
 $script:stateWebClient = New-Object System.Net.WebClient
@@ -2302,6 +2410,7 @@ $script:timelineTickTimer.Add_Tick({
         $mediaTimelineSlider.Value = $nextPos
         $mediaCurTimeText.Text = Format-MediaDuration $nextPos
     }
+    Update-CallDurationUI
 })
 $script:timelineTickTimer.Start()
 
