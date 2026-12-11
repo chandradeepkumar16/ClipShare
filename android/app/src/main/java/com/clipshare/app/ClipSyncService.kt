@@ -10,16 +10,22 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Binder
 import android.os.Build
-import android.os.IBinder
 import android.os.Bundle
+import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
-import android.widget.Toast
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.lifecycle.Observer
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
 
 class ClipSyncService : Service() {
 
@@ -29,6 +35,29 @@ class ClipSyncService : Service() {
         const val ACTION_ACCEPT_SCREENSHOT = "com.clipshare.app.ACTION_ACCEPT_SCREENSHOT"
         const val ACTION_DISMISS_SCREENSHOT = "com.clipshare.app.ACTION_DISMISS_SCREENSHOT"
         const val ACTION_QUIT = "com.clipshare.app.ACTION_QUIT"
+        const val ACTION_NOTCH_EVENT = "com.clipshare.app.ACTION_NOTCH_EVENT"
+        private const val EXTRA_EVENT_TITLE = "notchEventTitle"
+        private const val EXTRA_EVENT_TEXT = "notchEventText"
+
+        fun publishNotchEvent(context: android.content.Context, title: String, text: String, durationMs: Long = 4200L) {
+            val service = instance
+            if (service != null) {
+                service.showNotchEvent(title, text, durationMs)
+                return
+            }
+            val intent = Intent(context, ClipSyncService::class.java).apply {
+                action = ACTION_NOTCH_EVENT
+                putExtra(EXTRA_EVENT_TITLE, title)
+                putExtra(EXTRA_EVENT_TEXT, text)
+                putExtra("durationMs", durationMs)
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+                else context.startService(intent)
+            } catch (error: Exception) {
+                android.util.Log.w("ClipSyncService", "Could not publish capsule event: ${error.message}")
+            }
+        }
     }
 
     private val binder = LocalBinder()
@@ -40,6 +69,12 @@ class ClipSyncService : Service() {
         screenshotPrefs.getString("received_hashes", "").orEmpty().split(',').filter { it.isNotEmpty() }.toMutableSet()
     }
     private val pairingScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val notchHandler = Handler(Looper.getMainLooper())
+    private val notchEventGeneration = AtomicInteger(0)
+    val groupConnectionState = MutableStateFlow(GroupConnectionState.DISCONNECTED)
+    @Volatile private var connectionStatusText = "Not connected to a group"
+    @Volatile private var transientNotchEventActive = false
+    private var connectionPeerObserver: Observer<List<DevicePeer>>? = null
 
     inner class LocalBinder : Binder() {
         fun getService(): ClipSyncService = this@ClipSyncService
@@ -57,7 +92,7 @@ class ClipSyncService : Service() {
         }
         val notif = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(101, notif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            startForeground(101, notif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } else {
             startForeground(101, notif)
         }
@@ -65,6 +100,11 @@ class ClipSyncService : Service() {
 
         when (intent?.action) {
             ACTION_SYNC_CLIP -> triggerClipboardBroadcast()
+            ACTION_NOTCH_EVENT -> showNotchEvent(
+                intent.getStringExtra(EXTRA_EVENT_TITLE).orEmpty(),
+                intent.getStringExtra(EXTRA_EVENT_TEXT).orEmpty(),
+                intent.getLongExtra("durationMs", 4200L)
+            )
             ACTION_ACCEPT_SCREENSHOT -> {
                 val notifId = intent.getIntExtra("notifId", 0)
                 val tempPath = intent.getStringExtra("tempPath") ?: ""
@@ -85,9 +125,9 @@ class ClipSyncService : Service() {
                             byteCount = destFile.length(),
                             statusMessage = "Screenshot saved in Downloads"
                         )
-                        Toast.makeText(this, "Saved: ${destFile.name}", Toast.LENGTH_SHORT).show()
+                        showNotchEvent("Screenshot saved", destFile.name)
                     } catch (e: Exception) {
-                        Toast.makeText(this, "Failed saving screenshot", Toast.LENGTH_SHORT).show()
+                        showNotchEvent("Screenshot not saved", "Check storage access and try again")
                     }
                 }
             }
@@ -106,7 +146,7 @@ class ClipSyncService : Service() {
         instance = this
         createNotificationChannel()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(101, buildNotification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            startForeground(101, buildNotification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } else {
             startForeground(101, buildNotification())
         }
@@ -116,15 +156,23 @@ class ClipSyncService : Service() {
         syncEngine = ClipboardSyncEngine(this)
         discoveryManager = NetworkDiscoveryManager(this, syncEngine.port)
         PairingManager.configure(this, discoveryManager.deviceId, discoveryManager.deviceName, syncEngine.port)
+        discoveryManager.onNetworkStatusChanged = {
+            notchHandler.post { refreshConnectionStatus() }
+            pairingScope.launch(kotlinx.coroutines.Dispatchers.IO) { NotificationSyncOutbox.flush(this@ClipSyncService) }
+        }
+        connectionPeerObserver = Observer { refreshConnectionStatus() }
+        discoveryManager.peersList.observeForever(connectionPeerObserver!!)
         var lastInviteId: String? = null
         pairingScope.launch {
             PairingManager.state.collect { state ->
+                refreshConnectionStatus()
                 val invite = state.incoming
                 if (invite == null) {
                     if (lastInviteId != null) getSystemService(NotificationManager::class.java)?.cancel(103)
                     lastInviteId = null
                 } else if (invite.code == null && invite.requestId != lastInviteId) {
                     lastInviteId = invite.requestId
+                    showNotchEvent("Trust request", invite.name)
                     val open = PendingIntent.getActivity(this@ClipSyncService, 103,
                         Intent(this@ClipSyncService, MainActivity::class.java),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -151,15 +199,14 @@ class ClipSyncService : Service() {
     // Tracks MediaStore IDs of screenshots already broadcast so deletion of a
     // newer image cannot cause an already-sent (older) screenshot to be re-sent.
     private val sentScreenshotIds = mutableSetOf<Long>()
-
+    private val sentPhotoIds = mutableSetOf<Long>()
+    private var lastObservedPhotoId: Long = -1L
     fun markManuallySharedImage(uri: android.net.Uri) {
         if (uri.authority != android.provider.MediaStore.AUTHORITY) return
         val id = uri.lastPathSegment?.toLongOrNull() ?: return
         sentScreenshotIds.add(id)
         sentPhotoIds.add(id)
     }
-    private val sentPhotoIds = mutableSetOf<Long>()
-    private var lastObservedPhotoId: Long = -1L
     // Tracks names of screenshots received from other devices so they are not
     // re-broadcast back to the sender after being saved into Downloads/MediaStore.
     private val receivedScreenshotNames = mutableSetOf<String>()
@@ -188,18 +235,19 @@ class ClipSyncService : Service() {
         if (now - lastScreenshotTime < 1500) return
         lastScreenshotTime = now
 
-        val projection = mutableListOf(
+        val projection = arrayOf(
             android.provider.MediaStore.Images.Media._ID,
             android.provider.MediaStore.Images.Media.DISPLAY_NAME,
             android.provider.MediaStore.Images.Media.DATE_ADDED
-        )
-        if (Build.VERSION.SDK_INT >= 29) projection.add(android.provider.MediaStore.Images.Media.RELATIVE_PATH)
+        ).let { columns ->
+            if (Build.VERSION.SDK_INT >= 29) columns + android.provider.MediaStore.Images.Media.RELATIVE_PATH else columns
+        }
         val sortOrder = "${android.provider.MediaStore.Images.Media.DATE_ADDED} DESC"
 
         try {
             contentResolver.query(
                 android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                projection.toTypedArray(),
+                projection,
                 null,
                 null,
                 sortOrder
@@ -209,14 +257,12 @@ class ClipSyncService : Service() {
                     val nameCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DISPLAY_NAME)
                     val id = cursor.getLong(idCol)
                     val name = cursor.getString(nameCol) ?: ""
-                    // Received group media is saved in Downloads. Never treat it as a
-                    // newly captured local photo and send it back into the group.
-                    val folderColumn = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.RELATIVE_PATH)
-                    val folder = if (folderColumn >= 0) cursor.getString(folderColumn).orEmpty() else ""
-                    if (folder.startsWith("Download", ignoreCase = true)) return@use
 
                     val dateAddedCol = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.DATE_ADDED)
                     val dateAdded = if (dateAddedCol >= 0) cursor.getLong(dateAddedCol) * 1000L else 0L
+                    val relativePathCol = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.RELATIVE_PATH)
+                    val relativePath = if (relativePathCol >= 0) cursor.getString(relativePathCol).orEmpty() else ""
+                    if (relativePath.startsWith("Download", ignoreCase = true)) return@use
                     val isScreenshot = name.contains("Screenshot", ignoreCase = true) || name.contains("screen", ignoreCase = true)
                     val isRecent = dateAdded == 0L || (System.currentTimeMillis() - dateAdded) < 120_000L
 
@@ -250,20 +296,20 @@ class ClipSyncService : Service() {
                     val peers = PairingManager.trustedPeers(rawPeers.distinctBy { it.id })
                     if (peers.isNotEmpty()) {
                         if (isScreenshot) {
-                            Toast.makeText(this, "Screenshot detected! Sending to PC...", Toast.LENGTH_SHORT).show()
+                            showNotchEvent("Screenshot sending", "Sending to ${peers.size} device(s)")
                         }
                         peers.forEach { peer ->
                             if (isScreenshot) {
                                 this@ClipSyncService.syncEngine.sendScreenshotToPeer(contentUri, peer, discoveryManager.deviceName) { ok, fName ->
                                     if (ok) {
                                         android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                            Toast.makeText(this, "Screenshot sent to ${peer.name}!", Toast.LENGTH_SHORT).show()
+                                            showNotchEvent("Screenshot sent", "To ${peer.name}")
                                         }
                                     }
                                 }
                             } else {
                                 // Silent sync for camera photos: no toast, no download prompt on PC side handling via /api/upload
-                                this@ClipSyncService.syncEngine.sendFileToPeer(contentUri, peer) { _, _ -> }
+                                this@ClipSyncService.syncEngine.sendFileToPeer(contentUri, peer, onComplete = { _, _ -> })
                             }
                         }
                     }
@@ -284,6 +330,76 @@ class ClipSyncService : Service() {
 
     fun clearReceivedClipboard(text: String) {
         if (lastReceivedText == text) lastReceivedTime = 0L
+    }
+
+    fun showNotchEvent(title: String, text: String, durationMs: Long = 4200L) {
+        val cleanTitle = title.trim().take(48).ifBlank { "ClipShare" }
+        val cleanText = text.trim().take(100)
+        val generation = notchEventGeneration.incrementAndGet()
+        transientNotchEventActive = true
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        // Refresh the active foreground-service notification through Service API.
+        // Some OEM Live Alert implementations only observe this path reliably;
+        // notify() alone can update the shade while leaving the capsule stale.
+        updateForegroundNotification(buildNotification(cleanTitle, cleanText), manager)
+        notchHandler.postDelayed({
+            if (generation == notchEventGeneration.get() && instance === this) {
+                transientNotchEventActive = false
+                updateForegroundNotification(buildNotification(), manager)
+            }
+        }, durationMs.coerceIn(1800L, 10000L))
+    }
+
+    private fun refreshConnectionStatus() {
+        if (!::discoveryManager.isInitialized) return
+        val pairing = PairingManager.state.value
+        val trustedIds = when (pairing.role) {
+            "admin" -> pairing.peers.mapTo(HashSet()) { it.id }
+            "member" -> pairing.adminId?.let { setOf(it) }.orEmpty()
+            else -> emptySet()
+        }
+        val onlineCount = (discoveryManager.peersList.value ?: emptyList())
+            .distinctBy { it.id }
+            .count { it.id in trustedIds }
+        val configured = pairing.role == "member" || (pairing.role == "admin" && pairing.peers.isNotEmpty())
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val activeNetwork = connectivity?.activeNetwork
+        val capabilities = activeNetwork?.let { connectivity?.getNetworkCapabilities(it) }
+        val networkAvailable = capabilities?.let {
+            it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        } == true
+        val nextStatus = when {
+            onlineCount > 0 -> "$onlineCount trusted device${if (onlineCount == 1) "" else "s"} online"
+            !configured -> "Not connected to a group"
+            !networkAvailable -> "Group offline · waiting for network"
+            else -> "Reconnecting to group"
+        }
+        groupConnectionState.value = when {
+            onlineCount > 0 -> GroupConnectionState.CONNECTED
+            configured && networkAvailable -> GroupConnectionState.RECONNECTING
+            else -> GroupConnectionState.DISCONNECTED
+        }
+        if (nextStatus == connectionStatusText) return
+        connectionStatusText = nextStatus
+        if (!transientNotchEventActive) {
+            getSystemService(NotificationManager::class.java)?.let { manager ->
+                updateForegroundNotification(buildNotification(), manager)
+            }
+        }
+    }
+
+    private fun updateForegroundNotification(notification: Notification, manager: NotificationManager) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(101, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            } else {
+                startForeground(101, notification)
+            }
+        } catch (error: Exception) {
+            android.util.Log.w("ClipSyncService", "Foreground status update failed; falling back to notify", error)
+            manager.notify(101, notification)
+        }
     }
 
     fun showIncomingScreenshotNotification(senderName: String, fileName: String, tempFilePath: String, contentHash: String = "") {
@@ -324,6 +440,8 @@ class ClipSyncService : Service() {
             return
         }
 
+        showNotchEvent("Screenshot received", "From $senderName")
+
         // If this device is trusted, auto-save without prompting
         if (trustStore.isTrusted(senderName)) {
             val tempFile = java.io.File(tempFilePath)
@@ -341,9 +459,7 @@ class ClipSyncService : Service() {
                         byteCount = destFile.length(),
                         statusMessage = "Auto-saved from $senderName"
                     )
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        android.widget.Toast.makeText(this, "\uD83D\uDCF8 Auto-saved: ${destFile.name} from $senderName", android.widget.Toast.LENGTH_SHORT).show()
-                    }
+                    showNotchEvent("Screenshot received", "Saved from $senderName")
                 } catch (_: Exception) {}
             }
             return
@@ -435,10 +551,10 @@ class ClipSyncService : Service() {
                 lastSentTime = now
 
                 peers.forEach { peer ->
-                    this@ClipSyncService.syncEngine.sendTextToPeer(text, peer, discoveryManager.deviceId, discoveryManager.deviceName) {}
+                    this@ClipSyncService.syncEngine.sendTextToPeer(text, peer, discoveryManager.deviceId, discoveryManager.deviceName, onComplete = {})
                 }
                 if (showToast && peers.isNotEmpty()) {
-                    Toast.makeText(this, "Synced text to ${peers.size} device(s)!", Toast.LENGTH_SHORT).show()
+                    showNotchEvent("Clipboard sent", "Synced to ${peers.size} device(s)")
                 }
             } else if (uri != null) {
                 val uriStr = uri.toString()
@@ -448,10 +564,10 @@ class ClipSyncService : Service() {
                 lastSentTime = now
 
                 peers.forEach { peer ->
-                    this@ClipSyncService.syncEngine.sendFileToPeer(uri, peer) { _, _ -> }
+                    this@ClipSyncService.syncEngine.sendFileToPeer(uri, peer, onComplete = { _, _ -> })
                 }
                 if (showToast && peers.isNotEmpty()) {
-                    Toast.makeText(this, "Sent copied image to ${peers.size} device(s)!", Toast.LENGTH_SHORT).show()
+                    showNotchEvent("Image sent", "Sent to ${peers.size} device(s)")
                 }
             }
         }
@@ -459,6 +575,8 @@ class ClipSyncService : Service() {
 
     override fun onDestroy() {
         pairingScope.cancel()
+        connectionPeerObserver?.let { if (::discoveryManager.isInitialized) discoveryManager.peersList.removeObserver(it) }
+        connectionPeerObserver = null
         screenshotObserver?.let { contentResolver.unregisterContentObserver(it) }
         discoveryManager.stop()
         this@ClipSyncService.syncEngine.stop()
@@ -485,7 +603,7 @@ class ClipSyncService : Service() {
         }
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(title: String = "ClipShare", text: String = connectionStatusText): Notification {
         val openIntent = PendingIntent.getActivity(this, 1,
             Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -504,13 +622,14 @@ class ClipSyncService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
         val builder = NotificationCompat.Builder(this, "clipshare_persistent_service")
-            .setContentTitle("ClipShare")
-            .setContentText("Sync active")
+            .setContentTitle(title)
+            .setContentText(text)
             .setSmallIcon(R.drawable.ic_clipshare_status)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(android.R.drawable.ic_menu_send, "📤 Send Clipboard", pIntent)
@@ -519,12 +638,23 @@ class ClipSyncService : Service() {
         if (Build.VERSION.SDK_INT >= 34) {
             builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         }
-        if (Build.VERSION.SDK_INT >= 36) {
-            builder.addExtras(Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
-        }
-
+        builder.addExtras(Bundle().apply {
+            putBoolean("android.requestPromotedOngoing", Build.VERSION.SDK_INT >= 36)
+            putString("android.shortCriticalText", notchCriticalText(title))
+        })
         val notification = builder.build()
         notification.flags = notification.flags or Notification.FLAG_ONGOING_EVENT or Notification.FLAG_NO_CLEAR or Notification.FLAG_FOREGROUND_SERVICE
         return notification
+    }
+
+    private fun notchCriticalText(title: String): String = when {
+        title == "ClipShare" -> "ClipShare"
+        title.contains("clipboard", ignoreCase = true) -> "Clipboard"
+        title.contains("screenshot", ignoreCase = true) || title.contains("image", ignoreCase = true) -> "Photo"
+        title.contains("file", ignoreCase = true) -> "File"
+        title.contains("screen sharing", ignoreCase = true) -> "Sharing"
+        title.contains("pair", ignoreCase = true) || title.contains("trust", ignoreCase = true) -> "Pairing"
+        title.contains("error", ignoreCase = true) || title.contains("failed", ignoreCase = true) -> "Error"
+        else -> title.take(7)
     }
 }

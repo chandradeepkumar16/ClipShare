@@ -33,6 +33,8 @@ Section "ClipShare" SecMain
     File "..\Run-Silent.vbs"
     File "..\Launch-ClipShare.bat"
     File "..\toast.ps1"
+    File "..\native-notification.ps1"
+    File "..\register-notification-app.ps1"
     File "..\clipboard_monitor.ps1"
     File "..\notch.ps1"
     File "..\media_control.ps1"
@@ -62,6 +64,9 @@ Section "ClipShare" SecMain
     ; Start Menu shortcuts (launch silently without console window)
     CreateDirectory "$SMPROGRAMS\ClipShare"
     CreateShortcut "$SMPROGRAMS\ClipShare\ClipShare.lnk" "wscript.exe" '"$INSTDIR\ClipShare-Silent.vbs"' "$INSTDIR\ClipShare.exe" 0
+    nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\register-notification-app.ps1" -Shortcut "$SMPROGRAMS\ClipShare\ClipShare.lnk" -AppId "ClipShare.Desktop" -DisplayName "ClipShare"'
+    Pop $0
+    WriteRegStr HKCU "Software\Classes\AppUserModelId\ClipShare.Desktop" "DisplayName" "ClipShare"
     CreateShortcut "$SMPROGRAMS\ClipShare\Uninstall ClipShare.lnk" "$INSTDIR\Uninstall.exe"
 
     ; Add/Remove Programs (Windows Settings -> Installed Apps) registry entries
@@ -89,6 +94,7 @@ Section "Uninstall"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ClipShare"
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClipShare"
     DeleteRegKey HKCU "Software\ClipShare"
+    DeleteRegKey HKCU "Software\Classes\AppUserModelId\ClipShare.Desktop"
 
     Delete "$SMPROGRAMS\ClipShare\ClipShare.lnk"
     Delete "$SMPROGRAMS\ClipShare\Uninstall.lnk"
@@ -106,6 +112,8 @@ Section "Uninstall"
     Delete "$INSTDIR\Run-Silent.vbs"
     Delete "$INSTDIR\Launch-ClipShare.bat"
     Delete "$INSTDIR\toast.ps1"
+    Delete "$INSTDIR\native-notification.ps1"
+    Delete "$INSTDIR\register-notification-app.ps1"
     Delete "$INSTDIR\clipboard_monitor.ps1"
     Delete "$INSTDIR\notch.ps1"
     Delete "$INSTDIR\media_control.ps1"

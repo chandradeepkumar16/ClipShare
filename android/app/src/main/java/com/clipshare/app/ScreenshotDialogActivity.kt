@@ -6,7 +6,6 @@ import android.media.MediaScannerConnection
 import android.os.Bundle
 import android.os.Environment
 import android.view.WindowManager
-import android.widget.Toast
 import java.io.File
 
 class ScreenshotDialogActivity : Activity() {
@@ -78,9 +77,9 @@ class ScreenshotDialogActivity : Activity() {
                         byteCount = destFile.length(),
                         statusMessage = "Saved from $senderName"
                     )
-                    Toast.makeText(this, "Saved to Downloads: ${destFile.name}", Toast.LENGTH_LONG).show()
+                    ClipSyncService.publishNotchEvent(this, "Screenshot saved", destFile.name)
                 } catch (e: Exception) {
-                    Toast.makeText(this, "Failed saving screenshot", Toast.LENGTH_SHORT).show()
+                    ClipSyncService.publishNotchEvent(this, "Screenshot not saved", "Check storage and try again")
                 }
                 finish()
             }

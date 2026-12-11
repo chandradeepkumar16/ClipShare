@@ -5,7 +5,6 @@ import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -99,7 +98,7 @@ class PhoneShareActivity : ComponentActivity() {
             putExtra("projectionData", data)
         }
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
-        Toast.makeText(this, "Sharing started. Open the app you want to show.", Toast.LENGTH_SHORT).show()
+        ClipSyncService.publishNotchEvent(this, "Screen sharing started", "Your phone screen is live")
         moveTaskToBack(true)
     }
 }
