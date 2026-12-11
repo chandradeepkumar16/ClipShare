@@ -213,6 +213,19 @@ class PairingManager {
     return this.signWithKey(this.deviceId, Buffer.from(peer.key, 'base64'), method, path);
   }
 
+  signPayload(peerId, payload) {
+    const peer = this.peers.get(peerId);
+    if (!peer || !this.isTrusted(peerId)) throw new Error('Device is not trusted');
+    return crypto.createHmac('sha256', Buffer.from(peer.key, 'base64')).update(Buffer.from(payload)).digest('hex');
+  }
+
+  verifyPayload(peerId, signature, payload) {
+    const peer = this.peers.get(peerId);
+    if (!peer || !this.isTrusted(peerId) || !/^[0-9a-f]{64}$/.test(String(signature || ''))) return false;
+    const expected = crypto.createHmac('sha256', Buffer.from(peer.key, 'base64')).update(Buffer.from(payload || '')).digest();
+    return crypto.timingSafeEqual(expected, Buffer.from(signature, 'hex'));
+  }
+
   verify(headers, method, path, pending = null) {
     const id = String(headers['x-clipshare-id'] || '');
     const timestamp = String(headers['x-clipshare-time'] || '');

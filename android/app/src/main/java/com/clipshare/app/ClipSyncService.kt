@@ -158,6 +158,7 @@ class ClipSyncService : Service() {
         PairingManager.configure(this, discoveryManager.deviceId, discoveryManager.deviceName, syncEngine.port)
         discoveryManager.onNetworkStatusChanged = {
             notchHandler.post { refreshConnectionStatus() }
+            pairingScope.launch(kotlinx.coroutines.Dispatchers.IO) { NotificationSyncOutbox.flush(this@ClipSyncService) }
         }
         connectionPeerObserver = Observer { refreshConnectionStatus() }
         discoveryManager.peersList.observeForever(connectionPeerObserver!!)

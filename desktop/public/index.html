@@ -228,6 +228,22 @@
   /* Device item in List View */
   .device-row { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; background: rgba(255,255,255,0.03); width: 100%; }
 
+  .notifications-view { overflow-y: auto; align-items: stretch; scrollbar-width: thin; scrollbar-color: #555862 transparent; }
+  .notification-toolbar { display:flex; align-items:center; gap:10px; width:100%; flex-wrap:wrap; padding-bottom:4px; }
+  .notification-toolbar h2 { font-size:15px; font-weight:650; margin-right:auto; }
+  .notification-search { min-width:160px; flex:1 1 220px; max-width:360px; background:#111318; border:1px solid rgba(255,255,255,.12); border-radius:10px; color:#fff; padding:8px 11px; outline:none; }
+  .notification-card { display:flex; gap:12px; align-items:flex-start; padding:12px; border:1px solid rgba(255,255,255,.09); border-radius:14px; background:rgba(255,255,255,.035); width:100%; }
+  .notification-card img, .notification-app-icon { width:36px; height:36px; flex:0 0 36px; border-radius:10px; background:rgba(10,132,255,.14); object-fit:cover; }
+  .notification-content { min-width:0; flex:1; }
+  .notification-heading { display:flex; align-items:center; gap:8px; flex-wrap:wrap; color:#f5f5f7; font-size:12px; font-weight:650; }
+  .notification-heading small, .notification-source { color:#86868b; font-size:10.5px; font-weight:450; }
+  .notification-app-group { width:100%; padding:10px 2px 0; color:#9da2ad; font-size:11px; font-weight:650; letter-spacing:.2px; text-transform:uppercase; }
+  .notification-unread { color:#30d158; font-size:9px; font-weight:650; text-transform:uppercase; }
+  .notification-title { margin-top:4px; font-size:12px; font-weight:600; overflow-wrap:anywhere; }
+  .notification-message { margin-top:3px; color:#b4b4bb; font-size:11.5px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .notification-dismiss { border:0; background:transparent; color:#86868b; cursor:pointer; padding:4px 7px; border-radius:7px; }
+  .notification-dismiss:hover { color:#ff6961; background:rgba(255,69,58,.1); }
+
   .island-empty { grid-column: 1 / -1; text-align: center; color: #636366; font-size: 13px; padding: 36px 0; }
 
   /* Bottom status bar */
@@ -302,6 +318,7 @@
         <button class="island-tab active" data-tab="history">History <span class="count" id="tabCountHistory">0</span></button>
         <button class="island-tab" data-tab="photos">Photos <span class="count" id="tabCountPhotos">0</span></button>
         <button class="island-tab" data-tab="devices">Devices <span class="count" id="tabCountDevices">0</span></button>
+        <button class="island-tab" data-tab="notifications">Notifications <span class="count" id="tabCountNotifications">0</span></button>
         <button class="island-tab" data-tab="prompts">Snippets <span class="count" id="tabCountPrompts">0</span></button>
         <button class="island-tab" data-tab="assets">Images <span class="count" id="tabCountAssets">0</span></button>
       </div>
@@ -526,14 +543,17 @@
       const body = document.getElementById("islandBody");
       body.innerHTML = "";
       if (activeTab !== "devices") renderedDevicesSignature = null;
-      body.classList.remove("list-view", "devices-view");
+      body.classList.remove("list-view", "devices-view", "notifications-view");
       const rf = document.getElementById("photoRefresh");
       const pc = document.getElementById("photoClear");
       if (rf) rf.style.display = activeTab === "photos" ? "block" : "none";
       if (pc) pc.style.display = activeTab === "photos" ? "block" : "none";
+      const clearButton = document.getElementById("islandClear");
+      if (clearButton) clearButton.textContent = activeTab === "notifications" ? "Clear notifications" : "Clear History";
 
       if (activeTab === "photos") { renderPhotos(); updateCounts(); return; }
       if (activeTab === "devices") { renderDevices(); updateCounts(); return; }
+      if (activeTab === "notifications") { body.classList.add("list-view", "notifications-view"); renderNotifications(); updateCounts(); return; }
 
       const filtered = clipHistory.filter(i => activeTab === "history" || i.category === activeTab);
       filtered.slice(0, 24).forEach((item, idx) => {
@@ -555,6 +575,80 @@
       updateCounts();
       updateEmpty();
     }
+
+    async function renderNotifications() {
+      const body = document.getElementById("islandBody");
+      if (activeTab !== "notifications") return;
+      let toolbar = body.querySelector(".notification-toolbar");
+      if (!toolbar) {
+        toolbar = document.createElement("div"); toolbar.className = "notification-toolbar";
+        const heading = document.createElement("h2"); heading.textContent = "Synced notifications"; toolbar.appendChild(heading);
+        const search = document.createElement("input"); search.className = "notification-search"; search.type = "search";
+        search.placeholder = "Search app, title, message, or device"; search.value = notificationSearch;
+        search.addEventListener("input", () => { notificationSearch = search.value; renderNotifications(); }); toolbar.appendChild(search);
+        body.appendChild(toolbar);
+      }
+      while (body.children.length > 1) body.lastElementChild.remove();
+      const searchInput = toolbar.querySelector(".notification-search");
+      if (searchInput && searchInput.value !== notificationSearch) searchInput.value = notificationSearch;
+      const generation = ++notificationRenderGeneration;
+      try {
+        const query = notificationSearch ? `?q=${encodeURIComponent(notificationSearch)}` : "";
+        const response = await fetch("/api/notifications" + query);
+        if (!response.ok) throw new Error("Could not load notifications");
+        const items = await response.json();
+        if (generation !== notificationRenderGeneration || activeTab !== "notifications") return;
+        syncedNotifications = Array.isArray(items) ? items : [];
+        if (!syncedNotifications.length) {
+          const empty = document.createElement("div"); empty.className = "island-empty";
+          empty.textContent = notificationSearch ? "No notifications match your search." : "No synced notifications yet. Android notifications from trusted devices will appear here.";
+          body.appendChild(empty); return;
+        }
+        let lastAppGroup = "";
+        for (const item of syncedNotifications) {
+          const appGroup = item.appName || "App";
+          if (appGroup !== lastAppGroup) {
+            const group = document.createElement("div"); group.className = "notification-app-group"; group.textContent = appGroup;
+            body.appendChild(group); lastAppGroup = appGroup;
+          }
+          const card = document.createElement("article"); card.className = "notification-card";
+          const icon = document.createElement("div"); icon.className = "notification-app-icon";
+          if (typeof item.appIcon === "string" && /^[A-Za-z0-9+/]+=*$/.test(item.appIcon) && item.appIcon.length < 110000) {
+            const img = document.createElement("img"); img.src = "data:image/png;base64," + item.appIcon; img.alt = ""; icon.replaceWith(img);
+          } else icon.textContent = "●";
+          card.appendChild(icon);
+          const content = document.createElement("div"); content.className = "notification-content";
+          const head = document.createElement("div"); head.className = "notification-heading";
+          const app = document.createElement("span"); app.textContent = item.appName || "App"; head.appendChild(app);
+          if (!item.read) { const unread = document.createElement("span"); unread.className = "notification-unread"; unread.textContent = "New"; head.appendChild(unread); }
+          const time = document.createElement("small"); time.textContent = timeAgo(Number(item.timestamp || item.receivedAt || Date.now())); head.appendChild(time);
+          const source = document.createElement("span"); source.className = "notification-source"; source.textContent = item.sourceName || "Trusted device"; head.appendChild(source);
+          content.appendChild(head);
+          const title = document.createElement("div"); title.className = "notification-title"; title.textContent = item.title || "Notification"; content.appendChild(title);
+          const message = document.createElement("div"); message.className = "notification-message"; message.textContent = item.message || ""; content.appendChild(message);
+          card.appendChild(content);
+          const readButton = document.createElement("button"); readButton.className = "notification-dismiss"; readButton.type = "button"; readButton.textContent = item.read ? "Mark unread" : "Mark read";
+          readButton.addEventListener("click", async () => {
+            readButton.disabled = true;
+            try { await fetch("/api/notifications/read", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({key:item.key, read:!item.read}) }); await renderNotifications(); }
+            catch (_) { readButton.disabled = false; showToast("Could not update notification"); }
+          });
+          card.appendChild(readButton);
+          const dismiss = document.createElement("button"); dismiss.className = "notification-dismiss"; dismiss.type = "button"; dismiss.textContent = "Dismiss";
+          dismiss.setAttribute("aria-label", "Dismiss notification"); dismiss.addEventListener("click", async () => {
+            dismiss.disabled = true;
+            try { await fetch("/api/notifications/dismiss", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({key:item.key}) }); await renderNotifications(); updateCounts(); }
+            catch (_) { dismiss.disabled = false; showToast("Could not dismiss notification"); }
+          });
+          card.appendChild(dismiss); body.appendChild(card);
+        }
+      } catch (_) {
+        if (generation !== notificationRenderGeneration) return;
+        while (body.children.length > 1) body.lastElementChild.remove();
+        const empty = document.createElement("div"); empty.className = "island-empty"; empty.textContent = "Notifications are temporarily unavailable."; body.appendChild(empty);
+      }
+    }
+    let syncedNotifications = [], notificationSearch = "", notificationRenderGeneration = 0;
 
     async function renderPhotos() {
       const body = document.getElementById("islandBody");
@@ -935,6 +1029,7 @@
       if (document.getElementById("notchCount")) document.getElementById("notchCount").textContent = clipHistory.length;
       fetch("/api/recent-photos").then(r=>r.json()).then(l => { if (document.getElementById("tabCountPhotos")) document.getElementById("tabCountPhotos").textContent = Array.isArray(l)?l.length:0; }).catch(()=>{});
       fetch("/api/devices").then(r=>r.json()).then(l => { if (document.getElementById("tabCountDevices")) document.getElementById("tabCountDevices").textContent = Array.isArray(l)?l.length:0; }).catch(()=>{});
+      fetch("/api/notifications?count=1").then(r=>r.json()).then(r => { if (document.getElementById("tabCountNotifications")) document.getElementById("tabCountNotifications").textContent = r.count || 0; }).catch(()=>{});
     }
 
     let refreshInProgress = false;
@@ -944,6 +1039,7 @@
       try {
         if (activeTab === "photos") await refreshPhotos();
         else if (activeTab === "devices") await renderDevices();
+        else if (activeTab === "notifications") await renderNotifications();
         else await loadClipboardHistory();
         updateCounts();
       } finally { refreshInProgress = false; }
@@ -975,6 +1071,7 @@
       tab.classList.add("active");
       activeTab = tab.dataset.tab;
       document.getElementById("islandSearch").value = "";
+      notificationSearch = "";
       renderIsland();
     };
 
@@ -982,10 +1079,12 @@
       const button = document.getElementById("islandClear");
       button.disabled = true;
       try {
-        const response = await fetch("/api/clipboard-history/clear", { method: "POST" });
+        const notificationMode = activeTab === "notifications";
+        const response = await fetch(notificationMode ? "/api/notifications/clear" : "/api/clipboard-history/clear", { method: "POST" });
         if (!response.ok) throw new Error("History clear failed");
-        await loadClipboardHistory();
-        showToast("History cleared");
+        if (notificationMode) await renderNotifications(); else await loadClipboardHistory();
+        updateCounts();
+        showToast(notificationMode ? "Notifications cleared" : "History cleared");
       } catch (e) { showToast("Could not clear history"); }
       finally { button.disabled = false; }
     };

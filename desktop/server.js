@@ -37,6 +37,8 @@ const { parseScreenMetrics } = require('./screen-info');
 const { safeFileName, saveReceivedFile } = require('./received-file');
 const { RemoteSessions } = require('./remote-sessions');
 const { upsertDiscoveredPeer } = require('./device-registry');
+const { getGroupConnectionState: resolveGroupConnectionState } = require('./group-connection-state');
+const { NotificationStore, NotificationRelayQueue } = require('./notification-store');
 const { EXTENSION_ROUTES, isLocalHost, originPolicy, validToken } = require('./local-auth');
 
 const PORT = 52520;
@@ -60,6 +62,8 @@ try {
 const DEVICE_NAME = os.hostname() + " (PC)";
 const OS_TYPE = 'windows';
 const pairing = new PairingManager(path.join(os.homedir(), '.clipshare_pairing.json'), DEVICE_ID, DEVICE_NAME, PORT);
+const notificationStore = new NotificationStore(path.join(os.homedir(), '.clipshare_notifications.json'));
+const notificationRelayQueue = new NotificationRelayQueue(path.join(os.homedir(), '.clipshare_notification_delivery.json'));
 const remoteSessions = new RemoteSessions({ onRequest: pending => {
   console.log(`[remote] approval requested peer=${pending.peerId}`);
   showNativeToast({ label: 'REMOTE CONTROL REQUEST', title: pending.name,
@@ -216,7 +220,9 @@ process.on('unhandledRejection', (reason) => {
 });
 const Bonjour = require('bonjour-service');
 const bonjour = new Bonjour();
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '10mb', verify: (req, res, buffer) => {
+  if (req.originalUrl.split('?')[0] === '/api/notifications/event') req.rawBody = Buffer.from(buffer);
+} }));
 app.use('/api/phone-mirror/frame', express.raw({ type: 'image/jpeg', limit: '1mb' }));
 
 function isLocalRequest(req) {
@@ -227,7 +233,7 @@ const LOCAL_PAIR_ROUTES = new Set(['/api/pair/state', '/api/pair/admin', '/api/p
 const REMOTE_ROUTES = new Set(['/api/devices', '/api/ring', '/api/clipboard', '/api/upload',
   '/api/group/devices', '/api/upload-screenshot', '/api/media', '/api/media/control', '/api/screen-frame',
   '/api/screen-info', '/api/input', '/api/pc-clipboard', '/api/pair/revoke',
-  '/api/phone-mirror/frame', '/api/phone-mirror/stop']);
+  '/api/phone-mirror/frame', '/api/phone-mirror/stop', '/api/notifications/event', '/api/notifications/dismiss']);
 const REMOTE_CONTROL_ROUTES = new Set(['/api/screen-frame', '/api/screen-info', '/api/input']);
 app.use('/api', (req, res, next) => {
   const route = req.originalUrl.split('?')[0];
@@ -609,6 +615,91 @@ app.get('/api/group/devices', (req, res) => {
   res.json(members);
 });
 
+// Notification events use the same paired-device proof as all other remote actions.
+// The admin is the only relay; senders never receive their own notification.
+app.get('/api/notifications', (req, res) => {
+  const q = String(req.query.q || '').trim().toLowerCase();
+  if (req.query.count === '1') return res.json({ count: notificationStore.list().length });
+  const items = notificationStore.list().filter(item => !q || `${item.appName} ${item.title} ${item.message} ${item.sourceName}`.toLowerCase().includes(q));
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(items);
+});
+
+app.post('/api/notifications/read', (req, res) => {
+  const key = String(req.body?.key || '');
+  const read = req.body?.read !== false;
+  if (!notificationStore.markRead(key, read)) return res.status(404).json({ error: 'Notification not found or already updated' });
+  res.json({ status: read ? 'read' : 'unread' });
+});
+
+app.post('/api/notifications/event', async (req, res) => {
+  const event = req.body || {};
+  const senderId = req.pairedDeviceId;
+  const originId = String(event.originDeviceId || '');
+  const notificationId = String(event.notificationId || '');
+  const action = event.action === 'remove' ? 'remove' : event.action === 'dismiss' ? 'dismiss' : event.action === 'upsert' ? 'upsert' : '';
+  if (!pairing.verifyPayload(senderId, req.headers['x-clipshare-content-signature'], req.rawBody))
+    return res.status(403).json({ error: 'Notification content proof is invalid' });
+  if (!originId || !notificationId || notificationId.length > 96 || !action ||
+      String(event.appIcon || '').length > 110000 || String(event.message || '').length > 4000 ||
+      String(event.title || '').length > 300 || String(event.appName || '').length > 120) {
+    return res.status(400).json({ error: 'Invalid notification event' });
+  }
+  if (pairing.role === 'admin' && (originId !== senderId || !pairing.isTrusted(originId))) {
+    return res.status(403).json({ error: 'Only the notification source may submit events to the group admin' });
+  }
+  if (pairing.role !== 'admin' && senderId !== pairing.adminId) {
+    return res.status(403).json({ error: 'Notification relay is not the trusted group admin' });
+  }
+  const bodyTargets = Array.isArray(event.targetIds) ? event.targetIds.map(String).filter(Boolean) : [];
+  const targets = new Set(bodyTargets);
+  const key = `${originId}:${notificationId}`;
+  const enriched = { ...event, key, sourceId: originId,
+    sourceName: String(event.originDeviceName || discoveredPeers.get(originId)?.name || originId).slice(0, 100),
+    receivedAt: Date.now() };
+  const deliverLocally = targets.size === 0 || targets.has(DEVICE_ID);
+  if (deliverLocally) {
+    if (action === 'remove' || action === 'dismiss') {
+      notificationStore.remove(key); removeMirroredNotificationToast(key);
+      emitNotchActivity({ title: `${event.appName || 'Notification'} dismissed`, subtitle: enriched.sourceName, kind: 'info' });
+    } else {
+      notificationStore.upsert(enriched);
+      showMirroredNotification(enriched);
+      emitNotchActivity({ title: event.appName || 'Notification', subtitle: String(event.title || 'New notification').slice(0, 100), kind: 'info' });
+    }
+  }
+  let relayed = 0;
+  if (pairing.role === 'admin') {
+    const relayEvent = { ...event, action: action === 'dismiss' ? 'remove' : action, targetIds: [...targets] };
+    relayed = await relayNotificationEvent(relayEvent, originId, targets);
+  }
+  res.json({ status: 'accepted', deliveredLocally: deliverLocally, relayed });
+});
+
+app.post('/api/notifications/dismiss', async (req, res) => {
+  const key = String(req.body?.key || '');
+  const item = notificationStore.list().find(entry => entry.key === key);
+  if (!item) return res.status(404).json({ error: 'Notification not found' });
+  notificationStore.remove(key); removeMirroredNotificationToast(key);
+  const event = { action: 'dismiss', notificationId: item.notificationId, originDeviceId: item.sourceId,
+    originDeviceName: item.sourceName, targetIds: [] };
+  let sourceReached = false;
+  if (pairing.isTrusted(item.sourceId)) {
+    const source = deduplicatedPeerList().find(peer => peer.id === item.sourceId);
+    if (source) sourceReached = await postNotificationEvent(source, event);
+    if (!sourceReached && pairing.role === 'admin') notificationRelayQueue.enqueue(item.sourceId, event);
+  }
+  if (pairing.role === 'admin') await relayNotificationEvent({ ...event, action: 'remove' }, item.sourceId, new Set());
+  res.json({ status: 'dismissed', sourceReached });
+});
+
+app.post('/api/notifications/clear', (req, res) => {
+  const removed = notificationStore.list();
+  notificationStore.clear();
+  for (const item of removed) removeMirroredNotificationToast(item.key);
+  res.json({ status: 'cleared', count: removed.length });
+});
+
 app.post('/api/devices/add', async (req, res) => {
   const { address, port } = req.body || {};
   const trimmed = String(address || '').trim();
@@ -859,6 +950,88 @@ function deduplicatedPeerList() {
     }
   }
   return list;
+}
+
+function getGroupConnectionState() {
+  const snapshot = pairing.snapshot();
+  return resolveGroupConnectionState({
+    trustedPeers: deduplicatedPeerList(),
+    role: snapshot.role,
+    memberCount: snapshot.peers.length,
+    networkInterfaces: os.networkInterfaces()
+  });
+}
+
+function postNotificationEvent(peer, event, targets = []) {
+  const route = '/api/notifications/event';
+  const body = Buffer.from(JSON.stringify(event), 'utf8');
+  return new Promise(resolve => {
+    const headers = { 'Content-Type': 'application/json', 'Content-Length': body.length,
+      ...pairing.sign(peer.id, 'POST', route), 'X-ClipShare-Content-Signature': pairing.signPayload(peer.id, body) };
+    const request = http.request({ hostname: peer.address || peer.host, port: peer.port, path: route,
+      method: 'POST', timeout: 4500, headers }, response => {
+      response.resume();
+      response.on('end', () => resolve(response.statusCode >= 200 && response.statusCode < 300));
+    });
+    request.on('error', error => { console.warn(`[notifications] delivery failed peer=${peer.id}: ${error.message}`); resolve(false); });
+    request.on('timeout', () => request.destroy(new Error('timeout')));
+    request.end(body);
+  });
+}
+
+async function relayNotificationEvent(event, originId, targets) {
+  if (pairing.role !== 'admin') return 0;
+  const recipients = [...pairing.peers.values()].filter(peer => peer.id !== originId && (!targets.size || targets.has(peer.id)));
+  let delivered = 0;
+  for (const trusted of recipients) {
+    const peer = discoveredPeers.get(trusted.id);
+    if (peer && await postNotificationEvent(peer, event, [...targets])) delivered++;
+    else notificationRelayQueue.enqueue(trusted.id, { ...event, originDeviceId: originId });
+  }
+  return delivered;
+}
+
+async function flushNotificationRelayQueue() {
+  if (pairing.role !== 'admin') { notificationRelayQueue.clear(); return; }
+  for (const item of notificationRelayQueue.list()) {
+    if (!pairing.isTrusted(item.targetId)) { notificationRelayQueue.remove(item.targetId, item.event.notificationId, item.event.originDeviceId || ''); continue; }
+    const peer = discoveredPeers.get(item.targetId);
+    if (peer && await postNotificationEvent(peer, item.event, [item.targetId]))
+      notificationRelayQueue.remove(item.targetId, item.event.notificationId, item.event.originDeviceId || '');
+  }
+}
+setInterval(() => { flushNotificationRelayQueue().catch(error => console.warn(`[notifications] queue retry failed: ${error.message}`)); }, 12000).unref();
+
+function showMirroredNotification(item) {
+  const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(appDir, 'native-notification.ps1'),
+    '-Action', 'show', '-AppName', `${item.appName} · ${item.sourceName}`, '-Title', item.title, '-Body', item.message,
+    '-Tag', crypto.createHash('sha256').update(item.key).digest('hex').slice(0, 16),
+    '-Group', 'clipshare-notifications'];
+  try {
+    if (item.appIcon) {
+      const bytes = Buffer.from(item.appIcon, 'base64');
+      if (bytes.length > 0 && bytes.length <= 80 * 1024 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+        const iconDir = path.join(os.homedir(), '.clipshare_notification_icons');
+        fs.mkdirSync(iconDir, { recursive: true });
+        const iconPath = path.join(iconDir, `${crypto.createHash('sha256').update(item.packageName).digest('hex').slice(0, 20)}.png`);
+        if (!fs.existsSync(iconPath)) fs.writeFileSync(iconPath, bytes, { mode: 0o600 });
+        args.push('-IconPath', iconPath);
+      }
+    }
+    const child = spawn('powershell', args, { windowsHide: true, stdio: 'ignore' });
+    child.on('error', error => console.warn(`[notifications] Windows toast launch failed: ${error.message}`));
+    child.unref();
+  } catch (error) { console.warn(`[notifications] Windows toast failed: ${error.message}`); }
+}
+
+function removeMirroredNotificationToast(key) {
+  if (!key) return;
+  try {
+    const tag = crypto.createHash('sha256').update(key).digest('hex').slice(0, 16);
+    const child = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(appDir, 'native-notification.ps1'),
+      '-Action', 'remove', '-Tag', tag, '-Group', 'clipshare-notifications'], { windowsHide: true, stdio: 'ignore' });
+    child.on('error', () => {}); child.unref();
+  } catch (_) {}
 }
 
 async function relayGroupUpload(filePath, fileName, senderName, senderId, screenshot, targetId = '', transferId = '') {
@@ -1795,6 +1968,7 @@ app.get('/api/notch-state', (req, res) => {
     deviceName: DEVICE_NAME,
     port: PORT,
     notchActive,
+    groupConnectionState: getGroupConnectionState(),
     remoteSession: remoteSessions.snapshot(),
     downloadsDir,
     peers: deduplicatedPeerList(),
@@ -2702,6 +2876,7 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   }, 10000);
   const knownPeerFailures = new Map();
   setInterval(async () => {
+    if (discoveryStopped) return;
     // Reconnect paired devices even after transient probe failures removed
     // them from the visible discovery list.
     await Promise.all([...pairing.peers.values()].map(peer => {

@@ -317,7 +317,10 @@ class MainActivity : ComponentActivity() {
                         onOpenHistoryFile = { record -> openHistoryFile(record) },
                         onDeleteHistoryFile = { record -> FileHistoryStore.getInstance(this@MainActivity).removeRecord(record.id) },
                         onClearFileHistory = { FileHistoryStore.getInstance(this@MainActivity).clearHistory() },
-                        onRescan = { syncService?.discoveryManager?.rescan() }
+                        onRescan = { syncService?.discoveryManager?.rescan() },
+                        notificationSyncEnabled = NotificationSyncPreferences.enabled(this@MainActivity),
+                        notificationAccessGranted = NotificationSyncPreferences.listenerAllowed(this@MainActivity),
+                        onOpenNotificationSettings = { startActivity(Intent(this@MainActivity, NotificationSyncSettingsActivity::class.java)) }
                     )
                 }
             }
@@ -527,7 +530,10 @@ fun ModernClipScreen(
     onOpenHistoryFile: (FileTransferRecord) -> Unit,
     onDeleteHistoryFile: (FileTransferRecord) -> Unit,
     onClearFileHistory: () -> Unit,
-    onRescan: () -> Unit
+    onRescan: () -> Unit,
+    notificationSyncEnabled: Boolean,
+    notificationAccessGranted: Boolean,
+    onOpenNotificationSettings: () -> Unit
 ) {
     var textInput by remember { mutableStateOf(initialText) }
     var showIpDialog by remember { mutableStateOf(false) }
@@ -761,6 +767,22 @@ fun ModernClipScreen(
             }
 
             Spacer(modifier = Modifier.height(20.dp))
+
+            Column(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xFF14141C)).border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(18.dp)).padding(14.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Notification sync", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text(if (!notificationSyncEnabled) "Off · choose what to share" else if (notificationAccessGranted) "On · private notifications are filtered" else "Setup required · grant notification access",
+                            color = Color(0xFF9699A3), fontSize = 11.sp)
+                    }
+                    TextButton(onClick = onOpenNotificationSettings) { Text("Set up", color = Color(0xFF0A84FF)) }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             val trustedWindows = peers.firstOrNull { peer ->
                 peer.os.equals("windows", true) && pairing.peers.any { it.id == peer.id }

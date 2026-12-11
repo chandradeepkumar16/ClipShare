@@ -119,6 +119,47 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                         }
                         call.respond(members)
                     }
+                    post("/api/notifications/event") {
+                        try {
+                            val rawBody = call.receiveText()
+                            val authenticatedSender = call.request.headers["X-ClipShare-Id"].orEmpty()
+                            val payloadSignature = call.request.headers["X-ClipShare-Content-Signature"].orEmpty()
+                            if (!PairingManager.verifyPayload(authenticatedSender, payloadSignature, rawBody.toByteArray(Charsets.UTF_8))) {
+                                call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Notification content proof is invalid"))
+                                return@post
+                            }
+                            val event = JSONObject(rawBody)
+                            val originId = event.optString("originDeviceId")
+                            val role = PairingManager.state.value.role
+                            val state = PairingManager.state.value
+                            if (originId.isBlank() || !PairingManager.isTrusted(authenticatedSender) ||
+                                (role == "admin" && originId != authenticatedSender) ||
+                                (role == "member" && authenticatedSender != state.adminId)) {
+                                call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Notification source is not authorized for this group"))
+                                return@post
+                            }
+                            val targets = event.optJSONArray("targetIds")?.let { list ->
+                                (0 until list.length()).map { list.optString(it) }.filter { it.isNotBlank() }.toSet()
+                            }.orEmpty()
+                            val includeSelf = targets.isEmpty() || deviceId in targets
+                            if (includeSelf) MirroredNotificationStore.apply(this@ClipboardSyncEngine.context, event, originId,
+                                event.optString("originDeviceName", "Trusted device"))
+                            val relayed = if (role == "admin" && originId != deviceId) {
+                                val delivered = NotificationSyncOutbox.relay(this@ClipboardSyncEngine.context, event, originId, targets)
+                                val groupTargets = state.peers.map { it.id }.filter { it != originId && (targets.isEmpty() || it in targets) }.toSet()
+                                val pendingTargets = groupTargets - delivered
+                                if (pendingTargets.isNotEmpty()) {
+                                    NotificationSyncOutbox.enqueueRelay(this@ClipboardSyncEngine.context, event, pendingTargets)
+                                    NotificationSyncOutbox.flush(this@ClipboardSyncEngine.context)
+                                }
+                                delivered.size
+                            } else 0
+                            call.respond(mapOf("status" to "accepted", "relayed" to relayed))
+                        } catch (error: Exception) {
+                            Log.w(TAG, "Notification event rejected: ${error.message}")
+                            call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid notification event"))
+                        }
+                    }
                     get("/api/ping") {
                         call.respond(mapOf(
                             "status" to "ok",
