@@ -101,6 +101,7 @@ object PairingManager {
     }
     @Synchronized fun becomeAdmin() {
         check(role == "unpaired") { "Leave the current group first" }
+        NotificationSyncOutbox.clear(context)
         role = "admin"; persist()
     }
     suspend fun relinquishAdmin() {
@@ -234,6 +235,7 @@ object PairingManager {
         val candidate = provisional ?: error("Waiting for acceptance")
         check(item.requestId == requestId && item.expires > System.currentTimeMillis() &&
               verify(headers, "POST", "/api/pair/finalize", candidate)) { "Invalid pairing proof" }
+        NotificationSyncOutbox.clear(context)
         role = "member"; adminId = candidate.id; peers[candidate.id] = candidate
         lastFinalizedRequestId = requestId
         incoming = null; provisional = null; persist()
@@ -245,6 +247,7 @@ object PairingManager {
         receiveRevoke(id)
     }
     @Synchronized fun receiveRevoke(id: String) {
+        NotificationSyncOutbox.clear(context)
         peers.remove(id)
         if (role == "member") { role = "unpaired"; adminId = null; lastFinalizedRequestId = null }
         persist()
@@ -259,6 +262,18 @@ object PairingManager {
     @Synchronized fun sign(peerId: String, method: String, path: String): Map<String, String> {
         check(isTrusted(peerId)) { "Device is not trusted" }
         return signWithKey(peers.getValue(peerId).key, method, path)
+    }
+    @Synchronized fun signPayload(peerId: String, payload: ByteArray): String {
+        check(isTrusted(peerId)) { "Device is not trusted" }
+        val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(peers.getValue(peerId).key, "HmacSHA256")) }
+        return hex(mac.doFinal(payload))
+    }
+    @Synchronized fun verifyPayload(peerId: String, signature: String, payload: ByteArray): Boolean {
+        val peer = peers[peerId] ?: return false
+        if (!isTrusted(peerId) || !signature.matches(Regex("[0-9a-f]{64}"))) return false
+        val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(peer.key, "HmacSHA256")) }
+        val supplied = ByteArray(32) { signature.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+        return MessageDigest.isEqual(mac.doFinal(payload), supplied)
     }
     @Synchronized fun signHost(host: String, method: String, path: String): Map<String, String>? =
         peerForHost(host)?.let { sign(it.id, method, path) }

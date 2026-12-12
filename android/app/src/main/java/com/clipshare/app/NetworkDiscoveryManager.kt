@@ -1,6 +1,10 @@
 package com.clipshare.app
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
@@ -57,6 +61,10 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
     private val isResolving = AtomicBoolean(false)
     private val sweepScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var sweepJob: Job? = null
+    private var trustedProbeJob: Job? = null
+    private var wifiRefreshJob: Job? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    var onNetworkStatusChanged: (() -> Unit)? = null
 
     @Volatile
     private var isScanning = false
@@ -68,12 +76,44 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
         registerNsdService()
         startNsdDiscovery()
         startPeriodicSweep()
+        trustedProbeJob = sweepScope.launch {
+            while (isScanning) {
+                PairingManager.state.value.peers.forEach { peer ->
+                    if (peer.host.isNotBlank() && peer.port > 0) probeDevice(peer.host, peer.port)
+                }
+                delay(5000)
+            }
+        }
+        val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                onNetworkStatusChanged?.invoke()
+                refreshWifiDiscovery()
+            }
+            override fun onLost(network: Network) {
+                onNetworkStatusChanged?.invoke()
+                refreshWifiDiscovery()
+            }
+        }
+        try {
+            connectivity.registerNetworkCallback(NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), callback)
+            networkCallback = callback
+        } catch (e: Exception) { Log.w(TAG, "Wi-Fi callback unavailable: ${e.message}") }
     }
 
     fun stop() {
         isScanning = false
         sweepJob?.cancel()
+        trustedProbeJob?.cancel()
+        wifiRefreshJob?.cancel()
         sweepJob = null
+        trustedProbeJob = null
+        networkCallback?.let {
+            try { (context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager)
+                .unregisterNetworkCallback(it) } catch (_: Exception) {}
+        }
+        networkCallback = null
         stopNsd()
         try {
             if (multicastLock?.isHeld == true) {
@@ -82,8 +122,24 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
         } catch (_: Exception) {}
     }
 
+    private fun refreshWifiDiscovery() {
+        wifiRefreshJob?.cancel()
+        wifiRefreshJob = sweepScope.launch {
+            delay(1000)
+            if (!isScanning) return@launch
+            stopNsd()
+            acquireMulticastLock()
+            registerNsdService()
+            startNsdDiscovery()
+            PairingManager.state.value.peers.forEach { peer ->
+                if (peer.host.isNotBlank() && peer.port > 0) probeDevice(peer.host, peer.port)
+            }
+        }
+    }
+
     private fun acquireMulticastLock() {
         try {
+            if (multicastLock?.isHeld == true) return
             multicastLock = wifiManager.createMulticastLock("clipShareMulticastLock").apply {
                 setReferenceCounted(false)
                 acquire()
@@ -273,6 +329,21 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
             } else {
                 candidatePorts.forEach { p -> probeDevice(targetHost, p) }
             }
+        }
+    }
+
+    fun rescan() {
+        if (!isScanning) {
+            start()
+            return
+        }
+        refreshWifiDiscovery()
+        val prefix = getSubnetPrefix() ?: return
+        val dispatcher = Dispatchers.IO.limitedParallelism(48)
+        sweepScope.launch {
+            (1..254).map { host ->
+                launch(dispatcher) { probeDevice("$prefix.$host", 52520) }
+            }.joinAll()
         }
     }
 

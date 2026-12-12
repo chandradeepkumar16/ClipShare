@@ -56,6 +56,13 @@ class FileHistoryStore private constructor(context: Context) {
         }
     }
 
+    fun clearHistory() {
+        synchronized(lock) {
+            saveToPrefs(emptyList())
+            _records.value = emptyList()
+        }
+    }
+
     private fun loadFromPrefs(): List<FileTransferRecord> {
         val raw = prefs.getString("records", null) ?: return emptyList()
         return try {

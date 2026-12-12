@@ -13,6 +13,7 @@
       "node_modules/screenshot-desktop/lib/win32/*.bat",
       "node_modules/screenshot-desktop/lib/win32/*.manifest",
       "toast.ps1",
+      "native-notification.ps1",
       "clipboard_monitor.ps1",
       "notch.ps1",
       "media_control.ps1",
