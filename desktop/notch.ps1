@@ -557,7 +557,7 @@ $xaml = @'
           <Grid x:Name="ExpandedBody" Visibility="Collapsed" Margin="18,4,18,12">
             <Grid.RowDefinitions>
               <RowDefinition Height="Auto"/>
-              <RowDefinition Height="*"/>
+              <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
             <!-- Priority Banners (Incoming Screenshot Approval / Live Transfer Bar) -->
@@ -624,7 +624,7 @@ $xaml = @'
               </Grid.ColumnDefinitions>
 
               <!-- Left Column: Album Art + Media Transport + CoreAudio 0ms Hardware Volume -->
-              <StackPanel Grid.Column="0" VerticalAlignment="Center">
+              <StackPanel Grid.Column="0" VerticalAlignment="Top">
                 <Grid Margin="0,0,0,10">
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="60"/>
@@ -1269,12 +1269,32 @@ function Select-NotchTab([string]$tab) {
 
     if ($tab -ne "notch") { Close-QuickNoteInput }
     if ($tab -ne "devices") { Close-ManualIpInput }
+    Update-ExpandedNotchHeight
 }
 
 $easeOut = New-Object System.Windows.Media.Animation.QuarticEase
 $easeOut.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseOut
 $easeInOut = New-Object System.Windows.Media.Animation.CubicEase
 $easeInOut.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseInOut
+
+function Get-ExpandedNotchHeight {
+    # Measure banners and the selected tab with their natural heights. A fixed
+    # star row otherwise compresses the player when a live call is shown.
+    $expandedBody.InvalidateMeasure()
+    $expandedBody.Measure([System.Windows.Size]::new($script:W_EXPANDED, [double]::PositiveInfinity))
+    return [Math]::Ceiling($script:H_COLLAPSED + $expandedBody.DesiredSize.Height)
+}
+
+function Update-ExpandedNotchHeight {
+    if ($script:presentation -ne "expanded") { return }
+    $height = Get-ExpandedNotchHeight
+    if ([Math]::Abs($height - $script:H_EXPANDED) -lt 1) { return }
+    $script:H_EXPANDED = $height
+    # Commit the natural height so newly inserted controls never spend an
+    # animation frame clipped under a banner.
+    $notchShell.BeginAnimation([System.Windows.FrameworkElement]::HeightProperty, $null)
+    $notchShell.Height = $height
+}
 
 function Set-NotchPresentation([string]$targetState) {
     if ($script:presentation -eq $targetState) { return }
@@ -1303,6 +1323,10 @@ function Set-NotchPresentation([string]$targetState) {
     $peekBody.Visibility = if ($targetState -eq "peek") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $expandedHeader.Visibility = if ($targetState -eq "expanded") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $expandedBody.Visibility = if ($targetState -eq "expanded") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    if ($targetState -eq "expanded") {
+        $script:H_EXPANDED = Get-ExpandedNotchHeight
+        $targetH = $script:H_EXPANDED
+    }
     $notchShadow.Opacity = if ($targetState -eq "collapsed") { 0.0 } elseif ($targetState -eq "peek") { 0.44 } else { 0.60 }
 
     $startW = if ($notchShell.ActualWidth -gt 1) { $notchShell.ActualWidth } else { $notchShell.Width }
@@ -1599,6 +1623,7 @@ function Apply-AlertUI($alert) {
         $peekCallEndBtn.Visibility = [System.Windows.Visibility]::Collapsed
         $peekCallDeclineBtn.Visibility = [System.Windows.Visibility]::Collapsed
         $expandedCallBanner.Visibility = [System.Windows.Visibility]::Collapsed
+        Update-ExpandedNotchHeight
         return
     }
     $tint = Get-KindTint ([string]$alert.kind)
@@ -1646,6 +1671,7 @@ function Apply-AlertUI($alert) {
     $expandedCallAnswerBtn.Visibility = $peekCallAnswerBtn.Visibility
     $expandedCallMuteBtn.Visibility = $peekCallMuteBtn.Visibility
     Update-CallDurationUI
+    Update-ExpandedNotchHeight
 
     if ($alert.localPath -and (Test-Path -LiteralPath ([string]$alert.localPath))) {
         $localP = [string]$alert.localPath
@@ -2290,6 +2316,7 @@ function Update-NotchFromServerState($state) {
         $collapsedHeader.ToolTip = "Hover or click to open ClipShare Notch"
         $script:remoteIndicatorShown = $false
     }
+    Update-ExpandedNotchHeight
 }
 
 $script:stateWebClient = New-Object System.Net.WebClient
