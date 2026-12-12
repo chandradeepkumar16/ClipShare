@@ -181,6 +181,14 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                                 call.respond(HttpStatusCode.ServiceUnavailable, mapOf("error" to "Notification access is unavailable on the phone"))
                                 return@post
                             }
+                            if (action == "answer" && android.os.Build.VERSION.SDK_INT >= 34 && !android.provider.Settings.canDrawOverlays(this@ClipboardSyncEngine.context)) {
+                                val process = android.app.ActivityManager.RunningAppProcessInfo()
+                                android.app.ActivityManager.getMyMemoryState(process)
+                                if (process.importance != android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) {
+                                    call.respond(HttpStatusCode.Conflict, mapOf("error" to "On your phone, open ClipShare > Notification sync > Allow remote answering, then enable Display over other apps."))
+                                    return@post
+                                }
+                            }
                             val executed = listener.performCallAction(notificationId, action)
                             if (!executed) {
                                 call.respond(HttpStatusCode.Conflict, mapOf("error" to "This call is no longer active or Android did not expose this action"))

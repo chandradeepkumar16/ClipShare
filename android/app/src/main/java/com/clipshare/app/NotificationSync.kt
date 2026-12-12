@@ -66,6 +66,7 @@ class ClipShareNotificationListener : NotificationListenerService() {
     private val postedNotifications = ConcurrentHashMap<String, StatusBarNotification>()
     private val callStartedAt = ConcurrentHashMap<String, Long>()
     private val callPhases = ConcurrentHashMap<String, String>()
+    private val answerHandoffs = ConcurrentHashMap<String, Runnable>()
     @Volatile private var mutedRingerNotificationId: String? = null
     @Volatile private var previousRingerVolume: Int? = null
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -171,11 +172,12 @@ class ClipShareNotificationListener : NotificationListenerService() {
             callStartedAt.putIfAbsent(eventId, System.currentTimeMillis())
         } else callStartedAt.remove(eventId)
         if (callPhase.isNotEmpty() && callPhase != "ended") callPhases[eventId] = callPhase else callPhases.remove(eventId)
+        if (callPhase != "incoming") answerHandoffs.remove(eventId)?.let { mainHandler.post(it) }
         if (callLike || previousPhase != null) Log.i(TAG, "Call event id=$eventId phase=$callPhase type=$callType actions=${availableCallActions.map { it.first }} chronometer=${extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)} profile=${sbn.user}")
         postedNotifications[eventId] = sbn
         val callActions = if (callLike && callPhase != "ended") availableCallActions.filter {
             when (callPhase) {
-                "incoming" -> it.first in setOf("decline", "end")
+                "incoming" -> it.first in setOf("answer", "decline", "end")
                 "outgoing", "connecting", "active" -> it.first == "end"
                 else -> false
             }
@@ -216,6 +218,7 @@ class ClipShareNotificationListener : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap, reason: Int) {
         val id = eventKey(sbn)
+        answerHandoffs.remove(id)?.let { mainHandler.post(it) }
         val wasCall = callPhases.containsKey(id)
         if (callPhases.containsKey(id)) Log.i(TAG, "Call notification removed id=$id reason=$reason")
         restoreMutedRinger(id)
@@ -232,6 +235,7 @@ class ClipShareNotificationListener : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        answerHandoffs.values.forEach { mainHandler.post(it) }; answerHandoffs.clear()
         mutedRingerNotificationId?.let(::restoreMutedRinger)
         deliveryJob?.cancel(); scope.cancel(); if (instance === this) instance = null; super.onDestroy()
     }
@@ -285,11 +289,77 @@ class ClipShareNotificationListener : NotificationListenerService() {
             }
         }
         action ?: return false
-        return try { action.third.send(); true } catch (error: PendingIntent.CanceledException) {
+        if (requestedAction == "answer" && action.third.isActivity && Build.VERSION.SDK_INT >= 34) {
+            val process = android.app.ActivityManager.RunningAppProcessInfo()
+            android.app.ActivityManager.getMyMemoryState(process)
+            if (process.importance != android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) {
+                if (!Settings.canDrawOverlays(this)) return false
+                return showAnswerHandoff(notificationId, action.third)
+            }
+        }
+        return try {
+            if (requestedAction == "answer" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                // Explicit trusted-peer user action. Android 14+ requires sender opt-in
+                // before a notification PendingIntent may bring the calling app forward.
+                val options = android.app.ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                action.third.send(this, 0, null, null, null, null, options.toBundle())
+            } else action.third.send()
+            true
+        } catch (error: PendingIntent.CanceledException) {
             Log.w(TAG, "Call action expired for $notificationId", error); false
         } catch (error: Exception) {
             Log.w(TAG, "Call action failed for $notificationId", error); false
         }
+    }
+
+    private fun showAnswerHandoff(notificationId: String, pending: PendingIntent): Boolean {
+        mainHandler.post {
+            if (answerHandoffs.containsKey(notificationId)) return@post
+            val manager = getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+            val status = android.widget.TextView(this).apply {
+                text = "ClipShare · Answering call…"
+                textSize = 16f
+                setTextColor(android.graphics.Color.WHITE)
+                setBackgroundColor(android.graphics.Color.rgb(24, 26, 32))
+                setPadding(32, 24, 32, 24)
+            }
+            val params = android.view.WindowManager.LayoutParams(
+                android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+                android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+                android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                android.graphics.PixelFormat.TRANSLUCENT
+            ).apply { gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL; y = 100 }
+            var dispatched = false
+            lateinit var cleanup: Runnable
+            cleanup = Runnable {
+                mainHandler.removeCallbacks(cleanup)
+                answerHandoffs.remove(notificationId, cleanup)
+                if (status.isAttachedToWindow) runCatching { manager.removeView(status) }
+            }
+            answerHandoffs[notificationId] = cleanup
+            status.viewTreeObserver.registerFrameCommitCallback {
+                if (!dispatched) {
+                    dispatched = true
+                    status.post {
+                        try {
+                            val options = android.app.ActivityOptions.makeBasic()
+                                .setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                            pending.send(this, 0, null, null, null, null, options.toBundle())
+                            Log.i(TAG, "Visible remote answer dispatched")
+                        } catch (error: Exception) { Log.w(TAG, "Visible remote answer failed", error); cleanup.run() }
+                    }
+                }
+            }
+            try {
+                manager.addView(status, params)
+                // Keep launch privileges alive until the calling app reports the transition.
+                // This is a cleanup bound, not a delay before dispatching Answer.
+                mainHandler.postDelayed(cleanup, 10000L)
+            } catch (error: Exception) { Log.w(TAG, "Answer status window unavailable", error); cleanup.run() }
+        }
+        return true
     }
 
     /** KDE-style mute fallback for call notifications without a published mute PendingIntent. */

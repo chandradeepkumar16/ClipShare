@@ -1615,7 +1615,7 @@ function Apply-AlertUI($alert) {
     $callActionIds = @()
     if ($alert.call -and $alert.call.actions) { $callActionIds = @($alert.call.actions | ForEach-Object { [string]$_.id }) }
     $phase = [string]$alert.call.phase
-    $peekCallAnswerBtn.Visibility = [System.Windows.Visibility]::Collapsed
+    $peekCallAnswerBtn.Visibility = if ($phase -eq "incoming" -and $callActionIds -contains "answer") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $peekCallMuteBtn.Visibility = if ($phase -eq "incoming" -and $callActionIds -contains "mute") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $muteAction = "mute"
     $muteLabel = "Mute ringer"

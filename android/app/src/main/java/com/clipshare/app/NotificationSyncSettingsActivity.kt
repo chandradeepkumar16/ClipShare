@@ -76,6 +76,7 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                 var enabled by remember { mutableStateOf(prefs.enabled(this)) }
                 var hideContent by remember { mutableStateOf(prefs.hideContent(this)) }
                 var accessGranted by remember { mutableStateOf(prefs.listenerAllowed(this)) }
+                var backgroundAnswerAllowed by remember { mutableStateOf(Settings.canDrawOverlays(this)) }
                 var callControlAllowed by remember { mutableStateOf(checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) == android.content.pm.PackageManager.PERMISSION_GRANTED) }
                 val callPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> callControlAllowed = granted }
                 var excluded by remember { mutableStateOf(prefs.excluded(this)) }
@@ -88,7 +89,10 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                 val lifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_RESUME) accessGranted = prefs.listenerAllowed(this@NotificationSyncSettingsActivity)
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            accessGranted = prefs.listenerAllowed(this@NotificationSyncSettingsActivity)
+                            backgroundAnswerAllowed = Settings.canDrawOverlays(this@NotificationSyncSettingsActivity)
+                        }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -140,6 +144,13 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                                     Text(if (callControlAllowed) "Call control enabled" else "Allow ending phone calls")
                                 }
                             }
+                        }
+                        item {
+                            Text("Answer calls while using other apps", color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp)
+                            Text("Android requires Display over other apps to let a trusted laptop open a calling app when you press Answer. ClipShare briefly shows an answering status during the handoff. Calls are never answered automatically.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                            Button(onClick = {
+                                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName")))
+                            }) { Text(if (backgroundAnswerAllowed) "Review remote answering access" else "Allow remote answering") }
                         }
                         item { PreferenceRow("Hide notification content", "Share app and event only; hide title and message", hideContent) { value ->
                             hideContent = value; prefs.setHideContent(this@NotificationSyncSettingsActivity, value)
