@@ -191,10 +191,10 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                             }
                             val executed = listener.performCallAction(notificationId, action)
                             if (!executed) {
-                                call.respond(HttpStatusCode.Conflict, mapOf("error" to "This call is no longer active or Android did not expose this action"))
+                                call.respond(HttpStatusCode.Conflict, mapOf("error" to if (action == "answer") "The phone did not confirm answering. The call may have ended, or Android blocked the action." else "This call is no longer active or Android did not expose this action"))
                                 return@post
                             }
-                            call.respond(mapOf("status" to "action_sent", "action" to action))
+                            call.respond(mapOf("status" to if (action == "answer") "action_confirmed" else "action_sent", "action" to action))
                         } catch (error: Exception) {
                             Log.w(TAG, "Call action request failed: ${error.message}")
                             call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid call action request"))
