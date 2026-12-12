@@ -531,13 +531,14 @@ $xaml = @'
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
                 <TextBlock x:Name="PeekAlertTitle" Text="" Foreground="#FFFFFF" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                 <TextBlock x:Name="PeekAlertSubtitle" Text="" Foreground="#A8FFFFFF" FontSize="10.5" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="PeekCallDuration" Text="" Foreground="#63E58B" FontSize="9.5" Visibility="Collapsed"/>
               </StackPanel>
               <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="PeekCallAnswerBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Margin="0,0,5,0" Background="#2430D158" Visibility="Collapsed" ToolTip="Answer this call on your phone">
                   <TextBlock Text="Answer" Foreground="#63E58B" FontSize="10.5" FontWeight="SemiBold"/>
                 </Button>
                 <Button x:Name="PeekCallMuteBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Margin="0,0,5,0" Background="#22FFFFFF" Visibility="Collapsed" ToolTip="Mute this call on your phone">
-                  <TextBlock Text="Mute" Foreground="#E5FFFFFF" FontSize="10.5" FontWeight="SemiBold"/>
+                  <TextBlock x:Name="PeekCallMuteText" Text="Mute" Foreground="#E5FFFFFF" FontSize="10.5" FontWeight="SemiBold"/>
                 </Button>
                 <Button x:Name="PeekCallEndBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Margin="0,0,5,0" Background="#24FF453A" Visibility="Collapsed" ToolTip="End or decline this call on your phone">
                   <TextBlock x:Name="PeekCallEndText" Text="End call" Foreground="#FF8A82" FontSize="10.5" FontWeight="SemiBold"/>
@@ -566,13 +567,14 @@ $xaml = @'
                 <DockPanel LastChildFill="True">
                   <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                     <Button x:Name="ExpandedCallAnswerBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Margin="0,0,5,0" Background="#2430D158" Visibility="Collapsed"><TextBlock Text="Answer" Foreground="#63E58B" FontSize="10.5" FontWeight="SemiBold"/></Button>
-                    <Button x:Name="ExpandedCallMuteBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Margin="0,0,5,0" Background="#22FFFFFF" Visibility="Collapsed"><TextBlock Text="Mute" Foreground="#E5FFFFFF" FontSize="10.5" FontWeight="SemiBold"/></Button>
+                    <Button x:Name="ExpandedCallMuteBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Margin="0,0,5,0" Background="#22FFFFFF" Visibility="Collapsed"><TextBlock x:Name="ExpandedCallMuteText" Text="Mute" Foreground="#E5FFFFFF" FontSize="10.5" FontWeight="SemiBold"/></Button>
                     <Button x:Name="ExpandedCallEndBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Margin="0,0,5,0" Background="#24FF453A" Visibility="Collapsed"><TextBlock x:Name="ExpandedCallEndText" Text="End call" Foreground="#FF8A82" FontSize="10.5" FontWeight="SemiBold"/></Button>
                     <Button x:Name="ExpandedCallDeclineBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Background="#24FF453A" Visibility="Collapsed"><TextBlock x:Name="ExpandedCallDeclineText" Text="Decline" Foreground="#FF8A82" FontSize="10.5" FontWeight="SemiBold"/></Button>
                   </StackPanel>
                   <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
                     <TextBlock x:Name="ExpandedCallTitle" Foreground="#FFFFFF" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                     <TextBlock x:Name="ExpandedCallSubtitle" Foreground="#A8FFFFFF" FontSize="10.5" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="ExpandedCallDuration" Foreground="#63E58B" FontSize="9.5" Visibility="Collapsed"/>
                   </StackPanel>
                 </DockPanel>
               </Border>
@@ -971,9 +973,11 @@ $peekAlertIconBg = $win.FindName("PeekAlertIconBg")
 $peekAlertGlyph = $win.FindName("PeekAlertGlyph")
 $peekAlertTitle = $win.FindName("PeekAlertTitle")
 $peekAlertSubtitle = $win.FindName("PeekAlertSubtitle")
+$peekCallDuration = $win.FindName("PeekCallDuration")
 $peekRevealBtn = $win.FindName("PeekRevealBtn")
 $peekCallAnswerBtn = $win.FindName("PeekCallAnswerBtn")
 $peekCallMuteBtn = $win.FindName("PeekCallMuteBtn")
+$peekCallMuteText = $win.FindName("PeekCallMuteText")
 $peekCallEndBtn = $win.FindName("PeekCallEndBtn")
 $peekCallEndText = $win.FindName("PeekCallEndText")
 $peekCallDeclineBtn = $win.FindName("PeekCallDeclineBtn")
@@ -981,8 +985,10 @@ $peekCallDeclineText = $win.FindName("PeekCallDeclineText")
 $expandedCallBanner = $win.FindName("ExpandedCallBanner")
 $expandedCallTitle = $win.FindName("ExpandedCallTitle")
 $expandedCallSubtitle = $win.FindName("ExpandedCallSubtitle")
+$expandedCallDuration = $win.FindName("ExpandedCallDuration")
 $expandedCallAnswerBtn = $win.FindName("ExpandedCallAnswerBtn")
 $expandedCallMuteBtn = $win.FindName("ExpandedCallMuteBtn")
+$expandedCallMuteText = $win.FindName("ExpandedCallMuteText")
 $expandedCallEndBtn = $win.FindName("ExpandedCallEndBtn")
 $expandedCallEndText = $win.FindName("ExpandedCallEndText")
 $expandedCallDeclineBtn = $win.FindName("ExpandedCallDeclineBtn")
@@ -1565,9 +1571,27 @@ function Set-NotchLocalAlert([string]$title, [string]$subtitle, [string]$kind) {
     Apply-AlertUI $alertObj
 }
 
+function Update-CallDurationUI {
+    $call = $script:currentAlert.call
+    if (-not $call -or [string]$call.phase -ne "active" -or [double]$call.startedAt -le 0) {
+        $peekCallDuration.Visibility = [System.Windows.Visibility]::Collapsed
+        $expandedCallDuration.Visibility = [System.Windows.Visibility]::Collapsed
+        return
+    }
+    $elapsed = [Math]::Max(0, ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [double]$call.startedAt) / 1000.0)
+    $duration = [TimeSpan]::FromSeconds([Math]::Floor($elapsed))
+    $label = "Live call · {0:00}:{1:00}:{2:00}" -f [int][Math]::Floor($duration.TotalHours), $duration.Minutes, $duration.Seconds
+    $peekCallDuration.Text = $label
+    $expandedCallDuration.Text = $label
+    $peekCallDuration.Visibility = [System.Windows.Visibility]::Visible
+    $expandedCallDuration.Visibility = [System.Windows.Visibility]::Visible
+}
+
 function Apply-AlertUI($alert) {
     $script:currentAlert = $alert
     if (-not $alert) {
+        $peekCallDuration.Visibility = [System.Windows.Visibility]::Collapsed
+        $expandedCallDuration.Visibility = [System.Windows.Visibility]::Collapsed
         $headerActivityPill.Visibility = [System.Windows.Visibility]::Collapsed
         $peekAlertPanel.Visibility = [System.Windows.Visibility]::Collapsed
         $peekCallAnswerBtn.Visibility = [System.Windows.Visibility]::Collapsed
@@ -1590,23 +1614,28 @@ function Apply-AlertUI($alert) {
 
     $callActionIds = @()
     if ($alert.call -and $alert.call.actions) { $callActionIds = @($alert.call.actions | ForEach-Object { [string]$_.id }) }
-    $peekCallAnswerBtn.Visibility = if ($callActionIds -contains "answer") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
-    $peekCallMuteBtn.Visibility = if ($callActionIds -contains "mute") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    $phase = [string]$alert.call.phase
+    $peekCallAnswerBtn.Visibility = [System.Windows.Visibility]::Collapsed
+    $peekCallMuteBtn.Visibility = if ($phase -eq "incoming" -and $callActionIds -contains "mute") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    $muteAction = "mute"
+    $muteLabel = "Mute ringer"
+    $peekCallMuteBtn.Tag = $muteAction; $expandedCallMuteBtn.Tag = $muteAction
+    $peekCallMuteText.Text = $muteLabel; $expandedCallMuteText.Text = $muteLabel
     $hasEndAction = $callActionIds -contains "end"
-    $endLabel = if ([string]$alert.call.phase -eq "active") { "End call" } else { "Decline" }
+    $endLabel = if ($phase -eq "incoming") { "Decline" } else { "End call" }
     $peekCallEndBtn.Tag = "end"
     $expandedCallEndBtn.Tag = "end"
     $peekCallEndText.Text = $endLabel
     $expandedCallEndText.Text = $endLabel
     $hasDeclineAction = $callActionIds -contains "decline"
-    $preferDecline = $hasDeclineAction -and [string]$alert.call.phase -ne "active"
-    $showEndAction = $hasEndAction -and -not $preferDecline
-    $showDeclineAction = $hasDeclineAction -and -not $showEndAction
+    $preferDecline = $hasDeclineAction -and $phase -eq "incoming"
+    $showEndAction = $hasEndAction -and (-not $preferDecline)
+    $showDeclineAction = $hasDeclineAction -and $phase -eq "incoming" -and -not $showEndAction
     $peekCallEndBtn.Visibility = if ($showEndAction) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $peekCallDeclineBtn.Visibility = if ($showDeclineAction) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $expandedCallEndBtn.Visibility = if ($showEndAction) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $expandedCallDeclineBtn.Visibility = if ($showDeclineAction) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
-    $declineLabel = if ([string]$alert.call.phase -eq "active") { "End call" } else { "Decline" }
+    $declineLabel = "Decline"
     $peekCallDeclineBtn.Tag = "decline"
     $expandedCallDeclineBtn.Tag = "decline"
     $peekCallDeclineText.Text = $declineLabel
@@ -1614,8 +1643,9 @@ function Apply-AlertUI($alert) {
     $expandedCallBanner.Visibility = if ($alert.call) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $expandedCallTitle.Text = [string]$alert.title
     $expandedCallSubtitle.Text = [string]$alert.subtitle
-    $expandedCallAnswerBtn.Visibility = if ($callActionIds -contains "answer") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
-    $expandedCallMuteBtn.Visibility = if ($callActionIds -contains "mute") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    $expandedCallAnswerBtn.Visibility = $peekCallAnswerBtn.Visibility
+    $expandedCallMuteBtn.Visibility = $peekCallMuteBtn.Visibility
+    Update-CallDurationUI
 
     if ($alert.localPath -and (Test-Path -LiteralPath ([string]$alert.localPath))) {
         $localP = [string]$alert.localPath
@@ -1656,11 +1686,11 @@ function Invoke-PhoneCallAction([string]$action) {
     Invoke-ApiPostAsync "/api/call/action" @{ sourceId = [string]$call.sourceId; notificationId = [string]$call.notificationId; action = $action }
 }
 $peekCallAnswerBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction "answer" })
-$peekCallMuteBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction "mute" })
+$peekCallMuteBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction ([string]$s.Tag) })
 $peekCallEndBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction ([string]$s.Tag) })
 $peekCallDeclineBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction ([string]$s.Tag) })
 $expandedCallAnswerBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction "answer" })
-$expandedCallMuteBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction "mute" })
+$expandedCallMuteBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction ([string]$s.Tag) })
 $expandedCallEndBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction ([string]$s.Tag) })
 $expandedCallDeclineBtn.Add_Click({ param($s, $e) $e.Handled = $true; Invoke-PhoneCallAction ([string]$s.Tag) })
 
@@ -2229,7 +2259,7 @@ function Update-NotchFromServerState($state) {
     if ($state.latestActivity -and [int]$state.latestActivity.seq -gt $script:lastActivitySeq) {
         $isInitialBootSync = ($script:lastActivitySeq -eq 0)
         $script:lastActivitySeq = [int]$state.latestActivity.seq
-        if (-not $isInitialBootSync) {
+        if (-not $isInitialBootSync -or $state.latestActivity.call) {
             Apply-AlertUI $state.latestActivity
         }
     }
@@ -2302,6 +2332,7 @@ $script:timelineTickTimer.Add_Tick({
         $mediaTimelineSlider.Value = $nextPos
         $mediaCurTimeText.Text = Format-MediaDuration $nextPos
     }
+    Update-CallDurationUI
 })
 $script:timelineTickTimer.Start()
 

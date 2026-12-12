@@ -64,6 +64,8 @@ class ClipShareNotificationListener : NotificationListenerService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sourceKeys = ConcurrentHashMap<String, String>()
     private val postedNotifications = ConcurrentHashMap<String, StatusBarNotification>()
+    private val callStartedAt = ConcurrentHashMap<String, Long>()
+    private val callPhases = ConcurrentHashMap<String, String>()
     @Volatile private var mutedRingerNotificationId: String? = null
     @Volatile private var previousRingerVolume: Int? = null
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -103,15 +105,19 @@ class ClipShareNotificationListener : NotificationListenerService() {
     private fun capturePostedNotification(sbn: StatusBarNotification, source: String) {
         val notification = sbn.notification
         val isTelephonyCall = isTelephonyCall(sbn)
+        val whatsappCallHint = sbn.packageName == "com.whatsapp" && (
+            notification.category == Notification.CATEGORY_CALL ||
+                notification.extras.getInt("android.callType", 0) != 0 ||
+                notification.fullScreenIntent != null)
         val excluded = sbn.packageName in NotificationSyncPreferences.excluded(this)
         val groupSummary = notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
         // Group summaries aggregate child notifications. Forwarding both produces duplicate desktop entries.
-        if (groupSummary) {
+        if (groupSummary && !isTelephonyCall && !whatsappCallHint) {
             if (sbn.packageName == "com.whatsapp") Log.i(TAG, "Skip WhatsApp group summary ($source); individual notification is forwarded")
             return
         }
         if (!NotificationSyncPreferences.enabled(this) || sbn.packageName == packageName ||
-            sbn.isOngoing && notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0 && !isTelephonyCall || excluded) {
+            sbn.isOngoing && notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0 && !isTelephonyCall && !whatsappCallHint || excluded) {
             if (sbn.packageName == "com.whatsapp") Log.i(TAG, "Skip WhatsApp ($source): sync=${NotificationSyncPreferences.enabled(this)}, excluded=$excluded, ongoing=${sbn.isOngoing}, flags=${sbn.notification.flags}, user=${sbn.user}")
             return
         }
@@ -127,40 +133,79 @@ class ClipShareNotificationListener : NotificationListenerService() {
         ).firstOrNull { !it.isNullOrBlank() }.orEmpty().take(1200)
         val appName = try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString() }
             catch (_: Exception) { sbn.packageName.substringAfterLast('.') }
-        val previousNotification = postedNotifications[eventId]
         val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-        val rawText = listOf(Notification.EXTRA_BIG_TEXT, Notification.EXTRA_TEXT)
-            .mapNotNull { extras.getCharSequence(it)?.toString() }.joinToString(" ")
+        val rawText = listOf(Notification.EXTRA_BIG_TEXT, Notification.EXTRA_TEXT, Notification.EXTRA_SUB_TEXT)
+            .mapNotNull { extras.getCharSequence(it)?.toString() }
+            .plus(extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES).orEmpty().map { it.toString() })
+            .joinToString(" ")
         val availableCallActions = callActions(notification)
-        val callLike = isTelephonyCall ||
-            (sbn.packageName == "com.whatsapp" && (availableCallActions.isNotEmpty() ||
-                listOf(rawTitle, rawText).any { it.contains("call", ignoreCase = true) || it.contains("ringing", ignoreCase = true) }))
-        val hadAnswerAction = previousNotification?.notification?.let { callActions(it).any { action -> action.first == "answer" } } == true
-        val hasAnswerAction = availableCallActions.any { it.first == "answer" }
+        val callType = extras.getInt("android.callType", 0)
+        val text = "$rawTitle $rawText"
+        val terminal = Regex("(?i)\\b(missed|ended|declined|rejected|disconnected)\\b").containsMatchIn(text)
+        val incomingActions = availableCallActions.any { it.first in setOf("answer", "decline") }
+        val endAction = availableCallActions.any { it.first == "end" }
+        val callLike = isTelephonyCall || whatsappCallHint || (sbn.packageName == "com.whatsapp" &&
+            (
+                ((incomingActions || endAction) && Regex("(?i)\\b(call|ringing)\\b").containsMatchIn(text))))
+        val previousPhase = callPhases[eventId]
+        // CallStyle ONGOING includes dialing; it is not a connected signal.
+        val explicitActive = Regex("(?i)\\b(connected|talking)\\b|(?<!\\d)\\d{1,2}:\\d{2}(?::\\d{2})?(?!\\d)").containsMatchIn(rawText)
+        val explicitIncoming = Regex("(?i)\\b(incoming|ringing|call from|is calling)\\b").containsMatchIn(text)
+        val explicitOutgoing = !explicitIncoming && (Regex("(?i)\\b(outgoing|dialing|placing call)\\b").containsMatchIn(text) ||
+            Regex("(?i)^\\s*calling\\b").containsMatchIn(rawTitle) || Regex("(?i)^\\s*calling\\b").containsMatchIn(rawText))
         val callPhase = when {
+            !callLike && previousPhase != null -> "ended"
             !callLike -> ""
-            Regex("(?i)\\b(missed|ended|declined|rejected|disconnected)\\b").containsMatchIn("$rawTitle $rawText") -> "ended"
-            Regex("(?i)\\b(connected|ongoing|in call|on call|talking)\\b").containsMatchIn("$rawTitle $rawText") -> "active"
-            hadAnswerAction && !hasAnswerAction -> "active"
-            else -> "incoming"
+            terminal -> "ended"
+            explicitOutgoing -> "outgoing"
+            callType == 1 || availableCallActions.any { it.first == "answer" } -> "incoming"
+            callType == 2 && extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) -> "active"
+            explicitActive -> "active"
+            previousPhase == "active" -> "active"
+            previousPhase == "outgoing" -> "outgoing"
+            explicitIncoming && callType != 2 -> "incoming"
+            callType == 2 || endAction -> if (previousPhase == "incoming") "connecting" else "outgoing"
+            else -> "connecting"
         }
+        if (callPhase == "active") {
+            callStartedAt.putIfAbsent(eventId, System.currentTimeMillis())
+        } else callStartedAt.remove(eventId)
+        if (callPhase.isNotEmpty() && callPhase != "ended") callPhases[eventId] = callPhase else callPhases.remove(eventId)
+        if (callLike || previousPhase != null) Log.i(TAG, "Call event id=$eventId phase=$callPhase type=$callType actions=${availableCallActions.map { it.first }} chronometer=${extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)} profile=${sbn.user}")
         postedNotifications[eventId] = sbn
-        val callActions = if (callLike && callPhase != "ended") availableCallActions else emptyList()
+        val callActions = if (callLike && callPhase != "ended") availableCallActions.filter {
+            when (callPhase) {
+                "incoming" -> it.first in setOf("decline", "end")
+                "outgoing", "connecting", "active" -> it.first == "end"
+                else -> false
+            }
+        } else emptyList()
         val actionMetadata = callActions.map { JSONObject().put("id", it.first).put("label", it.second) }.toMutableList()
-        if (callLike && callPhase != "ended" && callActions.none { it.first == "mute" }) actionMetadata.add(JSONObject().put("id", "mute").put("label", "Mute"))
-        if (callLike && callPhase != "ended" && isCarrierCall(sbn) && actionMetadata.none { it.optString("id") == "end" }) {
+        if (callLike && callPhase in setOf("outgoing", "connecting", "active") && actionMetadata.none { it.optString("id") == "end" } &&
+            availableCallActions.any { it.first == "decline" }) {
             actionMetadata.add(JSONObject().put("id", "end").put("label", "End call"))
         }
-        val callDisplayName = if (privateContent) "" else callDisplayName(rawTitle, rawText, appName)
+        if (callLike && callPhase == "incoming") {
+            actionMetadata.add(JSONObject().put("id", "mute").put("label", "Mute ringer"))
+        }
+        if (callLike && callPhase != "ended" && isCarrierCall(sbn) && actionMetadata.none { it.optString("id") in setOf("end", "decline") }) {
+            actionMetadata.add(JSONObject().put("id", "end").put("label", if (callPhase == "incoming") "Decline" else "End call"))
+        }
+        val personName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            @Suppress("DEPRECATION")
+            (extras.getParcelable<android.app.Person>("android.callPerson")?.name?.toString().orEmpty())
+        } else ""
+        val callDisplayName = if (privateContent) "" else callDisplayName(personName, rawTitle, rawText, appName)
         val event = JSONObject()
             .put("action", "upsert").put("notificationId", eventId)
             .put("packageName", sbn.packageName).put("appName", appName.take(100))
             .put("title", title).put("message", message)
-            .put("timestamp", System.currentTimeMillis()).put("revision", sbn.postTime)
+            .put("timestamp", System.currentTimeMillis()).put("revision", System.currentTimeMillis())
             .put("groupKey", sbn.groupKey ?: "").put("groupSummary", notification.flags and Notification.FLAG_GROUP_SUMMARY != 0)
             .put("ongoing", sbn.isOngoing).put("clearable", sbn.isClearable)
-            .put("callNotification", callLike)
+            .put("callNotification", callLike || callPhase == "ended")
             .put("callPhase", callPhase)
+            .put("callStartedAt", callStartedAt[eventId] ?: 0L)
             .put("callDisplayName", callDisplayName)
             .put("callActions", JSONArray(actionMetadata))
             .put("appIcon", appIcon(sbn.packageName))
@@ -171,13 +216,19 @@ class ClipShareNotificationListener : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap, reason: Int) {
         val id = eventKey(sbn)
+        val wasCall = callPhases.containsKey(id)
+        if (callPhases.containsKey(id)) Log.i(TAG, "Call notification removed id=$id reason=$reason")
         restoreMutedRinger(id)
         if (!NotificationSyncPreferences.enabled(this) || sbn.packageName == packageName || sbn.packageName in NotificationSyncPreferences.excluded(this)) return
         sourceKeys.remove(id)
         postedNotifications.remove(id)
+        callStartedAt.remove(id); callPhases.remove(id)
         NotificationSyncOutbox.enqueue(this, JSONObject().put("action", "remove").put("notificationId", id)
             .put("packageName", sbn.packageName).put("timestamp", System.currentTimeMillis())
+            .put("callNotification", wasCall)
+            .put("callRemovalReason", reason)
             .put("targetIds", JSONArray(NotificationSyncPreferences.targets(this))))
+        scope.launch { NotificationSyncOutbox.flush(this@ClipShareNotificationListener) }
     }
 
     override fun onDestroy() {
@@ -197,21 +248,28 @@ class ClipShareNotificationListener : NotificationListenerService() {
 
     /** Invokes only call actions exposed by the current trusted call notification. */
     internal fun performCallAction(notificationId: String, requestedAction: String): Boolean {
-        if (requestedAction !in setOf("answer", "decline", "mute", "end")) return false
-        val sbn = postedNotifications[notificationId]
-            ?: activeNotifications.orEmpty().firstOrNull { eventKey(it) == notificationId }
-            ?: return false
+        if (requestedAction !in setOf("answer", "decline", "mute", "unmute", "end")) return false
+        val sbn = activeNotifications.orEmpty().firstOrNull { eventKey(it) == notificationId } ?: return false
         val notification = sbn.notification
         val availableCallActions = callActions(notification)
         val callLike = isTelephonyCall(sbn) ||
-            (sbn.packageName == "com.whatsapp" && (availableCallActions.isNotEmpty() || listOf(
+            (sbn.packageName == "com.whatsapp" && (notification.category == Notification.CATEGORY_CALL ||
+                availableCallActions.any { it.first in setOf("answer", "decline", "end") } && listOf(
                 notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(),
                 notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty(),
                 notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
-            ).any { it.contains("call", ignoreCase = true) || it.contains("ringing", ignoreCase = true) }))
+            ).any { Regex("(?i)\\b(call|calling|ringing)\\b").containsMatchIn(it) }))
         if (!callLike) return false
         val action = availableCallActions.firstOrNull { it.first == requestedAction }
-        if (requestedAction == "mute" && action == null) return muteRinger(notificationId)
+            ?: if (requestedAction == "end" && callPhases[notificationId] in setOf("outgoing", "connecting", "active"))
+                availableCallActions.firstOrNull { it.first == "decline" } else null
+        if (requestedAction in setOf("mute", "unmute") && action == null) {
+            if (callPhases[notificationId] == "incoming") return requestedAction == "mute" && muteRinger(notificationId)
+            return try {
+                (getSystemService(Context.AUDIO_SERVICE) as AudioManager).isMicrophoneMute = requestedAction == "mute"
+                true
+            } catch (error: Exception) { Log.w(TAG, "Microphone control failed", error); false }
+        }
         if (requestedAction == "end" && action == null) {
             if (!isCarrierCall(sbn)) return false
             if (checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) {
@@ -283,20 +341,24 @@ class ClipShareNotificationListener : NotificationListenerService() {
         }
     }
 
-    private fun callActions(notification: Notification): List<Triple<String, String, PendingIntent>> =
-        notification.actions.orEmpty().mapNotNull { action ->
+    private fun callActions(notification: Notification): List<Triple<String, String, PendingIntent>> {
+        @Suppress("DEPRECATION")
+        val structured = listOf("answer" to "android.answerIntent", "decline" to "android.declineIntent", "end" to "android.hangUpIntent")
+            .mapNotNull { (id, key) -> notification.extras.getParcelable<PendingIntent>(key)?.let { Triple(id, id, it) } }
+        return (structured + notification.actions.orEmpty().mapNotNull { action ->
             val label = action.title?.toString()?.trim().orEmpty()
             val normalized = label.lowercase()
             val id = when {
                 Regex("\\b(answer|accept|join)\\b").containsMatchIn(normalized) -> "answer"
                 Regex("\\b(decline|reject)\\b").containsMatchIn(normalized) -> "decline"
-                Regex("\\b(hang up|end call|disconnect)\\b|^end$").containsMatchIn(normalized) -> "end"
+                Regex("\\b(hang up|hangup|end call|disconnect|cancel call)\\b|^end$").containsMatchIn(normalized) -> "end"
                 Regex("\\b(mute|silence)\\b").containsMatchIn(normalized) -> "mute"
                 else -> return@mapNotNull null
             }
             val intent = action.actionIntent ?: return@mapNotNull null
             Triple(id, label.take(24), intent)
-        }.distinctBy { it.first }
+        }).distinctBy { it.first }
+    }
 
     private fun isTelephonyCall(sbn: StatusBarNotification): Boolean {
         val notification = sbn.notification
@@ -318,15 +380,15 @@ class ClipShareNotificationListener : NotificationListenerService() {
             "com.coloros.phone", "com.oplus.phone") || pkg.contains("telecom") || pkg.contains("incall")
     }
 
-    private fun callDisplayName(rawTitle: String, rawText: String, appName: String): String {
-        val candidates = listOf(rawTitle, rawText)
+    private fun callDisplayName(personName: String, rawTitle: String, rawText: String, appName: String): String {
+        val candidates = listOf(personName, rawTitle, rawText)
             .map { it.replace(Regex("(?i)^(whatsapp\\s+)?(incoming|outgoing|missed|ringing|ongoing|active)?\\s*(voice\\s+|video\\s+)?call(\\s+(from|with))?\\s*[:·-]?\\s*"), "").trim() }
             .filter { it.isNotBlank() && !it.equals(appName, true) && !it.equals("New notification", true) }
             .filterNot { Regex("(?i)^(incoming|outgoing|missed|ringing|ongoing|active)?\\s*(voice|video)?\\s*call(\\s+(from|with))?$|^(ringing|ongoing|in call|call in progress)$").matches(it) }
         return candidates.firstOrNull()?.take(100).orEmpty()
     }
 
-    private fun eventKey(sbn: StatusBarNotification): String = sha256("${sbn.packageName}\n${sbn.tag.orEmpty()}\n${sbn.id}")
+    private fun eventKey(sbn: StatusBarNotification): String = sha256(sbn.key)
     private fun sha256(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
         .joinToString("") { "%02x".format(it) }.take(32)
 
@@ -386,8 +448,15 @@ object NotificationSyncOutbox {
         val events = try { JSONArray(prefs.getString(KEY, "[]")) } catch (_: Exception) { JSONArray() }
         if (events.length() == 0) return@withLock
         val pending = (0 until events.length()).mapNotNull { events.optJSONObject(it)?.let { item -> JSONObject(item.toString()) } }
+            .sortedByDescending { it.optBoolean("callNotification") }
         val completed = mutableSetOf<String>()
         for (event in pending) {
+            // A newer update/removal can replace this snapshot during a slow network send.
+            val stillCurrent = synchronized(this) {
+                val latest = JSONArray(prefs.getString(KEY, "[]"))
+                (0 until latest.length()).any { latest.optJSONObject(it)?.toString() == event.toString() }
+            }
+            if (!stillCurrent) continue
             if (event.optBoolean("relayPending") || canShareOwn) {
                 val sent = send(context, event)
                 if (event.optString("packageName") == "com.whatsapp") Log.i("ClipShare_Notification", "WhatsApp delivery result=$sent role=${PairingManager.state.value.role} recipients=${PairingManager.state.value.peers.size} relay=${event.optBoolean("relayPending")}")

@@ -1,0 +1,11 @@
+const assert = require('node:assert/strict');
+const Order = require('./notification-event-order');
+const order = new Order();
+assert(order.accept('phone-a:call', { timestamp: 100 }));
+assert(!order.accept('phone-a:call', { timestamp: 100 }));
+assert(order.accept('phone-a:call', { action: 'remove', timestamp: 110 }));
+assert(!order.accept('phone-a:call', { action: 'upsert', timestamp: 105 }));
+assert(order.accept('phone-b:call', { timestamp: 100 }));
+assert(order.accept('phone-a:call', { timestamp: 120 }));
+assert(!order.accept('invalid', { timestamp: 'bad' }));
+console.log('Notification ordering: duplicate, stale removal, independent devices, new call, invalid event passed');

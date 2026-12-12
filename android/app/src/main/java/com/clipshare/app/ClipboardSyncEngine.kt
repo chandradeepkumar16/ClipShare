@@ -172,7 +172,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                             val request = JSONObject(call.receiveText())
                             val notificationId = request.optString("notificationId").take(96)
                             val action = request.optString("action")
-                            if (notificationId.isBlank() || action !in setOf("answer", "decline", "mute", "end")) {
+                            if (notificationId.isBlank() || action !in setOf("answer", "decline", "mute", "unmute", "end")) {
                                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid call action"))
                                 return@post
                             }
