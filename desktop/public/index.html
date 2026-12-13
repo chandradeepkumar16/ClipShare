@@ -294,7 +294,6 @@
         <span class="notch-chip" id="notchChip">● Live <span id="notchCount">0</span></span>
 
         <div class="island-actions">
-          <button class="btn btn-ghost desktop-only" id="btnDownloads" onclick="openDownloadsFolder()" title="Open Downloads">Downloads</button>
           <button class="btn btn-ghost desktop-only" id="btnHeaderScan" onclick="scanForDevices(this)" title="Scan LAN">Scan</button>
           <button class="btn btn-ghost" id="btnSettings" onclick="openSettingsModal()">Settings</button>
           <button class="btn btn-ghost" id="btnMinimize">Notch Mode</button>
@@ -875,15 +874,20 @@
         const mirrorInfo = document.createElement("div");
         mirrorInfo.innerHTML = "<strong style='color:#fff'>Screen mirroring</strong><div style='color:#86868b;font-size:12px;margin-top:4px'>View a trusted phone here, or tap View PC on Android to show this screen on your phone.</div>";
         mirrorPanel.appendChild(mirrorInfo);
-        const firstPhone = list.find(d => d.trusted && ["android", "ios"].includes((d.os || "").toLowerCase()))
-          || safeMembers.find(m => m.online && ["android", "ios"].includes((m.os || "").toLowerCase()));
-        if (firstPhone) {
+        const mirrorPhones = [
+          ...list.filter(d => d.trusted && ["android", "ios"].includes((d.os || "").toLowerCase())),
+          ...safeMembers.filter(m => m.online && ["android", "ios"].includes((m.os || "").toLowerCase()))
+        ].filter((phone, index, phones) => phones.findIndex(candidate => candidate.id === phone.id) === index);
+        const mirrorActions = document.createElement("div");
+        mirrorActions.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;";
+        for (const phone of mirrorPhones) {
           const viewButton = document.createElement("button");
           viewButton.className = "btn btn-primary";
-          viewButton.textContent = "View " + (firstPhone.name || "phone") + " screen";
-          viewButton.onclick = () => openPhoneMirror(firstPhone);
-          mirrorPanel.appendChild(viewButton);
+          viewButton.textContent = "View " + (phone.name || "phone") + " screen";
+          viewButton.onclick = () => openPhoneMirror(phone);
+          mirrorActions.appendChild(viewButton);
         }
+        if (mirrorPhones.length) mirrorPanel.appendChild(mirrorActions);
         body.appendChild(mirrorPanel);
         if (pairingState.role === "member" && safeMembers.length) {
           const strip = document.createElement("div");
