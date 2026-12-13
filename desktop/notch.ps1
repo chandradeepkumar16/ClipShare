@@ -1774,6 +1774,7 @@ function Update-DropDeliveryUI {
         Update-DropDeliveryUI
         Invoke-ApiPostAsync "/api/send-paths" @{ paths = $pathsToSend }
         Set-NotchLocalAlert "Broadcasting Files" "Sending $($pathsToSend.Count) item(s)..." "info"
+        Restore-NotchAfterFileAction
     })
     $dropTargetButtons.Children.Add($allBtn) | Out-Null
 
@@ -1797,6 +1798,7 @@ function Update-DropDeliveryUI {
             Update-DropDeliveryUI
             Invoke-ApiPostAsync "/api/send-paths" @{ paths = $pathsToSend; address = [string]$t.address; port = ([int]$t.port) }
             Set-NotchLocalAlert "Sending Files" "To $([string]$t.name)..." "info"
+            Restore-NotchAfterFileAction
         })
         $dropTargetButtons.Children.Add($b) | Out-Null
     }
@@ -1805,7 +1807,17 @@ function Update-DropDeliveryUI {
 $cancelDropBtn.Add_Click({
     $script:droppedPaths = @()
     Update-DropDeliveryUI
+    Restore-NotchAfterFileAction
 })
+
+function Restore-NotchAfterFileAction {
+    if ($null -ne $script:pinBeforeDrop) {
+        $script:isPinnedOpen = [bool]$script:pinBeforeDrop
+        $script:pinBeforeDrop = $null
+        Update-PinVisual
+    }
+    if (-not $script:isPinnedOpen) { $script:collapseDelayTimer.Start() }
+}
 
 $script:lastHistorySig = ""
 function Rebuild-TrayHistoryUI($records) {
@@ -2080,6 +2092,7 @@ function Invoke-PickAndSendFiles([string]$targetIp = "", [int]$targetPort = 5252
         }
     } finally {
         $script:isDialogOpen = $false
+        Restore-NotchAfterFileAction
     }
 }
 
@@ -2097,6 +2110,7 @@ function Invoke-PickAndSendFolder([string]$targetIp = "", [int]$targetPort = 525
         }
     } finally {
         $script:isDialogOpen = $false
+        Restore-NotchAfterFileAction
     }
 }
 
@@ -2540,6 +2554,7 @@ $notchShell.Add_Drop({
             } else {
                 $script:droppedPaths = $dropped
                 Update-DropDeliveryUI
+                $script:pinBeforeDrop = [bool]$script:isPinnedOpen
                 Expand-Interactive "tray" $true
             }
         }
