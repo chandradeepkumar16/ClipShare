@@ -304,7 +304,10 @@ app.use('/api', (req, res, next) => {
     const peer = discoveredPeers.get(requesterId) || groupMembersCache.find(m => m.id === requesterId);
     const requesterName = (isRelayedOrigin && req.headers['x-clipshare-origin-name']) || peer?.name || requesterId;
     const consent = remoteSessions.request(requesterId, requesterName);
-    if (!consent.allowed) return res.status(403).json({ error: consent.denied ? 'remote_control_denied' : 'remote_control_approval_required' });
+    if (!consent.allowed) {
+      if (consent.busy) return res.status(409).json({ error: `Another peer is already using this PC (${consent.owner?.name || 'trusted device'})` });
+      return res.status(403).json({ error: consent.denied ? 'remote_control_denied' : 'remote_control_approval_required' });
+    }
   }
   next();
 });
@@ -1008,8 +1011,10 @@ app.post('/api/phone-mirror/frame', (req, res) => {
       req.body[0] !== 0xff || req.body[1] !== 0xd8) return res.status(400).json({ error: 'JPEG frame required' });
   const isRelay = Boolean(req.headers['x-clipshare-group-relay'] && req.headers['x-clipshare-origin-id']);
   const originPeerId = isRelay ? String(req.headers['x-clipshare-origin-id']).trim() : req.pairedDeviceId;
-  if (phoneMirror.peerId && phoneMirror.peerId !== originPeerId && Date.now() - phoneMirror.updatedAt < 4000)
-    return res.status(409).json({ error: 'Another phone is sharing its screen' });
+  if (phoneMirror.peerId && phoneMirror.peerId !== originPeerId && Date.now() - phoneMirror.updatedAt < 4000) {
+    const currentPeer = discoveredPeers.get(phoneMirror.peerId) || groupMembersCache.find(member => member.id === phoneMirror.peerId);
+    return res.status(409).json({ error: `Screen sharing is busy. ${currentPeer?.name || 'Another peer'} is already sharing this PC.` });
+  }
   phoneMirror = { peerId: originPeerId, frame: req.body, updatedAt: Date.now() };
   phoneMirrorFrameTimes.push(phoneMirror.updatedAt);
   while (phoneMirrorFrameTimes.length && phoneMirrorFrameTimes[0] < phoneMirror.updatedAt - 1000)
@@ -1028,8 +1033,10 @@ app.post('/api/phone-mirror/stop', (req, res) => {
 app.get('/api/phone-mirror/status', (req, res) => {
   if (!isLocalRequest(req)) return res.status(403).end();
   const active = !!phoneMirror.frame && Date.now() - phoneMirror.updatedAt < 4000 && canViewPhoneMirrorPeer(phoneMirror.peerId);
+  const owner = active ? discoveredPeers.get(phoneMirror.peerId) || groupMembersCache.find(member => member.id === phoneMirror.peerId) : null;
   res.json({ active, peerId: active ? phoneMirror.peerId : null,
     updatedAt: active ? phoneMirror.updatedAt : null,
+    peerName: active ? owner?.name || phoneMirror.peerId : null,
     fps: active ? phoneMirrorFrameTimes.filter(time => time >= Date.now() - 1000).length : 0 });
 });
 app.get('/api/phone-mirror/stream', (req, res) => {
@@ -2265,6 +2272,7 @@ app.get('/api/notch-state', (req, res) => {
     ? (latestClipboardText.length > 260 ? latestClipboardText.slice(0, 260) : latestClipboardText)
     : '';
   res.json({
+    deviceId: DEVICE_ID,
     deviceName: DEVICE_NAME,
     port: PORT,
     notchActive,

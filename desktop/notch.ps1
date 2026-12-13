@@ -2116,13 +2116,14 @@ function Update-NotchFromServerState($state) {
         }
     }
     # 1. Peers (Direct trusted + online sibling group members)
-    $directPeers = @($state.peers | Where-Object { $_ -and $_.address })
+    $selfId = [string]$state.deviceId
+    $directPeers = @($state.peers | Where-Object { $_ -and $_.address -and [string]$_.id -ne $selfId })
     $knownIds = @{}
     foreach ($dpItem in $directPeers) { $knownIds[[string]$dpItem.id] = $true }
     $combinedPeers = [System.Collections.ArrayList]::new()
     foreach ($dpItem in $directPeers) { [void]$combinedPeers.Add($dpItem) }
     foreach ($gm in @($state.groupMembers)) {
-        if ($gm -and $gm.online -and $gm.id -and -not $knownIds.ContainsKey([string]$gm.id)) {
+        if ($gm -and $gm.online -and $gm.id -and [string]$gm.id -ne $selfId -and -not $knownIds.ContainsKey([string]$gm.id)) {
             [void]$combinedPeers.Add([PSCustomObject]@{
                 id = [string]$gm.id
                 name = [string]$gm.name

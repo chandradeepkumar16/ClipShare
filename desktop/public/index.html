@@ -1119,7 +1119,9 @@
           const status = await statusResponse.json();
           const available = status.active && status.peerId === phoneMirrorPeerId;
           document.getElementById("phoneMirrorFps").textContent = available ? (status.fps || 0) + " fps" : "";
-          document.getElementById("phoneMirrorMessage").textContent = available ? "" : "On your phone, tap Share phone and approve screen sharing.";
+          document.getElementById("phoneMirrorMessage").textContent = available ? "" : status.active
+            ? `${status.peerName || "Another peer"} is already sharing this PC. Close their session before viewing this phone.`
+            : "On your phone, tap Share phone and approve screen sharing.";
           document.getElementById("phoneMirrorFrame").style.display = available ? "block" : "none";
         } catch (error) {
           document.getElementById("phoneMirrorMessage").textContent = "Waiting for the phone connection…";

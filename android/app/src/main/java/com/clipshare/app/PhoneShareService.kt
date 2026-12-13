@@ -45,6 +45,7 @@ class PhoneShareService : Service() {
     private var lastFrameAt = 0L
     private var failures = 0
     private var stopping = false
+    private var busyNoticeShown = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -115,6 +116,13 @@ class PhoneShareService : Service() {
                             post("/api/phone-mirror/frame", bytes, "image/jpeg")
                             failures = 0
                         } catch (error: Exception) {
+                            if (error.message?.contains("already in use", ignoreCase = true) == true) {
+                                if (!busyNoticeShown) ClipSyncService.instance?.showNotchEvent(
+                                    "Screen sharing busy", "Another peer is already sharing this PC. Try again when they stop.", 6000L, badge = "BUSY")
+                                busyNoticeShown = true
+                                stopSelf()
+                                return@execute
+                            }
                             Log.w("ClipShare_Mirror", "Frame delivery failed", error)
                             if (++failures >= 20) stopSelf()
                         } finally { sending.set(false) }
@@ -144,7 +152,10 @@ class PhoneShareService : Service() {
                 connection.setRequestProperty("X-ClipShare-Target-Id", targetId)
             }
             connection.outputStream.use { it.write(bytes) }
-            if (connection.responseCode !in 200..299) throw IllegalStateException("Mirror receiver returned ${connection.responseCode}")
+            if (connection.responseCode !in 200..299) {
+                val details = runCatching { (connection.errorStream ?: connection.inputStream).bufferedReader().use { it.readText() } }.getOrDefault("")
+                throw IllegalStateException(details.ifBlank { "Mirror receiver returned ${connection.responseCode}" })
+            }
         } finally { connection.disconnect() }
     }
 
