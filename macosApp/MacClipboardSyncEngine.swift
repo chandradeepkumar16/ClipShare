@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 import Network
 
@@ -7,6 +8,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
     private(set) var port: UInt16
     private var tcpListener: NWListener?
     private var udpListener: NWListener?
+    private var relayTimer: DispatchSourceTimer?
     private let serverQueue = DispatchQueue(label: "com.clipshare.mac.server", qos: .userInitiated)
     private let udpQueue = DispatchQueue(label: "com.clipshare.mac.udp", qos: .userInteractive)
 
@@ -21,6 +23,8 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
     var onIncomingTransferProgress: ((_ id: UUID, _ title: String, _ senderName: String, _ received: Int64, _ total: Int64, _ finished: Bool) -> Void)?
     var onRingRequested: (() -> Void)?
     var onMediaSessionsUpdated: (() -> Void)?
+    var onMirroredNotificationReceived: ((MirroredNotificationItem) -> Void)?
+    var onMirroredNotificationRemoved: ((String) -> Void)?
     var getActivePeers: (() -> [DevicePeer])?
     var onPortChanged: ((UInt16) -> Void)?
 
@@ -52,13 +56,28 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
         self.deviceName = deviceName
         PairingManager.shared.configure(deviceId: deviceId, deviceName: deviceName, port: Int(port))
         startTCPServer(attemptPort: preferredPort)
+        startRelayRetryTimer()
     }
 
     func stop() {
+        relayTimer?.cancel()
+        relayTimer = nil
         tcpListener?.cancel()
         tcpListener = nil
         udpListener?.cancel()
         udpListener = nil
+    }
+
+    private func startRelayRetryTimer() {
+        relayTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: serverQueue)
+        timer.schedule(deadline: .now() + 12, repeating: 12)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            Task { await self.flushNotificationRelayQueue() }
+        }
+        timer.resume()
+        relayTimer = timer
     }
 
     // MARK: - Servers
@@ -149,9 +168,12 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
 
     private func receiveUDP(_ conn: NWConnection) {
         conn.receiveMessage { [weak self] data, _, _, error in
-            if let data, let packet = String(data: data, encoding: .utf8),
-               let cmd = PairingManager.shared.verifyUDP(packet) {
-                MacMediaAndInputService.shared.handleInputCommand(cmd)
+            if let self, let data, let packet = String(data: data, encoding: .utf8),
+               let verified = PairingManager.shared.verifyUDPSender(packet) {
+                let peerName = self.resolvePeerDisplayName(peerId: verified.peerId, headers: [:])
+                if case .allowed = MacRemoteSessionService.shared.request(peerId: verified.peerId, name: peerName) {
+                    MacMediaAndInputService.shared.handleInputCommand(verified.command)
+                }
             }
             if error == nil {
                 self?.receiveUDP(conn)
@@ -177,6 +199,16 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
         var bodyStart = 0
         var isChunked = false
         var contentLength = 0
+        var maxAllowedBody = 4 * 1024 * 1024
+    }
+
+    private func maxBodyBytes(for path: String) -> Int {
+        switch path {
+        case "/api/upload": return 210 * 1024 * 1024
+        case "/api/upload-screenshot": return 26 * 1024 * 1024
+        case "/api/phone-mirror/frame": return 2 * 1024 * 1024
+        default: return 4 * 1024 * 1024
+        }
     }
 
     private func handleTCPConnection(_ connection: NWConnection) {
@@ -238,21 +270,40 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                     state.headers = hdrs
                     state.bodyStart = range.upperBound
                     state.isChunked = (hdrs["transfer-encoding"] ?? "").lowercased().contains("chunked")
-                    state.contentLength = Int(hdrs["content-length"] ?? "0") ?? 0
+                    let parsedLen = Int(hdrs["content-length"] ?? "0") ?? -1
+                    if parsedLen < 0 {
+                        self.sendJSON(["status": "failed", "error": "Invalid Content-Length"], statusCode: 400, connection: connection)
+                        return
+                    }
+                    state.contentLength = parsedLen
+                    state.maxAllowedBody = self.maxBodyBytes(for: state.path)
+                    if state.contentLength > state.maxAllowedBody {
+                        self.sendJSON(["status": "failed", "error": "File exceeds upload limit"], statusCode: 413, connection: connection)
+                        return
+                    }
                     state.headersParsed = true
 
                     if (hdrs["expect"] ?? "").lowercased().contains("100-continue") {
                         connection.send(content: Data("HTTP/1.1 100 Continue\r\n\r\n".utf8), completion: .idempotent)
                     }
+                } else if state.data.count > 65_536 {
+                    self.sendJSON(["error": "Headers too large"], statusCode: 400, connection: connection)
+                    return
                 }
             }
 
             if state.headersParsed && !state.hasRouted {
+                let bufferedBodyCount = max(0, state.data.count - state.bodyStart)
+                if bufferedBodyCount > state.maxAllowedBody {
+                    self.sendJSON(["status": "failed", "error": "Payload exceeds limit"], statusCode: 413, connection: connection)
+                    return
+                }
+
                 if state.method == "POST"
                     && (state.path == "/api/upload" || state.path == "/api/upload-screenshot")
                     && !state.isChunked
                     && state.contentLength > 65_536 {
-                    let receivedBytes = Int64(max(0, state.data.count - state.bodyStart))
+                    let receivedBytes = Int64(bufferedBodyCount)
                     let totalBytes = Int64(state.contentLength)
                     let isFinished = receivedBytes >= totalBytes
                     let now = Date()
@@ -331,20 +382,92 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
     // MARK: - HTTP Router
 
     private func remoteHost(_ connection: NWConnection) -> String {
-        if case .hostPort(let host, _) = connection.endpoint { return String(describing: host).replacingOccurrences(of: "::ffff:", with: "") }
+        if case .hostPort(let host, _) = connection.endpoint {
+            return String(describing: host).replacingOccurrences(of: "::ffff:", with: "")
+        }
         return ""
+    }
+
+    private func isLocalhost(_ connection: NWConnection) -> Bool {
+        let raw = remoteHost(connection)
+        let stripped = raw.split(separator: "%").first.map(String.init) ?? raw
+        return stripped == "127.0.0.1" || stripped == "::1" || stripped == "localhost"
+    }
+
+    private func isAllowedExtensionOrigin(_ origin: String?) -> Bool {
+        guard let origin, !origin.isEmpty else { return true }
+        let lower = origin.lowercased()
+        return lower.hasPrefix("chrome-extension://")
+            || lower.hasPrefix("moz-extension://")
+            || lower.hasPrefix("safari-web-extension://")
+            || lower.hasPrefix("http://127.0.0.1:")
+            || lower.hasPrefix("http://localhost:")
+    }
+
+    private func isAuthorizedLocalExtensionRequest(path: String, headers: [String: String], connection: NWConnection) -> Bool {
+        let extensionRoutes: Set<String> = ["/api/ping", "/api/media/browser-sessions", "/api/media/browser-commands"]
+        guard isLocalhost(connection),
+              extensionRoutes.contains(path),
+              headers["x-clipshare-extension"] == "1",
+              isAllowedExtensionOrigin(headers["origin"]) else {
+            return false
+        }
+        return true
+    }
+
+    private func resolvePeerDisplayName(peerId: String, headers: [String: String]) -> String {
+        if headers["x-clipshare-group-relay"] != nil,
+           let originName = headers["x-clipshare-origin-name"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !originName.isEmpty {
+            return originName
+        }
+        if let active = getActivePeers?().first(where: { $0.id == peerId }) {
+            return active.name
+        }
+        if let saved = PairingManager.shared.peer(for: peerId) {
+            return saved.name
+        }
+        return peerId
     }
 
     private func routeRequest(method: String, path: String, queryParams: [String: String], headers: [String: String], body: Data, connection: NWConnection) {
         if method == "OPTIONS" {
-            sendCORSPreflight(connection: connection)
+            sendCORSPreflight(headers: headers, connection: connection)
             return
         }
         let pairingRoute = path == "/api/pair/request" || path == "/api/pair/accept" || path == "/api/pair/finalize"
-        if path != "/api/ping" && !pairingRoute && !PairingManager.shared.verify(headers, method: method, path: path) {
+        let extensionAllowed = isAuthorizedLocalExtensionRequest(path: path, headers: headers, connection: connection)
+        let corsOrigin = extensionAllowed ? (headers["origin"] ?? "*") : nil
+
+        if path != "/api/ping" && !pairingRoute && !extensionAllowed && !PairingManager.shared.verify(headers, method: method, path: path) {
             sendJSON(["status": "error", "error": "pairing_required"], statusCode: 403, connection: connection)
             return
         }
+
+        let senderId = headers["x-clipshare-id"] ?? ""
+        let targetId = headers["x-clipshare-target-id"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let isRelay = headers["x-clipshare-group-relay"] != nil
+
+        // Generic Admin target forwarding for group-wide operations (media, screen mirror, input, phone mirror, ring)
+        let targetRelayableRoutes: Set<String> = [
+            "/api/media", "/api/media/control",
+            "/api/screen-frame", "/api/screen-info", "/api/input",
+            "/api/phone-mirror/frame", "/api/phone-mirror/stop",
+            "/api/ring"
+        ]
+        if !targetId.isEmpty && targetId != deviceId && targetRelayableRoutes.contains(path) {
+            forwardTargetedRequest(
+                method: method,
+                path: path,
+                headers: headers,
+                body: body,
+                senderId: senderId,
+                targetId: targetId,
+                connection: connection
+            )
+            return
+        }
+
         switch (method, path) {
         case ("POST", "/api/pair/request"):
             do {
@@ -368,7 +491,9 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             } catch { sendJSON(["error": error.localizedDescription], statusCode: 403, connection: connection) }
 
         case ("POST", "/api/pair/revoke"):
-            PairingManager.shared.receiveRevoke(headers["x-clipshare-id"] ?? "")
+            let revokedId = headers["x-clipshare-id"] ?? ""
+            PairingManager.shared.receiveRevoke(revokedId)
+            MacRemoteSessionService.shared.revoke(peerId: revokedId)
             sendJSON(["status": "revoked"], connection: connection)
 
         case ("GET", "/api/ping"):
@@ -379,7 +504,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                 "os": "macos",
                 "port": Int(port),
                 "version": 1
-            ], connection: connection)
+            ], corsOrigin: corsOrigin, connection: connection)
 
         case ("GET", "/api/devices"):
             let peers = PairingManager.shared.trustedPeers(getActivePeers?() ?? []).map {
@@ -394,25 +519,83 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             }
             sendJSONArray(peers, connection: connection)
 
+        case ("GET", "/api/group/devices"):
+            let snap = PairingManager.shared.snapshot()
+            guard snap.role == "admin" else {
+                sendJSON(["error": "Group directory is available from its admin"], statusCode: 409, connection: connection)
+                return
+            }
+            let live = Dictionary(uniqueKeysWithValues: (getActivePeers?() ?? []).map { ($0.id, $0) })
+            var members: [[String: Any]] = [[
+                "id": deviceId,
+                "name": deviceName,
+                "os": "macos",
+                "online": true
+            ]]
+            for member in snap.peers {
+                let active = live[member.id]
+                members.append([
+                    "id": member.id,
+                    "name": active?.name ?? member.name,
+                    "os": active?.os ?? "device",
+                    "online": active != nil
+                ])
+            }
+            sendJSONArray(members, connection: connection)
+
         case ("POST", "/api/clipboard"):
-            if let payload = try? JSONDecoder().decode(ClipboardPayload.self, from: body) {
-                guard payload.senderId == headers["x-clipshare-id"] else {
-                    sendJSON(["error": "sender_mismatch"], statusCode: 403, connection: connection)
+            guard let payload = try? JSONDecoder().decode(ClipboardPayload.self, from: body) else {
+                sendJSON(["status": "error"], statusCode: 400, connection: connection)
+                return
+            }
+            guard !payload.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                sendJSON(["error": "Clipboard text is empty"], statusCode: 400, connection: connection)
+                return
+            }
+            guard payload.senderId == senderId else {
+                sendJSON(["error": "sender_mismatch"], statusCode: 403, connection: connection)
+                return
+            }
+            if !payload.senderId.isEmpty && payload.senderId == deviceId {
+                ActivityLogger.shared.log("Ignored self-originated clipboard event (senderId=\(payload.senderId))", level: .info)
+                sendJSON(["status": "received", "ignored": "self", "bytes": payload.text.utf8.count], connection: connection)
+                return
+            }
+            if !targetId.isEmpty && targetId != deviceId {
+                let role = PairingManager.shared.snapshot().role
+                let targetPeer = (getActivePeers?() ?? []).first { $0.id == targetId && PairingManager.shared.isTrusted($0.id) }
+                guard role == "admin", targetId != payload.senderId, PairingManager.shared.isTrusted(targetId) else {
+                    sendJSON(["error": "Invalid group destination"], statusCode: 403, connection: connection)
                     return
                 }
-                if !payload.senderId.isEmpty && payload.senderId == deviceId {
-                    ActivityLogger.shared.log("Ignored self-originated clipboard event (senderId=\(payload.senderId))", level: .info)
-                    sendJSON(["status": "received", "ignored": "self", "bytes": payload.text.utf8.count], connection: connection)
+                guard let targetPeer else {
+                    sendJSON(["error": "Target device is currently offline"], statusCode: 503, connection: connection)
                     return
                 }
+                Task {
+                    let delivered = await self.sendClipboardText(
+                        payload.text,
+                        to: targetPeer,
+                        senderIdOverride: nil,
+                        senderNameOverride: payload.senderName,
+                        groupRelay: true
+                    )
+                    if delivered {
+                        self.sendJSON(["status": "received", "bytes": payload.text.utf8.count], connection: connection)
+                    } else {
+                        self.sendJSON(["status": "failed"], statusCode: 502, connection: connection)
+                    }
+                }
+                return
+            }
+
+            Task { @MainActor in
                 var applied = false
                 var ignoredAsEcho = false
-                DispatchQueue.main.sync {
-                    if self.shouldIgnoreIncomingClipboard?(payload) == true {
-                        ActivityLogger.shared.log("Ignored echoed self-originated clipboard event from \(payload.senderName) (\(payload.text.count) chars)", level: .info)
-                        ignoredAsEcho = true
-                        return
-                    }
+                if self.shouldIgnoreIncomingClipboard?(payload) == true {
+                    ActivityLogger.shared.log("Ignored echoed self-originated clipboard event from \(payload.senderName) (\(payload.text.count) chars)", level: .info)
+                    ignoredAsEcho = true
+                } else {
                     let pb = NSPasteboard.general
                     pb.clearContents()
                     applied = pb.setString(payload.text, forType: .string)
@@ -422,23 +605,40 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                         ActivityLogger.shared.log("Copied clipboard from \(payload.senderName) (senderId=\(payload.senderId), \(payload.text.utf8.count) bytes)", level: .success)
                     }
                 }
+
                 if applied || ignoredAsEcho {
-                    if applied && PairingManager.shared.snapshot().role == "admin" {
-                        let targets = PairingManager.shared.trustedPeers(getActivePeers?() ?? []).filter { $0.id != payload.senderId }
-                        for peer in targets { Task { _ = await self.sendClipboardText(payload.text, to: peer) } }
+                    if applied && !isRelay && targetId.isEmpty && PairingManager.shared.snapshot().role == "admin" {
+                        let targets = PairingManager.shared.trustedPeers(self.getActivePeers?() ?? []).filter { $0.id != payload.senderId }
+                        for peer in targets {
+                            Task {
+                                _ = await self.sendClipboardText(
+                                    payload.text,
+                                    to: peer,
+                                    senderNameOverride: payload.senderName,
+                                    groupRelay: true
+                                )
+                            }
+                        }
                     }
                     var result: [String: Any] = ["status": "received", "bytes": payload.text.utf8.count]
                     if ignoredAsEcho { result["ignored"] = "echo" }
-                    sendJSON(result, connection: connection)
+                    self.sendJSON(result, connection: connection)
                 } else {
                     ActivityLogger.shared.log("Clipboard apply failed for sender \(payload.senderName) (senderId=\(payload.senderId))", level: .error)
-                    sendJSON(["status": "error", "error": "clipboard_write_failed"], statusCode: 500, connection: connection)
+                    self.sendJSON(["status": "error", "error": "clipboard_write_failed"], statusCode: 500, connection: connection)
                 }
-            } else {
-                sendJSON(["status": "error"], statusCode: 400, connection: connection)
             }
 
         case ("POST", "/api/upload"):
+            if !targetId.isEmpty && targetId != deviceId {
+                guard PairingManager.shared.snapshot().role == "admin",
+                      targetId != senderId,
+                      PairingManager.shared.isTrusted(targetId) else {
+                    sendJSON(["status": "failed", "error": "Invalid group destination"], statusCode: 403, connection: connection)
+                    return
+                }
+            }
+
             let parts = parseMultipart(contentType: headers["content-type"] ?? "", body: body)
             let formTransferId = parts.first(where: { $0.name == "transferId" })
                 .flatMap { String(data: $0.data, encoding: .utf8) }?
@@ -453,7 +653,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             let headerSenderName = headers["x-clipshare-sender-name"]?.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedSenderName = (formSenderName?.isEmpty == false ? formSenderName : nil)
                 ?? (headerSenderName?.isEmpty == false ? headerSenderName : nil)
-                ?? "Network Peer"
+                ?? resolvePeerDisplayName(peerId: senderId, headers: headers)
 
             switch TransferDeduplicationService.shared.tryAcquire(transferId: transferId) {
             case .alreadyProcessing:
@@ -478,16 +678,63 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                 return
             }
 
+            let expectedHash = headers["x-clipshare-sha256"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+            if !targetId.isEmpty && targetId != deviceId {
+                guard let part = fileParts.first else {
+                    TransferDeduplicationService.shared.markFailed(transferId: transferId, reason: "No file received")
+                    sendJSON(["status": "failed", "error": "No file received"], statusCode: 400, connection: connection)
+                    return
+                }
+                if let expectedHash, !expectedHash.isEmpty, sha256Hex(part.data) != expectedHash {
+                    TransferDeduplicationService.shared.markFailed(transferId: transferId, reason: "File checksum mismatch")
+                    sendJSON(["status": "failed", "error": "File checksum verification failed"], statusCode: 422, connection: connection)
+                    return
+                }
+                guard let targetPeer = (getActivePeers?() ?? []).first(where: { $0.id == targetId && PairingManager.shared.isTrusted($0.id) }) else {
+                    TransferDeduplicationService.shared.markFailed(transferId: transferId, reason: "Target offline")
+                    sendJSON(["status": "failed", "error": "Target device is offline"], statusCode: 502, connection: connection)
+                    return
+                }
+                let tid = transferId ?? UUID().uuidString
+                Task {
+                    let ok = await self.relayUploadData(
+                        part.data,
+                        fileName: FileValidationService.shared.sanitizeFileName(part.fileName ?? "clipshare_file"),
+                        mimeType: part.contentType ?? "application/octet-stream",
+                        senderName: resolvedSenderName,
+                        contentHash: "",
+                        transferId: tid,
+                        screenshot: false,
+                        to: targetPeer
+                    )
+                    if ok {
+                        TransferDeduplicationService.shared.markCompleted(transferId: transferId, fileName: part.fileName ?? "")
+                        self.sendJSON(["status": "saved", "relayed": true], connection: connection)
+                    } else {
+                        TransferDeduplicationService.shared.markFailed(transferId: transferId, reason: "Relay failed")
+                        self.sendJSON(["status": "failed"], statusCode: 502, connection: connection)
+                    }
+                }
+                return
+            }
+
             var savedNames: [String] = []
+            var savedFileDataForRelay: [(url: URL, name: String, mime: String)] = []
             var lastErr = "Unable to save file."
 
             for part in fileParts {
+                if let expectedHash, !expectedHash.isEmpty, sha256Hex(part.data) != expectedHash {
+                    lastErr = "File checksum verification failed"
+                    ActivityLogger.shared.log("Rejected upload due to SHA-256 mismatch", level: .error)
+                    continue
+                }
                 let rawName = part.fileName ?? "clipshare_received_file"
                 switch FileValidationService.shared.validate(
                     data: part.data,
                     originalFileName: rawName,
                     declaredContentType: part.contentType,
-                    allowAnyNonEmptyDocument: false
+                    allowAnyNonEmptyDocument: true
                 ) {
                 case .failure(let err):
                     lastErr = err.localizedDescription
@@ -502,7 +749,6 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                             data: validated.data,
                             desiredName: validated.sanitizedFileName
                         )
-                        // Verify file actually exists on disk and matches byte count
                         let attrs = try FileManager.default.attributesOfItem(atPath: destURL.path)
                         let diskSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
                         guard diskSize == Int64(validated.data.count), diskSize > 0 else {
@@ -510,6 +756,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                         }
 
                         savedNames.append(destURL.lastPathComponent)
+                        savedFileDataForRelay.append((destURL, destURL.lastPathComponent, validated.mimeType))
                         let record = FileTransferRecord(
                             id: UUID(),
                             fileName: destURL.lastPathComponent,
@@ -539,7 +786,28 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
 
             if !savedNames.isEmpty {
                 TransferDeduplicationService.shared.markCompleted(transferId: transferId, fileName: savedNames.first ?? "")
-                // Return flat String dictionary so Android Map<String, String> parsers never throw on array fields
+                if !isRelay && targetId.isEmpty && PairingManager.shared.snapshot().role == "admin" && !senderId.isEmpty {
+                    let targets = PairingManager.shared.trustedPeers(getActivePeers?() ?? []).filter { $0.id != senderId }
+                    let tid = transferId ?? UUID().uuidString
+                    for item in savedFileDataForRelay {
+                        if let data = try? Data(contentsOf: item.url) {
+                            for peer in targets {
+                                Task {
+                                    _ = await self.relayUploadData(
+                                        data,
+                                        fileName: item.name,
+                                        mimeType: item.mime,
+                                        senderName: resolvedSenderName,
+                                        contentHash: "",
+                                        transferId: tid,
+                                        screenshot: false,
+                                        to: peer
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 sendJSON([
                     "status": "saved",
                     "file": savedNames.first ?? "",
@@ -552,6 +820,15 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             }
 
         case ("POST", "/api/upload-screenshot"):
+            if !targetId.isEmpty && targetId != deviceId {
+                guard PairingManager.shared.snapshot().role == "admin",
+                      targetId != senderId,
+                      PairingManager.shared.isTrusted(targetId) else {
+                    sendJSON(["status": "failed", "error": "Invalid group destination"], statusCode: 403, connection: connection)
+                    return
+                }
+            }
+
             let parts = parseMultipart(contentType: headers["content-type"] ?? "", body: body)
             let headerSender = headers["x-clipshare-sender-name"]?.trimmingCharacters(in: .whitespacesAndNewlines)
             let formSender = parts.first(where: { $0.name == "senderName" })
@@ -559,7 +836,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let senderName = (formSender?.isEmpty == false ? formSender : nil)
                 ?? (headerSender?.isEmpty == false ? headerSender : nil)
-                ?? "Device"
+                ?? resolvePeerDisplayName(peerId: senderId, headers: headers)
             let contentHash = parts.first(where: { $0.name == "contentHash" }).flatMap { String(data: $0.data, encoding: .utf8) } ?? ""
             let formTransferId = parts.first(where: { $0.name == "transferId" })
                 .flatMap { String(data: $0.data, encoding: .utf8) }?
@@ -577,7 +854,44 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             }
 
             if let filePart = parts.first(where: { $0.fileName != nil }), !filePart.data.isEmpty {
+                if let expectedHash = headers["x-clipshare-sha256"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                   !expectedHash.isEmpty, sha256Hex(filePart.data) != expectedHash {
+                    TransferDeduplicationService.shared.markFailed(transferId: transferId, reason: "Checksum mismatch")
+                    sendJSON(["status": "failed", "error": "Screenshot checksum mismatch"], statusCode: 422, connection: connection)
+                    return
+                }
+
                 let safeName = FileValidationService.shared.sanitizeFileName(filePart.fileName ?? "screenshot_\(Int(Date().timeIntervalSince1970)).png")
+
+                if !targetId.isEmpty && targetId != deviceId {
+                    guard let targetPeer = (getActivePeers?() ?? []).first(where: { $0.id == targetId && PairingManager.shared.isTrusted($0.id) }) else {
+                        TransferDeduplicationService.shared.markFailed(transferId: transferId, reason: "Target offline")
+                        sendJSON(["status": "failed", "error": "Target device is offline"], statusCode: 502, connection: connection)
+                        return
+                    }
+                    let tid = transferId ?? UUID().uuidString
+                    Task {
+                        let ok = await self.relayUploadData(
+                            filePart.data,
+                            fileName: safeName,
+                            mimeType: filePart.contentType ?? "image/png",
+                            senderName: senderName,
+                            contentHash: contentHash,
+                            transferId: tid,
+                            screenshot: true,
+                            to: targetPeer
+                        )
+                        if ok {
+                            TransferDeduplicationService.shared.markCompleted(transferId: transferId, fileName: safeName)
+                            self.sendJSON(["status": "saved", "relayed": true], connection: connection)
+                        } else {
+                            TransferDeduplicationService.shared.markFailed(transferId: transferId, reason: "Relay failed")
+                            self.sendJSON(["status": "failed"], statusCode: 502, connection: connection)
+                        }
+                    }
+                    return
+                }
+
                 let tempURL = MacFileStorageService.shared.pendingScreenshotsDirectory
                     .appendingPathComponent("pending_\(UUID().uuidString)_\(safeName)")
                 do {
@@ -593,6 +907,24 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                     ActivityLogger.shared.log("Incoming screenshot from \(senderName): \(safeName)", level: .info)
                     DispatchQueue.main.async {
                         self.onIncomingScreenshot?(pending)
+                    }
+                    if !isRelay && targetId.isEmpty && PairingManager.shared.snapshot().role == "admin" && !senderId.isEmpty {
+                        let targets = PairingManager.shared.trustedPeers(getActivePeers?() ?? []).filter { $0.id != senderId }
+                        let tid = transferId ?? UUID().uuidString
+                        for peer in targets {
+                            Task {
+                                _ = await self.relayUploadData(
+                                    filePart.data,
+                                    fileName: safeName,
+                                    mimeType: filePart.contentType ?? "image/png",
+                                    senderName: senderName,
+                                    contentHash: contentHash,
+                                    transferId: tid,
+                                    screenshot: true,
+                                    to: peer
+                                )
+                            }
+                        }
                     }
                     sendJSON(["status": "pending", "id": pending.id.uuidString], connection: connection)
                 } catch {
@@ -648,7 +980,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             }
             guard let decoded = try? JSONDecoder().decode(BrowserSessionPush.self, from: body),
                   !decoded.clientId.isEmpty else {
-                sendJSON(["error": "Invalid browser session payload"], statusCode: 400, connection: connection)
+                sendJSON(["error": "Invalid browser session payload"], statusCode: 400, corsOrigin: corsOrigin, connection: connection)
                 return
             }
             let pendingCmds = MacMediaAndInputService.shared.updateBrowserSessions(
@@ -662,12 +994,12 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             sendJSON([
                 "ok": true,
                 "commands": pendingCmds
-            ], connection: connection)
+            ], corsOrigin: corsOrigin, connection: connection)
 
         case ("GET", "/api/media/browser-commands"):
             let clientId = queryParams["clientId"] ?? ""
             guard !clientId.isEmpty else {
-                sendJSON(["commands": []], connection: connection)
+                sendJSON(["commands": []], corsOrigin: corsOrigin, connection: connection)
                 return
             }
             let rawWait = Int(queryParams["waitMs"] ?? "15000") ?? 15000
@@ -685,7 +1017,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                 guard !already else { return }
                 timer.cancel()
                 MacMediaAndInputService.shared.cancelCommandWaiter(clientId: clientId, waiterId: waiterId)
-                self.sendJSON(["commands": cmds], connection: connection)
+                self.sendJSON(["commands": cmds], corsOrigin: corsOrigin, connection: connection)
             }
 
             timer.schedule(deadline: .now() + .milliseconds(waitMs))
@@ -699,6 +1031,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             }
 
         case ("GET", "/api/screen-frame"):
+            guard checkRemoteControlConsent(headers: headers, senderId: senderId, connection: connection) else { return }
             Task {
                 if let jpeg = await MacMediaAndInputService.shared.captureScreenJPEG() {
                     self.sendBinary(jpeg, contentType: "image/jpeg", connection: connection)
@@ -708,8 +1041,11 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             }
 
         case ("GET", "/api/screen-info"):
+            guard checkRemoteControlConsent(headers: headers, senderId: senderId, connection: connection) else { return }
             let info = MacMediaAndInputService.shared.screenInfo()
             sendJSON([
+                "originX": info.originX,
+                "originY": info.originY,
                 "width": info.width,
                 "height": info.height,
                 "cursorX": info.cursorX,
@@ -717,6 +1053,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             ], connection: connection)
 
         case ("POST", "/api/input"):
+            guard checkRemoteControlConsent(headers: headers, senderId: senderId, connection: connection) else { return }
             if let jsonObj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
                let type = jsonObj["type"] as? String {
                 switch type {
@@ -740,6 +1077,10 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                     let x = (jsonObj["x"] as? NSNumber)?.intValue ?? 0
                     let y = (jsonObj["y"] as? NSNumber)?.intValue ?? 0
                     MacMediaAndInputService.shared.handleInputCommand("setpos \(x) \(y)")
+                case "setpos_norm":
+                    let x = (jsonObj["x"] as? NSNumber)?.intValue ?? 0
+                    let y = (jsonObj["y"] as? NSNumber)?.intValue ?? 0
+                    MacMediaAndInputService.shared.handleInputCommand("setpos_norm \(x) \(y)")
                 case "key":
                     let k = jsonObj["key"] as? String ?? ""
                     MacMediaAndInputService.shared.handleInputCommand("key \(k)")
@@ -749,9 +1090,483 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             }
             sendJSON(["status": "ok"], connection: connection)
 
+        case ("POST", "/api/phone-mirror/frame"):
+            let effectivePeerId = (headers["x-clipshare-group-relay"] != nil ? headers["x-clipshare-origin-id"] : nil) ?? senderId
+            let peerName = resolvePeerDisplayName(peerId: effectivePeerId, headers: headers)
+            guard body.count >= 4, body[0] == 0xFF, body[1] == 0xD8 else {
+                sendJSON(["error": "JPEG frame required"], statusCode: 400, connection: connection)
+                return
+            }
+            if MacPhoneMirrorStore.shared.acceptFrame(body, peerId: effectivePeerId, peerName: peerName) {
+                sendJSON(["status": "ok"], connection: connection)
+            } else {
+                sendJSON(["error": "Another phone is sharing its screen"], statusCode: 409, connection: connection)
+            }
+
+        case ("POST", "/api/phone-mirror/stop"):
+            let effectivePeerId = (headers["x-clipshare-group-relay"] != nil ? headers["x-clipshare-origin-id"] : nil) ?? senderId
+            MacPhoneMirrorStore.shared.stop(peerId: effectivePeerId)
+            sendJSON(["status": "ok"], connection: connection)
+
+        case ("POST", "/api/notifications/event"):
+            handleIncomingNotificationEvent(headers: headers, body: body, senderId: senderId, connection: connection)
+
+        case ("POST", "/api/notifications/dismiss"):
+            handleIncomingNotificationDismiss(body: body, senderId: senderId, connection: connection)
+
+        case ("POST", "/api/call/action"):
+            handleIncomingCallActionProxy(body: body, senderId: senderId, connection: connection)
+
         default:
             sendJSON(["error": "Not found"], statusCode: 404, connection: connection)
         }
+    }
+
+    private func checkRemoteControlConsent(headers: [String: String], senderId: String, connection: NWConnection) -> Bool {
+        let requesterId = (headers["x-clipshare-group-relay"] != nil ? headers["x-clipshare-origin-id"] : nil) ?? senderId
+        let requesterName = resolvePeerDisplayName(peerId: requesterId, headers: headers)
+        switch MacRemoteSessionService.shared.request(peerId: requesterId, name: requesterName) {
+        case .allowed:
+            return true
+        case .pending:
+            sendJSON(["error": "remote_control_approval_required"], statusCode: 403, connection: connection)
+            return false
+        case .denied:
+            sendJSON(["error": "remote_control_denied"], statusCode: 403, connection: connection)
+            return false
+        }
+    }
+
+    private func forwardTargetedRequest(
+        method: String,
+        path: String,
+        headers: [String: String],
+        body: Data,
+        senderId: String,
+        targetId: String,
+        connection: NWConnection
+    ) {
+        let snap = PairingManager.shared.snapshot()
+        guard snap.role == "admin",
+              targetId != senderId,
+              PairingManager.shared.isTrusted(senderId),
+              PairingManager.shared.isTrusted(targetId) else {
+            sendJSON(["error": "Invalid group destination"], statusCode: 403, connection: connection)
+            return
+        }
+        guard let targetPeer = (getActivePeers?() ?? []).first(where: { $0.id == targetId }) else {
+            sendJSON(["error": "Target device is currently offline"], statusCode: 503, connection: connection)
+            return
+        }
+        let host = formatURLHost(targetPeer.host)
+        guard let url = URL(string: "http://\(host):\(targetPeer.port)\(path)") else {
+            sendJSON(["error": "Invalid target address"], statusCode: 502, connection: connection)
+            return
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.timeoutInterval = 4.5
+        if let ct = headers["content-type"] { req.setValue(ct, forHTTPHeaderField: "Content-Type") }
+        if !body.isEmpty { req.httpBody = body }
+        req.setValue(deviceId, forHTTPHeaderField: "X-ClipShare-Group-Relay")
+        req.setValue(senderId, forHTTPHeaderField: "X-ClipShare-Origin-Id")
+        req.setValue(resolvePeerDisplayName(peerId: senderId, headers: headers), forHTTPHeaderField: "X-ClipShare-Origin-Name")
+        guard PairingManager.shared.authorize(&req, peerId: targetPeer.id) else {
+            sendJSON(["error": "Target authorization failed"], statusCode: 403, connection: connection)
+            return
+        }
+        Task {
+            do {
+                let (data, response) = try await self.quickSession.data(for: req)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 502
+                let ct = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? "application/json"
+                self.sendBinary(data, contentType: ct, statusCode: status, connection: connection)
+            } catch {
+                self.sendJSON(["error": error.localizedDescription], statusCode: 502, connection: connection)
+            }
+        }
+    }
+
+    // MARK: - Notification Sync & Remote Call Control Handlers
+
+    private func handleIncomingNotificationEvent(headers: [String: String], body: Data, senderId: String, connection: NWConnection) {
+        let contentSig = headers["x-clipshare-content-signature"] ?? ""
+        guard PairingManager.shared.verifyPayload(peerId: senderId, signature: contentSig, payload: body) else {
+            sendJSON(["error": "Notification content proof is invalid"], statusCode: 403, connection: connection)
+            return
+        }
+        guard let event = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
+            sendJSON(["error": "Invalid notification event"], statusCode: 400, connection: connection)
+            return
+        }
+        let originId = (event["originDeviceId"] as? String) ?? ""
+        let notificationId = (event["notificationId"] as? String) ?? ""
+        let rawAction = (event["action"] as? String) ?? ""
+        let action: String
+        switch rawAction {
+        case "remove", "dismiss", "upsert": action = rawAction
+        default: action = ""
+        }
+        let appIcon = (event["appIcon"] as? String) ?? ""
+        let message = (event["message"] as? String) ?? ""
+        let title = (event["title"] as? String) ?? ""
+        let appName = (event["appName"] as? String) ?? ""
+
+        guard !originId.isEmpty, !notificationId.isEmpty, notificationId.count <= 96, !action.isEmpty,
+              appIcon.count <= 110_000, message.count <= 4000, title.count <= 300, appName.count <= 120 else {
+            sendJSON(["error": "Invalid notification event"], statusCode: 400, connection: connection)
+            return
+        }
+
+        let snap = PairingManager.shared.snapshot()
+        if snap.role == "admin" && (originId != senderId || !PairingManager.shared.isTrusted(originId)) {
+            sendJSON(["error": "Only the notification source may submit events to the group admin"], statusCode: 403, connection: connection)
+            return
+        }
+        if snap.role != "admin" && senderId != snap.adminId {
+            sendJSON(["error": "Notification relay is not the trusted group admin"], statusCode: 403, connection: connection)
+            return
+        }
+
+        let revision = (event["revision"] as? NSNumber)?.int64Value
+            ?? (event["timestamp"] as? NSNumber)?.int64Value
+            ?? Int64(Date().timeIntervalSince1970 * 1000)
+        let key = "\(originId):\(notificationId)"
+        guard MacNotificationSyncStore.shared.acceptOrder(key: key, revision: revision) else {
+            sendJSON(["status": "already-accepted"], connection: connection)
+            return
+        }
+
+        let rawTargets = (event["targetIds"] as? [Any])?.compactMap { $0 as? String }.filter { !$0.isEmpty } ?? []
+        let targets = Set(rawTargets)
+        let deliverLocally = targets.isEmpty || targets.contains(deviceId)
+        let sourceName = String(((event["originDeviceName"] as? String) ?? resolvePeerDisplayName(peerId: originId, headers: headers)).prefix(100))
+
+        if deliverLocally {
+            if action == "remove" || action == "dismiss" {
+                MacNotificationSyncStore.shared.remove(key: key)
+                DispatchQueue.main.async {
+                    MacNotificationService.shared.removeMirroredNotification(key: key)
+                    self.onMirroredNotificationRemoved?(key)
+                }
+            } else {
+                let rawActions = (event["callActions"] as? [[String: Any]]) ?? []
+                let allowedActionIds: Set<String> = ["answer", "decline", "mute", "unmute", "end"]
+                let callActions = rawActions.compactMap { dict -> MirroredCallAction? in
+                    guard let aid = dict["id"] as? String, allowedActionIds.contains(aid) else { return nil }
+                    let lbl = String(((dict["label"] as? String) ?? aid).prefix(24))
+                    return MirroredCallAction(id: aid, label: lbl)
+                }
+                let isCall = (event["callNotification"] as? Bool) == true
+                let rawCallPhase = ((event["callPhase"] as? String) ?? "connecting").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let callPhase: String
+                switch rawCallPhase {
+                case "incoming", "ringing": callPhase = "incoming"
+                case "outgoing", "dialing", "placing": callPhase = "outgoing"
+                case "active", "connected", "talking": callPhase = "active"
+                case "ended", "disconnected", "missed", "declined": callPhase = "ended"
+                default: callPhase = "connecting"
+                }
+                let callStartedAt = (event["callStartedAt"] as? NSNumber)?.int64Value
+                    ?? (event["callStartedAtMs"] as? NSNumber)?.int64Value ?? 0
+                let callDisplayName = String(((event["callDisplayName"] as? String) ?? "").prefix(100))
+                let timestampMs = (event["timestamp"] as? NSNumber)?.int64Value ?? Int64(Date().timeIntervalSince1970 * 1000)
+
+                let item = MirroredNotificationItem(
+                    key: key,
+                    notificationId: notificationId,
+                    sourceId: originId,
+                    sourceName: sourceName,
+                    packageName: (event["packageName"] as? String) ?? "",
+                    appName: appName,
+                    title: title,
+                    message: message,
+                    timestampMs: timestampMs,
+                    revision: revision,
+                    appIconBase64: appIcon,
+                    callNotification: isCall,
+                    callPhase: callPhase,
+                    callStartedAtMs: callPhase == "active" ? callStartedAt : 0,
+                    callDisplayName: callDisplayName,
+                    callActions: isCall ? callActions : [],
+                    isRead: false
+                )
+                MacNotificationSyncStore.shared.upsert(item)
+                DispatchQueue.main.async {
+                    MacNotificationService.shared.notifyMirrored(item)
+                    self.onMirroredNotificationReceived?(item)
+                }
+            }
+        }
+
+        Task {
+            var relayed = 0
+            if snap.role == "admin" {
+                var relayDict = event
+                if action == "dismiss" { relayDict["action"] = "remove" }
+                relayDict["targetIds"] = Array(targets)
+                if let relayData = try? JSONSerialization.data(withJSONObject: relayDict) {
+                    relayed = await self.relayNotificationEvent(
+                        relayData,
+                        originId: originId,
+                        notificationId: notificationId,
+                        targets: targets
+                    )
+                }
+            }
+            self.sendJSON(["status": "accepted", "deliveredLocally": deliverLocally, "relayed": relayed], connection: connection)
+        }
+    }
+
+    private func handleIncomingNotificationDismiss(body: Data, senderId: String, connection: NWConnection) {
+        let json = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+        let rawKey = (json["key"] as? String) ?? ""
+        let srcId = (json["sourceId"] as? String) ?? ""
+        let notifId = (json["notificationId"] as? String) ?? ""
+        let key = !rawKey.isEmpty ? rawKey : (!srcId.isEmpty && !notifId.isEmpty ? "\(srcId):\(notifId)" : "")
+        guard !key.isEmpty else {
+            sendJSON(["error": "Notification key required"], statusCode: 400, connection: connection)
+            return
+        }
+        guard let item = MacNotificationSyncStore.shared.remove(key: key) else {
+            sendJSON(["error": "Notification not found"], statusCode: 404, connection: connection)
+            return
+        }
+        DispatchQueue.main.async {
+            MacNotificationService.shared.removeMirroredNotification(key: key)
+            self.onMirroredNotificationRemoved?(key)
+        }
+        Task {
+            let sourceReached = await self.propagateNotificationDismiss(item: item, excludingPeerId: senderId)
+            self.sendJSON(["status": "dismissed", "sourceReached": sourceReached], connection: connection)
+        }
+    }
+
+    private func handleIncomingCallActionProxy(body: Data, senderId: String, connection: NWConnection) {
+        let json = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+        let sourceId = (json["sourceId"] as? String) ?? ""
+        let notificationId = (json["notificationId"] as? String) ?? ""
+        let action = (json["action"] as? String) ?? ""
+        let allowed: Set<String> = ["answer", "decline", "mute", "unmute", "end"]
+        guard !sourceId.isEmpty, sourceId.count <= 128, !notificationId.isEmpty, notificationId.count <= 96, allowed.contains(action) else {
+            sendJSON(["error": "Invalid call action"], statusCode: 400, connection: connection)
+            return
+        }
+        guard PairingManager.shared.snapshot().role == "admin", PairingManager.shared.isTrusted(senderId) else {
+            sendJSON(["error": "Call proxy is only available from the group admin"], statusCode: 403, connection: connection)
+            return
+        }
+        Task {
+            let (ok, errText) = await self.sendCallAction(sourceId: sourceId, notificationId: notificationId, action: action)
+            if ok {
+                self.sendJSON(["status": "action_sent", "action": action], connection: connection)
+            } else {
+                self.sendJSON(["error": errText ?? "Phone could not perform this call action"], statusCode: 502, connection: connection)
+            }
+        }
+    }
+
+    private func relayNotificationEvent(_ eventData: Data, originId: String, notificationId: String, targets: Set<String>) async -> Int {
+        let snap = PairingManager.shared.snapshot()
+        guard snap.role == "admin" else { return 0 }
+        let livePeers = Dictionary(uniqueKeysWithValues: (getActivePeers?() ?? []).map { ($0.id, $0) })
+        let recipients = snap.peers.filter { $0.id != originId && (targets.isEmpty || targets.contains($0.id)) }
+        var delivered = 0
+        for trusted in recipients {
+            if let peer = livePeers[trusted.id], await postNotificationEvent(eventData, to: peer) {
+                delivered += 1
+            } else {
+                MacNotificationSyncStore.shared.enqueueRelay(
+                    targetId: trusted.id,
+                    originDeviceId: originId,
+                    notificationId: notificationId,
+                    eventData: eventData
+                )
+            }
+        }
+        return delivered
+    }
+
+    private func flushNotificationRelayQueue() async {
+        let snap = PairingManager.shared.snapshot()
+        guard snap.role == "admin" else {
+            MacNotificationSyncStore.shared.clearRelayQueue()
+            return
+        }
+        let livePeers = Dictionary(uniqueKeysWithValues: (getActivePeers?() ?? []).map { ($0.id, $0) })
+        for item in MacNotificationSyncStore.shared.listRelayQueue() {
+            guard PairingManager.shared.isTrusted(item.targetId) else {
+                MacNotificationSyncStore.shared.removeRelay(targetId: item.targetId, originDeviceId: item.originDeviceId, notificationId: item.notificationId)
+                continue
+            }
+            if let peer = livePeers[item.targetId],
+               let data = item.eventJSON.data(using: .utf8),
+               await postNotificationEvent(data, to: peer) {
+                MacNotificationSyncStore.shared.removeRelay(targetId: item.targetId, originDeviceId: item.originDeviceId, notificationId: item.notificationId)
+            }
+        }
+    }
+
+    func postNotificationEvent(_ eventData: Data, to peer: DevicePeer) async -> Bool {
+        guard let url = URL(string: "http://\(formatURLHost(peer.host)):\(peer.port)/api/notifications/event"),
+              let contentSig = PairingManager.shared.signPayload(peerId: peer.id, payload: eventData) else {
+            return false
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 4.5
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(contentSig, forHTTPHeaderField: "X-ClipShare-Content-Signature")
+        req.httpBody = eventData
+        guard PairingManager.shared.authorize(&req, peerId: peer.id) else { return false }
+        do {
+            let (_, response) = try await quickSession.data(for: req)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            return (200...299).contains(code)
+        } catch {
+            return false
+        }
+    }
+
+    @discardableResult
+    func propagateNotificationDismiss(item: MirroredNotificationItem, excludingPeerId: String? = nil) async -> Bool {
+        let snap = PairingManager.shared.snapshot()
+        let activePeers = getActivePeers?() ?? []
+
+        if snap.role == "member", let adminId = snap.adminId,
+           let adminPeer = activePeers.first(where: { $0.id == adminId }) {
+            guard let url = URL(string: "http://\(formatURLHost(adminPeer.host)):\(adminPeer.port)/api/notifications/dismiss") else { return false }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 4.5
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: [
+                "key": item.key,
+                "sourceId": item.sourceId,
+                "notificationId": item.notificationId
+            ])
+            guard PairingManager.shared.authorize(&req, peerId: adminPeer.id) else { return false }
+            let code = (try? await quickSession.data(for: req).1 as? HTTPURLResponse)?.statusCode ?? 0
+            return (200...299).contains(code)
+        }
+
+        let dismissDict: [String: Any] = [
+            "action": "dismiss",
+            "notificationId": item.notificationId,
+            "originDeviceId": item.sourceId,
+            "originDeviceName": item.sourceName,
+            "targetIds": [],
+            "timestamp": Int64(Date().timeIntervalSince1970 * 1000)
+        ]
+        var sourceReached = false
+        if PairingManager.shared.isTrusted(item.sourceId),
+           let data = try? JSONSerialization.data(withJSONObject: dismissDict) {
+            if let source = activePeers.first(where: { $0.id == item.sourceId }) {
+                sourceReached = await postNotificationEvent(data, to: source)
+            }
+            if !sourceReached && snap.role == "admin" {
+                MacNotificationSyncStore.shared.enqueueRelay(
+                    targetId: item.sourceId,
+                    originDeviceId: item.sourceId,
+                    notificationId: item.notificationId,
+                    eventData: data
+                )
+            }
+        }
+        if snap.role == "admin" {
+            var removeDict = dismissDict
+            removeDict["action"] = "remove"
+            if let removeData = try? JSONSerialization.data(withJSONObject: removeDict) {
+                for peer in PairingManager.shared.trustedPeers(activePeers) where peer.id != item.sourceId && peer.id != excludingPeerId {
+                    _ = await postNotificationEvent(removeData, to: peer)
+                }
+            }
+        }
+        return sourceReached
+    }
+
+    func sendCallAction(sourceId: String, notificationId: String, action: String) async -> (Bool, String?) {
+        let snap = PairingManager.shared.snapshot()
+        let activePeers = getActivePeers?() ?? []
+
+        // If this Mac is a group member and the phone is a sibling member, proxy via Admin
+        if snap.role == "member", let adminId = snap.adminId, sourceId != adminId {
+            guard let adminPeer = activePeers.first(where: { $0.id == adminId }) else {
+                return (false, "Group admin is currently offline")
+            }
+            guard let url = URL(string: "http://\(formatURLHost(adminPeer.host)):\(adminPeer.port)/api/call/action") else {
+                return (false, "Invalid admin URL")
+            }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 4.5
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: [
+                "sourceId": sourceId,
+                "notificationId": notificationId,
+                "action": action
+            ])
+            guard PairingManager.shared.authorize(&req, peerId: adminPeer.id) else {
+                return (false, "Admin authorization failed")
+            }
+            do {
+                let (data, response) = try await quickSession.data(for: req)
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if (200...299).contains(code) { return (true, nil) }
+                let err = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String
+                return (false, err ?? "Call action failed (\(code))")
+            } catch {
+                return (false, error.localizedDescription)
+            }
+        }
+
+        guard PairingManager.shared.isTrusted(sourceId) else {
+            return (false, "Call source is no longer trusted")
+        }
+        guard let phone = activePeers.first(where: { $0.id == sourceId }) else {
+            return (false, "The phone is currently offline")
+        }
+        guard let url = URL(string: "http://\(formatURLHost(phone.host)):\(phone.port)/api/call/action") else {
+            return (false, "Invalid phone URL")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 4.5
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "notificationId": notificationId,
+            "action": action
+        ])
+        guard PairingManager.shared.authorize(&req, peerId: phone.id) else {
+            return (false, "Authorization failed")
+        }
+        do {
+            let (data, response) = try await quickSession.data(for: req)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if (200...299).contains(code) { return (true, nil) }
+            let err = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String
+            return (false, err ?? "Phone could not perform this call action")
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    func fetchGroupDevices(admin: DevicePeer) async -> [GroupDeviceInfo] {
+        guard let url = URL(string: "http://\(formatURLHost(admin.host)):\(admin.port)/api/group/devices") else { return [] }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 2.5
+        guard PairingManager.shared.authorize(&req, peerId: admin.id) else { return [] }
+        do {
+            let (data, response) = try await quickSession.data(for: req)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return [] }
+            return (try? JSONDecoder().decode([GroupDeviceInfo].self, from: data)) ?? []
+        } catch {
+            return []
+        }
+    }
+
+    private func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: - HTTP Response Helpers
@@ -806,53 +1621,65 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
         ]
     }
 
-    private func sendCORSPreflight(connection: NWConnection) {
-        let headers = [
+    private func sendCORSPreflight(headers: [String: String], connection: NWConnection) {
+        let origin = headers["origin"]
+        let allowOrigin = isAllowedExtensionOrigin(origin) ? (origin ?? "*") : "null"
+        let headersList = [
             "HTTP/1.1 204 No Content",
-            "Access-Control-Allow-Origin: *",
+            "Access-Control-Allow-Origin: \(allowOrigin)",
+            "Vary: Origin",
             "Access-Control-Allow-Methods: GET, POST, OPTIONS",
-            "Access-Control-Allow-Headers: Content-Type",
+            "Access-Control-Allow-Headers: Content-Type, X-ClipShare-Extension",
+            "Access-Control-Allow-Private-Network: true",
             "Access-Control-Max-Age: 86400",
             "Connection: close",
             "",
             ""
         ].joined(separator: "\r\n")
-        connection.send(content: Data(headers.utf8), completion: .contentProcessed { _ in
+        connection.send(content: Data(headersList.utf8), completion: .contentProcessed { _ in
             connection.cancel()
         })
     }
 
-    private func sendJSON(_ object: [String: Any], statusCode: Int = 200, connection: NWConnection) {
+    private func sendJSON(_ object: [String: Any], statusCode: Int = 200, corsOrigin: String? = nil, connection: NWConnection) {
         let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8)
-        sendBinary(data, contentType: "application/json", statusCode: statusCode, connection: connection)
+        sendBinary(data, contentType: "application/json", statusCode: statusCode, corsOrigin: corsOrigin, connection: connection)
     }
 
-    private func sendJSONArray(_ array: [[String: Any]], statusCode: Int = 200, connection: NWConnection) {
+    private func sendJSONArray(_ array: [[String: Any]], statusCode: Int = 200, corsOrigin: String? = nil, connection: NWConnection) {
         let data = (try? JSONSerialization.data(withJSONObject: array)) ?? Data("[]".utf8)
-        sendBinary(data, contentType: "application/json", statusCode: statusCode, connection: connection)
+        sendBinary(data, contentType: "application/json", statusCode: statusCode, corsOrigin: corsOrigin, connection: connection)
     }
 
-    private func sendBinary(_ data: Data, contentType: String, statusCode: Int = 200, connection: NWConnection) {
+    private func sendBinary(_ data: Data, contentType: String, statusCode: Int = 200, corsOrigin: String? = nil, connection: NWConnection) {
         let statusText: String
         switch statusCode {
         case 200: statusText = "OK"
         case 400: statusText = "Bad Request"
+        case 403: statusText = "Forbidden"
         case 404: statusText = "Not Found"
+        case 409: statusText = "Conflict"
+        case 413: statusText = "Payload Too Large"
         case 422: statusText = "Unprocessable Entity"
+        case 502: statusText = "Bad Gateway"
         case 503: statusText = "Service Unavailable"
         default: statusText = "Internal Server Error"
         }
 
-        let headers = [
+        var headerLines = [
             "HTTP/1.1 \(statusCode) \(statusText)",
             "Content-Type: \(contentType)",
             "Content-Length: \(data.count)",
-            "Access-Control-Allow-Origin: *",
             "Cache-Control: no-cache, no-store, must-revalidate",
-            "Connection: close",
-            "",
-            ""
-        ].joined(separator: "\r\n")
+            "Connection: close"
+        ]
+        if let corsOrigin {
+            headerLines.append("Access-Control-Allow-Origin: \(corsOrigin)")
+            headerLines.append("Vary: Origin")
+        }
+        headerLines.append("")
+        headerLines.append("")
+        let headers = headerLines.joined(separator: "\r\n")
 
         var payload = Data(headers.utf8)
         payload.append(data)
@@ -958,12 +1785,38 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
 
     // MARK: - Outgoing Client Operations
 
-    func sendClipboardText(_ text: String, to peer: DevicePeer) async -> Bool {
-        guard let url = URL(string: "http://\(peer.host):\(peer.port)/api/clipboard") else { return false }
+    private func formatURLHost(_ host: String) -> String {
+        var clean = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.hasPrefix("::ffff:") { clean = String(clean.dropFirst(7)) }
+        if clean.hasPrefix("[") && clean.hasSuffix("]") && clean.count >= 2 {
+            clean = String(clean.dropFirst().dropLast())
+        }
+        return clean.contains(":") ? "[\(clean)]" : clean
+    }
+
+    func sendClipboardText(
+        _ text: String,
+        to peer: DevicePeer,
+        senderIdOverride: String? = nil,
+        senderNameOverride: String? = nil,
+        targetId: String? = nil,
+        groupRelay: Bool = false
+    ) async -> Bool {
+        guard let url = URL(string: "http://\(formatURLHost(peer.host)):\(peer.port)/api/clipboard") else { return false }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let payload = ClipboardPayload(text: text, senderId: deviceId, senderName: deviceName)
+        if groupRelay {
+            req.setValue(deviceId, forHTTPHeaderField: "X-ClipShare-Group-Relay")
+        }
+        if let targetId, !targetId.isEmpty {
+            req.setValue(targetId, forHTTPHeaderField: "X-ClipShare-Target-Id")
+        }
+        let payload = ClipboardPayload(
+            text: text,
+            senderId: senderIdOverride ?? deviceId,
+            senderName: senderNameOverride ?? deviceName
+        )
         req.httpBody = try? JSONEncoder().encode(payload)
         guard PairingManager.shared.authorize(&req, peerId: peer.id) else { return false }
 
@@ -977,10 +1830,13 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
         }
     }
 
-    func ringPeer(_ peer: DevicePeer) async -> Bool {
-        guard let url = URL(string: "http://\(peer.host):\(peer.port)/api/ring") else { return false }
+    func ringPeer(_ peer: DevicePeer, targetId: String? = nil) async -> Bool {
+        guard let url = URL(string: "http://\(formatURLHost(peer.host)):\(peer.port)/api/ring") else { return false }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        if let targetId, !targetId.isEmpty {
+            req.setValue(targetId, forHTTPHeaderField: "X-ClipShare-Target-Id")
+        }
         guard PairingManager.shared.authorize(&req, peerId: peer.id) else { return false }
         do {
             let (_, response) = try await quickSession.data(for: req)
@@ -994,9 +1850,10 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
         _ staged: StagedMacUpload,
         to peer: DevicePeer,
         transferId: String = UUID().uuidString,
+        targetId: String? = nil,
         onProgress: @escaping (Int64, Int64) -> Void
     ) async -> (Bool, String) {
-        guard let url = URL(string: "http://\(peer.host):\(peer.port)/api/upload") else {
+        guard let url = URL(string: "http://\(formatURLHost(peer.host)):\(peer.port)/api/upload") else {
             return (false, "Invalid peer URL")
         }
 
@@ -1005,6 +1862,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             .appendingPathComponent("mac_multipart_\(UUID().uuidString).tmp")
         defer { try? FileManager.default.removeItem(at: multipartURL) }
 
+        var hasher = SHA256()
         do {
             FileManager.default.createFile(atPath: multipartURL.path, contents: nil)
             let outHandle = try FileHandle(forWritingTo: multipartURL)
@@ -1021,6 +1879,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             while true {
                 let chunk = try inHandle.read(upToCount: 262_144) ?? Data()
                 if chunk.isEmpty { break }
+                hasher.update(data: chunk)
                 try outHandle.write(contentsOf: chunk)
             }
             try outHandle.write(contentsOf: Data(footer.utf8))
@@ -1028,6 +1887,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             return (false, "Failed preparing \(staged.fileName): \(error.localizedDescription)")
         }
 
+        let shaHex = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         let totalBytes = (try? FileManager.default.attributesOfItem(atPath: multipartURL.path)[.size] as? NSNumber)?.int64Value ?? 0
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -1035,6 +1895,10 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
         req.setValue(transferId, forHTTPHeaderField: "X-ClipShare-Transfer-Id")
         req.setValue(deviceName, forHTTPHeaderField: "X-ClipShare-Sender-Name")
         req.setValue(staged.fileName, forHTTPHeaderField: "X-ClipShare-File-Name")
+        req.setValue(shaHex, forHTTPHeaderField: "X-ClipShare-Sha256")
+        if let targetId, !targetId.isEmpty {
+            req.setValue(targetId, forHTTPHeaderField: "X-ClipShare-Target-Id")
+        }
         if totalBytes > 0 {
             req.setValue("\(totalBytes)", forHTTPHeaderField: "Content-Length")
         }
@@ -1065,6 +1929,52 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
         }
     }
 
+    private func relayUploadData(
+        _ fileData: Data,
+        fileName: String,
+        mimeType: String,
+        senderName: String,
+        contentHash: String,
+        transferId: String,
+        screenshot: Bool,
+        to peer: DevicePeer
+    ) async -> Bool {
+        let route = screenshot ? "/api/upload-screenshot" : "/api/upload"
+        guard let url = URL(string: "http://\(formatURLHost(peer.host)):\(peer.port)\(route)") else { return false }
+        let boundary = "Boundary-\(UUID().uuidString)"
+        var pre = "--\(boundary)\r\nContent-Disposition: form-data; name=\"senderName\"\r\n\r\n\(senderName)\r\n"
+        if !contentHash.isEmpty {
+            pre += "--\(boundary)\r\nContent-Disposition: form-data; name=\"contentHash\"\r\n\r\n\(contentHash)\r\n"
+        }
+        pre += "--\(boundary)\r\nContent-Disposition: form-data; name=\"transferId\"\r\n\r\n\(transferId)\r\n"
+        pre += "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\nContent-Type: \(mimeType)\r\n\r\n"
+        let post = "\r\n--\(boundary)--\r\n"
+
+        var body = Data(pre.utf8)
+        body.append(fileData)
+        body.append(Data(post.utf8))
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.setValue(transferId, forHTTPHeaderField: "X-ClipShare-Transfer-Id")
+        req.setValue(deviceId, forHTTPHeaderField: "X-ClipShare-Group-Relay")
+        req.setValue(senderName, forHTTPHeaderField: "X-ClipShare-Sender-Name")
+        req.setValue(fileName, forHTTPHeaderField: "X-ClipShare-File-Name")
+        req.setValue(sha256Hex(fileData), forHTTPHeaderField: "X-ClipShare-Sha256")
+        req.setValue("\(body.count)", forHTTPHeaderField: "Content-Length")
+        req.httpBody = body
+        guard PairingManager.shared.authorize(&req, peerId: peer.id) else { return false }
+        do {
+            let (_, response) = try await uploadSession.data(for: req)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            return (200...299).contains(code)
+        } catch {
+            return false
+        }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
         progressLock.lock()
         let cb = progressCallbacks[task.taskIdentifier]
@@ -1080,6 +1990,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
 
     func broadcastScreenshotFile(_ fileURL: URL, fileName: String, contentHash: String, to peers: [DevicePeer]) async {
         guard let fileData = try? Data(contentsOf: fileURL) else { return }
+        let shaHex = sha256Hex(fileData)
         var seenIds = Set<String>()
         let uniquePeers = peers.filter { $0.id != deviceId && seenIds.insert($0.id).inserted }
 
@@ -1096,11 +2007,12 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             body.append(fileData)
             body.append(Data(post.utf8))
 
-            guard let url = URL(string: "http://\(peer.host):\(peer.port)/api/upload-screenshot") else { continue }
+            guard let url = URL(string: "http://\(formatURLHost(peer.host)):\(peer.port)/api/upload-screenshot") else { continue }
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
             req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
             req.setValue(transferId, forHTTPHeaderField: "X-ClipShare-Transfer-Id")
+            req.setValue(shaHex, forHTTPHeaderField: "X-ClipShare-Sha256")
             req.setValue("\(body.count)", forHTTPHeaderField: "Content-Length")
             req.httpBody = body
             guard PairingManager.shared.authorize(&req, peerId: peer.id) else { continue }

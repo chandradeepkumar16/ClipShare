@@ -1,6 +1,6 @@
 const api = typeof browser !== "undefined" ? browser : chrome;
 
-const CANDIDATE_PORTS = [52520, 52521, 52522, 52523, 52524, 52525];
+const CANDIDATE_PORTS = [52520, 52521, 52522, 52523, 52524, 52525, 52526, 52527, 52528, 52529, 52530];
 const STORAGE_KEY_SESSIONS = "clipshare_tab_sessions_v1";
 const STORAGE_KEY_CLIENT = "clipshare_client_id_v1";
 

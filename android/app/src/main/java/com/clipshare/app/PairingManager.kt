@@ -117,9 +117,34 @@ object PairingManager {
             role = "unpaired"; adminId = null; persist()
         }
     }
+    private fun normalizeHost(host: String): String {
+        val stripped = host.trim().removePrefix("::ffff:")
+        return if (stripped.startsWith("[") && stripped.endsWith("]")) stripped.substring(1, stripped.length - 1) else stripped
+    }
+
+    fun formatUrlHost(host: String): String {
+        val clean = normalizeHost(host)
+        return if (clean.contains(":")) "[$clean]" else clean
+    }
+
     @Synchronized fun isTrusted(id: String) = peers.containsKey(id) && (role == "admin" || id == adminId)
     @Synchronized fun trustedPeers(candidates: List<DevicePeer>) = candidates.filter { isTrusted(it.id) }
-    @Synchronized fun peerForHost(host: String): PairingPeer? = peers.values.firstOrNull { it.host == host && isTrusted(it.id) }
+    @Synchronized fun peerFor(id: String): PairingPeer? = peers[id]
+    @Synchronized fun peerForHost(host: String): PairingPeer? {
+        val target = normalizeHost(host)
+        return peers.values.firstOrNull { normalizeHost(it.host) == target && isTrusted(it.id) }
+    }
+    @Synchronized fun refreshPeerEndpoint(id: String, name: String, host: String, port: Int) {
+        val existing = peers[id] ?: return
+        val cleanHost = normalizeHost(host)
+        val updatedName = name.takeIf { it.isNotBlank() } ?: existing.name
+        val nextHost = if (cleanHost.isNotBlank()) cleanHost else existing.host
+        val nextPort = if (port > 0) port else existing.port
+        if (existing.name != updatedName || existing.host != nextHost || existing.port != nextPort) {
+            peers[id] = existing.copy(name = updatedName, host = nextHost, port = nextPort)
+            persist()
+        }
+    }
 
     private fun keyPair(): KeyPair = KeyPairGenerator.getInstance("EC").apply {
         initialize(ECGenParameterSpec("secp256r1"), random)
@@ -158,7 +183,7 @@ object PairingManager {
     }
     private suspend fun post(host: String, port: Int, path: String, body: JSONObject,
                              headers: Map<String, String> = emptyMap()): JSONObject = withContext(Dispatchers.IO) {
-        val conn = URL("http://$host:$port$path").openConnection() as HttpURLConnection
+        val conn = URL("http://${formatUrlHost(host)}:$port$path").openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"; conn.connectTimeout = 4000; conn.readTimeout = 4000
             conn.doOutput = true; conn.setRequestProperty("Content-Type", "application/json")
@@ -212,7 +237,7 @@ object PairingManager {
     @Synchronized fun receiveAccept(json: JSONObject, host: String) {
         val item = outgoing[json.getString("requestId")] ?: error("Unknown invitation")
         check(item.expires > System.currentTimeMillis() && item.peer.id == json.getString("deviceId") &&
-              item.peer.host == host.removePrefix("::ffff:")) { "Invitation peer mismatch" }
+              normalizeHost(item.peer.host) == normalizeHost(host)) { "Invitation peer mismatch" }
         val secret = derive(item.pair, decode(json.getString("publicKey")), item.requestId)
         item.secret = secret; item.code = code(secret); publish()
     }

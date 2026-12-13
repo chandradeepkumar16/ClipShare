@@ -117,13 +117,23 @@ $xaml = @"
       </Setter>
     </Style>
   </Window.Resources>
-  <Border x:Name="Card" Background="White" CornerRadius="14" BorderBrush="#E8ECF3" BorderThickness="1"
+$escLabel = [System.Security.SecurityElement]::Escape([string]$Label)
+$escTitle = [System.Security.SecurityElement]::Escape([string]$Title)
+$escBody = [System.Security.SecurityElement]::Escape([string]$Body)
+
+$xaml = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="False" ShowActivated="False"
+        Width="$Width" SizeToContent="Height" ResizeMode="NoResize">
+  <Border x:Name="Card" Background="#EC0E1016" CornerRadius="16" BorderBrush="#26FFFFFF" BorderThickness="1"
           Margin="18" Padding="16,14,16,14" RenderTransformOrigin="0.5,1">
     <Border.RenderTransform>
       <TranslateTransform x:Name="CardShift" Y="26"/>
     </Border.RenderTransform>
     <Border.Effect>
-      <DropShadowEffect Color="#0F172A" BlurRadius="30" ShadowDepth="5" Opacity="0.24"/>
+      <DropShadowEffect Color="#000000" BlurRadius="32" ShadowDepth="6" Opacity="0.58"/>
     </Border.Effect>
     <Grid>
       <Grid.RowDefinitions>
@@ -135,18 +145,18 @@ $xaml = @"
           <ColumnDefinition Width="Auto"/>
           <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
-        <Border Grid.Column="0" Width="36" Height="36" CornerRadius="10" Background="#6366F1">
+        <Border Grid.Column="0" Width="36" Height="36" CornerRadius="10" Background="#0A84FF">
           <Border.Effect>
-            <DropShadowEffect Color="#6366F1" BlurRadius="10" ShadowDepth="2" Opacity="0.35"/>
+            <DropShadowEffect Color="#0A84FF" BlurRadius="12" ShadowDepth="0" Opacity="0.45"/>
           </Border.Effect>
           <TextBlock Text="$glyph" FontFamily="Segoe MDL2 Assets" FontSize="17" Foreground="White"
                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
         <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
-          <TextBlock Text="$Label" FontSize="10" FontWeight="Bold" Foreground="#8B5CF6" Margin="0,0,0,2"/>
-          <TextBlock Text="$Title" FontSize="14" FontWeight="SemiBold" Foreground="#0F172A"
+          <TextBlock Text="$escLabel" FontSize="10" FontWeight="Bold" Foreground="#35D6E8" Margin="0,0,0,2"/>
+          <TextBlock Text="$escTitle" FontSize="14" FontWeight="SemiBold" Foreground="#F5F5F7"
                      TextTrimming="CharacterEllipsis"/>
-          <TextBlock Text="$Body" FontSize="12" Foreground="#5A6B85" TextWrapping="Wrap"
+          <TextBlock Text="$escBody" FontSize="12" Foreground="#A1A1AA" TextWrapping="Wrap"
                      TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
         </StackPanel>
       </Grid>
@@ -172,9 +182,8 @@ function Close-Toast {
       $cardOp.From = $card.Opacity
       $cardOp.To = 0
       $cardOp.Duration = [TimeSpan]::FromMilliseconds(140)
-      $h = New-Object System.Windows.Media.Animation.DoubleAnimationHandler
-      $h.Completed = { $win.Close() | Out-Null }.GetNewClosure()
-      $card.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $cardOp, $h)
+      $cardOp.Add_Completed({ try { $win.Close() | Out-Null } catch {} }.GetNewClosure())
+      $card.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $cardOp)
     } else {
       $win.Close() | Out-Null
     }

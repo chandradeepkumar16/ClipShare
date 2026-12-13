@@ -27,9 +27,11 @@ import androidx.compose.ui.unit.sp
 class PhoneShareActivity : ComponentActivity() {
     private val requestCode = 1407
     private var peerId = ""
+    private var targetId = ""
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         peerId = intent.getStringExtra("peerId").orEmpty()
+        targetId = intent.getStringExtra("targetId").orEmpty()
         if (!PairingManager.isTrusted(peerId)) { finish(); return }
         val peerName = intent.getStringExtra("peerName") ?: "trusted PC"
         setContent {
@@ -91,6 +93,7 @@ class PhoneShareActivity : ComponentActivity() {
         val service = Intent(this, PhoneShareService::class.java).apply {
             action = PhoneShareService.START
             putExtra("peerId", peerId)
+            putExtra("targetId", targetId)
             putExtra("peerHost", intent.getStringExtra("peerHost"))
             putExtra("peerPort", intent.getIntExtra("peerPort", 52520))
             putExtra("peerName", intent.getStringExtra("peerName"))
@@ -98,7 +101,8 @@ class PhoneShareActivity : ComponentActivity() {
             putExtra("projectionData", data)
         }
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service)
-        ClipSyncService.publishNotchEvent(this, "Screen sharing started", "Your phone screen is live")
+        val targetLabel = intent.getStringExtra("peerName")?.takeIf { it.isNotBlank() } ?: "trusted PC"
+        ClipSyncService.publishNotchEvent(this, "Screen sharing · $targetLabel", "Your phone screen is live", 5000L, badge = "SHARE")
         moveTaskToBack(true)
     }
 }

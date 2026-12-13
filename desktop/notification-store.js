@@ -42,7 +42,9 @@ class NotificationStore {
   save() {
     try {
       fs.mkdirSync(require('path').dirname(this.filePath), { recursive: true });
-      fs.writeFileSync(this.filePath, JSON.stringify(this.list()), { encoding: 'utf8', mode: 0o600 });
+      const temp = `${this.filePath}.tmp`;
+      fs.writeFileSync(temp, JSON.stringify(this.list()), { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(temp, this.filePath);
     } catch (error) { console.warn(`[notifications] persist failed: ${error.message}`); }
   }
 }

@@ -37,8 +37,36 @@ struct SettingsView: View {
             }
 
             Section("Startup & Background Behaviour") {
+                Toggle("Launch ClipShare at login", isOn: $vm.launchAtLogin)
                 Toggle("Keep ClipShare running in Menu Bar when closed", isOn: $vm.keepRunningInMenuBar)
                 Toggle("Show native macOS notifications", isOn: $vm.notificationsEnabled)
+            }
+
+            Section("Remote Control & Screen Mirroring Permissions") {
+                HStack {
+                    Label(
+                        vm.hasScreenRecordingAccess ? "Screen Recording Granted" : "Screen Recording Needed",
+                        systemImage: vm.hasScreenRecordingAccess ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                    )
+                    .foregroundStyle(vm.hasScreenRecordingAccess ? .green : .orange)
+                    Spacer()
+                    if !vm.hasScreenRecordingAccess {
+                        Button("Grant") { vm.requestScreenRecordingAccess() }
+                    }
+                }
+                HStack {
+                    Label(
+                        vm.hasAccessibilityAccess ? "Accessibility Input Granted" : "Accessibility Input Needed",
+                        systemImage: vm.hasAccessibilityAccess ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                    )
+                    .foregroundStyle(vm.hasAccessibilityAccess ? .green : .orange)
+                    Spacer()
+                    if !vm.hasAccessibilityAccess {
+                        Button("Grant") { vm.requestAccessibilityAccess() }
+                    }
+                }
+                Button("Refresh Permission Status") { vm.refreshPermissionStates() }
+                    .font(.caption)
             }
 
             Section("Received Files Storage") {

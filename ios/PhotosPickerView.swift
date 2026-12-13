@@ -10,8 +10,8 @@ struct PhotosPickerSheet: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var config = PHPickerConfiguration(photoLibrary: .shared())
-        config.filter = .images
-        config.selectionLimit = 0 // Allow single or multiple image selection
+        config.filter = .any(of: [.images, .videos])
+        config.selectionLimit = 0 // Allow single or multiple photo/video selection
         config.preferredAssetRepresentationMode = .current
 
         let picker = PHPickerViewController(configuration: config)

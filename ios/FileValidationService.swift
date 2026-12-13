@@ -37,10 +37,19 @@ final class FileValidationService {
     private init() {}
 
     private let supportedOtherExtensions: Set<String> = [
-        "txt", "md", "csv", "json", "xml", "zip", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf"
+        "txt", "md", "csv", "json", "xml", "zip", "rar", "7z", "tar", "gz",
+        "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf",
+        "mp4", "mov", "m4v", "mkv", "webm", "avi",
+        "mp3", "m4a", "wav", "aac", "flac", "ogg",
+        "html", "htm", "log", "yaml", "yml", "apk"
     ]
 
-    func validate(data: Data, originalFileName: String, declaredContentType: String? = nil) -> Result<ValidatedFile, FileValidationError> {
+    func validate(
+        data: Data,
+        originalFileName: String,
+        declaredContentType: String? = nil,
+        allowAnyNonEmptyDocument: Bool = true
+    ) -> Result<ValidatedFile, FileValidationError> {
         guard !data.isEmpty else {
             return .failure(.emptyFile)
         }
@@ -87,10 +96,11 @@ final class FileValidationService {
             return .failure(.corruptedPDF)
         }
 
-        // 3. Other safe document formats (txt, zip, office docs, etc.)
-        if supportedOtherExtensions.contains(ext) || lowerMime.hasPrefix("text/") {
-            let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
-            let finalName = ext.isEmpty ? "\(cleanedName).txt" : cleanedName
+        // 3. Other safe document formats or any non-empty generic file when allowed
+        if supportedOtherExtensions.contains(ext) || lowerMime.hasPrefix("text/") || allowAnyNonEmptyDocument {
+            let fallbackMime = (declaredContentType?.isEmpty == false ? declaredContentType : nil) ?? "application/octet-stream"
+            let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? fallbackMime
+            let finalName = ext.isEmpty && lowerMime.hasPrefix("text/") ? "\(cleanedName).txt" : cleanedName
             return .success(ValidatedFile(
                 sanitizedFileName: finalName,
                 kind: .other,

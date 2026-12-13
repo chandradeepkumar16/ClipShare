@@ -95,6 +95,17 @@ final class DocumentStorageService {
         saveRecordsLocked(records)
     }
 
+    func clearAllRecords() {
+        lock.lock()
+        defer { lock.unlock() }
+        let records = loadRecordsLocked()
+        for record in records {
+            let url = documentsDirectory.appendingPathComponent(record.relativePath)
+            try? fm.removeItem(at: url)
+        }
+        saveRecordsLocked([])
+    }
+
     // MARK: - Helpers
 
     private func uniqueFileName(for desiredName: String) -> String {

@@ -194,6 +194,51 @@ struct MediaState: Codable, Equatable {
     var canNextPrev: Bool = false
     var extensionConnected: Bool = false
     var sessions: [MediaSessionItem] = []
+
+    /// Compares observable media state ignoring per-poll `updatedAtMs` timestamps and normal playback clock drift.
+    func isSemanticallyEqual(to other: MediaState) -> Bool {
+        guard hasMedia == other.hasMedia,
+              playing == other.playing,
+              buffering == other.buffering,
+              status == other.status,
+              title == other.title,
+              artist == other.artist,
+              app == other.app,
+              siteName == other.siteName,
+              sessionId == other.sessionId,
+              sourceType == other.sourceType,
+              Int(duration.rounded()) == Int(other.duration.rounded()),
+              Int((volume * 100).rounded()) == Int((other.volume * 100).rounded()),
+              muted == other.muted,
+              artworkUrl == other.artworkUrl,
+              tabUrl == other.tabUrl,
+              canSeek == other.canSeek,
+              canControlVolume == other.canControlVolume,
+              canNextPrev == other.canNextPrev,
+              extensionConnected == other.extensionConnected,
+              sessions.count == other.sessions.count else {
+            return false
+        }
+        // When paused/stopped, also reflect seeks in currentTime immediately; when playing, the independent ticker advances smoothly.
+        if !playing && Int(currentTime.rounded()) != Int(other.currentTime.rounded()) {
+            return false
+        }
+        for (lhs, rhs) in zip(sessions, other.sessions) {
+            if lhs.sessionId != rhs.sessionId
+                || lhs.playing != rhs.playing
+                || lhs.status != rhs.status
+                || lhs.title != rhs.title
+                || lhs.browserOrApp != rhs.browserOrApp {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+@MainActor
+final class MediaProgressModel: ObservableObject {
+    @Published var seconds: Double = 0
 }
 
 struct PendingScreenshot: Identifiable, Equatable {
@@ -266,4 +311,76 @@ struct ActivityLogEntry: Identifiable, Equatable {
     let timeString: String
     let text: String
     let level: ActivityLogLevel
+}
+
+enum GroupConnectionState: String, Equatable {
+    case connected
+    case connecting
+    case disconnected
+}
+
+struct GroupDeviceInfo: Identifiable, Codable, Equatable, Hashable {
+    let id: String
+    let name: String
+    let os: String
+    let online: Bool
+}
+
+struct RemoteControlPending: Identifiable, Equatable {
+    let id: String
+    let peerId: String
+    let name: String
+    let expiresAt: Date
+}
+
+struct RemoteControlActive: Identifiable, Equatable {
+    var id: String { peerId }
+    let peerId: String
+    let name: String
+    let expiresAt: Date
+}
+
+struct RemoteControlSnapshot: Equatable {
+    let pending: [RemoteControlPending]
+    let active: [RemoteControlActive]
+}
+
+struct MirroredCallAction: Identifiable, Codable, Equatable, Hashable {
+    let id: String
+    let label: String
+}
+
+struct MirroredNotificationItem: Identifiable, Codable, Equatable {
+    var id: String { key }
+    let key: String
+    let notificationId: String
+    let sourceId: String
+    let sourceName: String
+    let packageName: String
+    let appName: String
+    let title: String
+    let message: String
+    let timestampMs: Int64
+    let revision: Int64
+    let appIconBase64: String
+    let callNotification: Bool
+    let callPhase: String
+    let callStartedAtMs: Int64
+    let callDisplayName: String
+    let callActions: [MirroredCallAction]
+    var isRead: Bool
+}
+
+struct ActiveCallBanner: Equatable {
+    let key: String
+    let sourceId: String
+    let sourceName: String
+    let notificationId: String
+    let appName: String
+    let title: String
+    let subtitle: String
+    let phase: String
+    let startedAtMs: Int64
+    let actions: [MirroredCallAction]
+    let ended: Bool
 }

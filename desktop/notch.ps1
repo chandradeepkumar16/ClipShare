@@ -366,8 +366,15 @@ $xaml = @'
         </TransformGroup>
       </Grid.RenderTransform>
 
-      <!-- Pitch-black Concave Apple Hardware Notch Curve -->
-      <Path x:Name="NotchShapePath" Fill="#FF000000" Stroke="#1EFFFFFF" StrokeThickness="0.9">
+      <!-- Smoked Obsidian Liquid Glass Concave Hardware Notch Curve -->
+      <Path x:Name="NotchShapePath" Stroke="#28FFFFFF" StrokeThickness="0.9">
+        <Path.Fill>
+          <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+            <GradientStop Color="#F211141C" Offset="0.0"/>
+            <GradientStop Color="#EF090B10" Offset="0.45"/>
+            <GradientStop Color="#EE050609" Offset="1.0"/>
+          </LinearGradientBrush>
+        </Path.Fill>
         <Path.Effect>
           <DropShadowEffect x:Name="NotchShadow" BlurRadius="22" ShadowDepth="5" Opacity="0.0" Color="#000000"/>
         </Path.Effect>
@@ -1641,9 +1648,10 @@ function Apply-AlertUI($alert) {
     if ($alert.call -and $alert.call.actions) { $callActionIds = @($alert.call.actions | ForEach-Object { [string]$_.id }) }
     $phase = [string]$alert.call.phase
     $peekCallAnswerBtn.Visibility = if ($phase -eq "incoming" -and $callActionIds -contains "answer") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
-    $peekCallMuteBtn.Visibility = if ($phase -eq "incoming" -and $callActionIds -contains "mute") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
-    $muteAction = "mute"
-    $muteLabel = "Mute ringer"
+    $hasMuteToggle = ($callActionIds -contains "mute") -or ($callActionIds -contains "unmute")
+    $peekCallMuteBtn.Visibility = if (($phase -eq "incoming" -or $phase -eq "active") -and $hasMuteToggle) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    $muteAction = if ($callActionIds -contains "unmute") { "unmute" } else { "mute" }
+    $muteLabel = if ($muteAction -eq "unmute") { "Unmute" } elseif ($phase -eq "active") { "Mute mic" } else { "Mute ringer" }
     $peekCallMuteBtn.Tag = $muteAction; $expandedCallMuteBtn.Tag = $muteAction
     $peekCallMuteText.Text = $muteLabel; $expandedCallMuteText.Text = $muteLabel
     $hasEndAction = $callActionIds -contains "end"
@@ -1916,7 +1924,7 @@ function Rebuild-TrayHistoryUI($records) {
 
 $script:lastPeersSig = ""
 function Rebuild-DevicesUI($peers) {
-    $sig = (@($peers | ForEach-Object { "$($_.id)|$($_.address)|$($_.port)|$($_.name)" }) -join ";")
+    $sig = (@($peers | ForEach-Object { "$($_.id)|$($_.address)|$($_.port)|$($_.name)|$($_.targetId)" }) -join ";")
     if ($sig -eq $script:lastPeersSig) { return }
     $script:lastPeersSig = $sig
 
@@ -1956,6 +1964,7 @@ function Rebuild-DevicesUI($peers) {
     foreach ($p in $peers) {
         $pAddr = [string]$p.address
         $pPort = if ($p.port) { [int]$p.port } else { 52520 }
+        $pTargetId = if ($p.targetId) { [string]$p.targetId } else { "" }
         $pName = if ($p.name) { [string]$p.name } else { $pAddr }
         $pOs = if ($p.os) { ([string]$p.os).ToUpper() } else { "DEVICE" }
 
@@ -1972,7 +1981,7 @@ function Rebuild-DevicesUI($peers) {
         $actions.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
         [System.Windows.Controls.DockPanel]::SetDock($actions, [System.Windows.Controls.Dock]::Right)
 
-        $peerTag = [PSCustomObject]@{ address = $pAddr; port = $pPort; name = $pName }
+        $peerTag = [PSCustomObject]@{ address = $pAddr; port = $pPort; name = $pName; targetId = $pTargetId }
 
         $clipBtn = New-Object System.Windows.Controls.Button
         $clipBtn.Style = $win.FindResource("FlatCapsuleBtn")
@@ -1989,7 +1998,9 @@ function Rebuild-DevicesUI($peers) {
             if (-not $txt -or -not $txt.Trim()) {
                 Set-NotchLocalAlert "Clipboard Empty" "Copy text on Windows first" "info"
             } else {
-                Invoke-ApiPostAsync "/api/send-direct" @{ address = [string]$t.address; port = ([int]$t.port); text = $txt }
+                $payload = @{ address = [string]$t.address; port = ([int]$t.port); text = $txt }
+                if ($t.targetId) { $payload.targetId = [string]$t.targetId }
+                Invoke-ApiPostAsync "/api/send-direct" $payload
                 Set-NotchLocalAlert "Sending Text" "To $([string]$t.name)..." "clipboard"
             }
         })
@@ -2006,8 +2017,10 @@ function Rebuild-DevicesUI($peers) {
         $pingBtn.Add_Click({
             param($s, $e)
             $t = $s.Tag
-            Invoke-ApiPostAsync "/api/ring-device" @{ address = [string]$t.address; port = ([int]$t.port) }
-            Set-NotchLocalAlert "Pinging $([string]$t.name)" "$([string]$t.address):$([int]$t.port)" "info"
+            $payload = @{ address = [string]$t.address; port = ([int]$t.port) }
+            if ($t.targetId) { $payload.targetId = [string]$t.targetId }
+            Invoke-ApiPostAsync "/api/ring-device" $payload
+            Set-NotchLocalAlert "Pinging $([string]$t.name)" "$(if ($t.targetId) { 'Via Group Admin' } else { "$([string]$t.address):$([int]$t.port)" })" "info"
         })
         $actions.Children.Add($pingBtn) | Out-Null
 
@@ -2021,7 +2034,7 @@ function Rebuild-DevicesUI($peers) {
         $sendBtn.Add_Click({
             param($s, $e)
             $t = $s.Tag
-            Invoke-PickAndSendFiles ([string]$t.address) ([int]$t.port) ([string]$t.name)
+            Invoke-PickAndSendFiles ([string]$t.address) ([int]$t.port) ([string]$t.name) ([string]$t.targetId)
         })
         $actions.Children.Add($sendBtn) | Out-Null
 
@@ -2039,7 +2052,7 @@ function Rebuild-DevicesUI($peers) {
         $metaCol.Children.Add($nameTxt) | Out-Null
 
         $subTxt = New-Object System.Windows.Controls.TextBlock
-        $subTxt.Text = "$pOs • ${pAddr}:$pPort"
+        $subTxt.Text = if ($pTargetId) { "$pOs • Group Member (via Admin)" } else { "$pOs • ${pAddr}:$pPort" }
         $subTxt.Foreground = Get-Brush "#8EFFFFFF"
         $subTxt.FontSize = 10
         $metaCol.Children.Add($subTxt) | Out-Null
@@ -2051,7 +2064,7 @@ function Rebuild-DevicesUI($peers) {
 }
 
 # File & Folder Pickers
-function Invoke-PickAndSendFiles([string]$targetIp = "", [int]$targetPort = 52520, [string]$targetLabel = "All Devices") {
+function Invoke-PickAndSendFiles([string]$targetIp = "", [int]$targetPort = 52520, [string]$targetLabel = "All Devices", [string]$targetId = "") {
     $script:isDialogOpen = $true
     try {
         $ofd = New-Object Microsoft.Win32.OpenFileDialog
@@ -2060,7 +2073,8 @@ function Invoke-PickAndSendFiles([string]$targetIp = "", [int]$targetPort = 5252
         $ofd.Filter = "All Files|*.*|Images|*.png;*.jpg;*.jpeg;*.webp;*.heic|PDF Documents|*.pdf|Documents|*.docx;*.txt;*.zip"
         if ($ofd.ShowDialog($win) -eq $true -and $ofd.FileNames.Length -gt 0) {
             $body = @{ paths = @($ofd.FileNames) }
-            if ($targetIp) { $body.address = $targetIp; $body.port = $targetPort }
+            if ($targetId) { $body.targetId = $targetId }
+            elseif ($targetIp) { $body.address = $targetIp; $body.port = $targetPort }
             Invoke-ApiPostAsync "/api/send-paths" $body
             Set-NotchLocalAlert "Preparing Upload" "To $targetLabel ($($ofd.FileNames.Length) item)" "info"
         }
@@ -2101,8 +2115,25 @@ function Update-NotchFromServerState($state) {
             if ($shouldShow) { Update-NotchWindowPosition }
         }
     }
-    # 1. Peers
-    $script:connectedPeers = @($state.peers | Where-Object { $_ -and $_.address })
+    # 1. Peers (Direct trusted + online sibling group members)
+    $directPeers = @($state.peers | Where-Object { $_ -and $_.address })
+    $knownIds = @{}
+    foreach ($dpItem in $directPeers) { $knownIds[[string]$dpItem.id] = $true }
+    $combinedPeers = [System.Collections.ArrayList]::new()
+    foreach ($dpItem in $directPeers) { [void]$combinedPeers.Add($dpItem) }
+    foreach ($gm in @($state.groupMembers)) {
+        if ($gm -and $gm.online -and $gm.id -and -not $knownIds.ContainsKey([string]$gm.id)) {
+            [void]$combinedPeers.Add([PSCustomObject]@{
+                id = [string]$gm.id
+                name = [string]$gm.name
+                os = [string]$gm.os
+                address = ""
+                port = 52520
+                targetId = [string]$gm.id
+            })
+        }
+    }
+    $script:connectedPeers = @($combinedPeers)
     Rebuild-DevicesUI $script:connectedPeers
 
     # 2. Media, Timeline, Sessions & Artwork
@@ -2267,7 +2298,7 @@ function Update-NotchFromServerState($state) {
         $shotBannerSub.Text = [string]$ps.originalName
         $collapsedScreenshotBadge.Visibility = [System.Windows.Visibility]::Visible
         $collapsedScreenshotCount.Text = "$($script:pendingScreenshots.Count)"
-        if ($prevPendingCount -eq 0 -and -not $script:isTucked) {
+        if ($prevPendingCount -eq 0 -and -not $script:isTucked -and $script:notchVisible) {
             Expand-Interactive "notch" $false
         }
     } else {
@@ -2637,8 +2668,10 @@ $mediaSeekBackBtn.Add_Click({
         $script:timelineAnchorPosition = $targetPos
         $script:timelineAnchorTime = [DateTime]::UtcNow
         $mediaCurTimeText.Text = Format-MediaDuration $targetPos
+        Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_to"; sessionId = $script:activeMediaSessionId; position = $targetPos }
+    } else {
+        Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_-10"; sessionId = $script:activeMediaSessionId }
     }
-    Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_to"; sessionId = $script:activeMediaSessionId; position = $targetPos }
 })
 $mediaPrevBtn.Add_Click({
     $script:mediaOptimisticUntil = [DateTime]::UtcNow.AddMilliseconds(1200)
@@ -2667,8 +2700,10 @@ $mediaSeekFwdBtn.Add_Click({
         $script:timelineAnchorPosition = $targetPos
         $script:timelineAnchorTime = [DateTime]::UtcNow
         $mediaCurTimeText.Text = Format-MediaDuration $targetPos
+        Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_to"; sessionId = $script:activeMediaSessionId; position = $targetPos }
+    } else {
+        Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_10"; sessionId = $script:activeMediaSessionId }
     }
-    Invoke-ApiPostAsync "/api/media/control" @{ action = "seek_to"; sessionId = $script:activeMediaSessionId; position = $targetPos }
 })
 
 $volSlider.Add_ValueChanged({

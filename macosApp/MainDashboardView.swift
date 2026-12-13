@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -8,19 +9,17 @@ enum DashboardTab: String, CaseIterable {
     case photos = "Photos"
     case devices = "Devices"
     case transfers = "Transfers"
+    case notifications = "Notifications"
 }
 
 struct MainDashboardView: View {
     @ObservedObject var vm: ClipShareMacViewModel
-    @ObservedObject private var logger = ActivityLogger.shared
 
     @State private var selectedTab: DashboardTab = .devices
     @State private var searchQuery = ""
     @State private var textInput = ""
     @State private var showAddIpSheet = false
     @State private var manualIpText = ""
-    @State private var logFilter = ""
-    @State private var autoScrollLogs = true
     @State private var showActivityConsole = true
     @State private var previewPhoto: RecentPhotoItem?
     @State private var previewTransfer: FileTransferRecord?
@@ -40,7 +39,7 @@ struct MainDashboardView: View {
             VStack(spacing: 14) {
                 mainIslandCard
                 if showActivityConsole {
-                    activityConsoleCard
+                    ActivityConsoleCardView()
                 }
             }
             .padding(16)
@@ -71,7 +70,11 @@ struct MainDashboardView: View {
         .alert("ClipShare trust request", isPresented: Binding(
             get: { vm.pairingState.role == "unpaired" && vm.pairingState.incoming?.code == nil &&
                 vm.pairingState.incoming != nil && vm.pairingState.incoming?.requestId != dismissedPairInviteId },
-            set: { _ in }
+            set: { isPresented in
+                if !isPresented, let reqId = vm.pairingState.incoming?.requestId {
+                    dismissedPairInviteId = reqId
+                }
+            }
         )) {
             Button("Trust and show code") { dismissedPairInviteId = vm.pairingState.incoming?.requestId; vm.acceptInvite() }
             Button("Decline", role: .cancel) { dismissedPairInviteId = vm.pairingState.incoming?.requestId; vm.declineInvite() }
@@ -87,6 +90,9 @@ struct MainDashboardView: View {
         .sheet(item: $previewTransfer) { record in
             MacTransferPreviewSheet(record: record, vm: vm)
         }
+        .sheet(item: $vm.activePhoneMirrorPeer) { peer in
+            MacPhoneMirrorSheet(peer: peer, phoneMirrorModel: vm.phoneMirrorModel)
+        }
     }
 
     // MARK: - Main Dynamic Island Card
@@ -98,9 +104,19 @@ struct MainDashboardView: View {
             quickGuideBar
             Divider().overlay(Color.white.opacity(0.05))
 
+            if let call = vm.activeCallBanner, !call.ended {
+                activeCallDashboardBanner(call)
+                Divider().overlay(Color.white.opacity(0.06))
+            }
+
+            if !vm.remoteSessionSnapshot.pending.isEmpty || !vm.remoteSessionSnapshot.active.isEmpty {
+                remoteControlDashboardBanner
+                Divider().overlay(Color.white.opacity(0.06))
+            }
+
             if vm.mediaState.hasMedia,
                !vm.mediaState.title.isEmpty,
-               (vm.mediaState.playing || vm.mediaState.status == "Playing" || vm.mediaState.status == "Paused") {
+               (vm.mediaState.playing || ["Playing", "Paused", "Active", "Buffering", "Tab"].contains(vm.mediaState.status)) {
                 mediaIslandBanner
                 Divider().overlay(Color.white.opacity(0.06))
             }
@@ -127,12 +143,28 @@ struct MainDashboardView: View {
         .shadow(color: .black.opacity(0.55), radius: 24)
     }
 
+    private var connectionDotColor: Color {
+        switch vm.groupConnectionState {
+        case .connected: return statusGreen
+        case .connecting: return .orange
+        case .disconnected: return .red
+        }
+    }
+
+    private var connectionLabel: String {
+        switch vm.groupConnectionState {
+        case .connected: return "Connected"
+        case .connecting: return "Connecting"
+        case .disconnected: return "Disconnected"
+        }
+    }
+
     private var topHeaderBar: some View {
         HStack(spacing: 10) {
             Circle()
-                .fill(vm.discoveryManager.networkAvailable ? statusGreen : Color.orange)
+                .fill(connectionDotColor)
                 .frame(width: 9, height: 9)
-                .shadow(color: statusGreen.opacity(0.7), radius: 5)
+                .shadow(color: connectionDotColor.opacity(0.7), radius: 5)
 
             Text("ClipShare Dynamic Island")
                 .font(.system(size: 15, weight: .semibold))
@@ -144,6 +176,33 @@ struct MainDashboardView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 3)
                 .background(Capsule().fill(Color.white.opacity(0.06)))
+
+            Text(connectionLabel)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(connectionDotColor)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(connectionDotColor.opacity(0.14)))
+
+            if !vm.hasScreenRecordingAccess || !vm.hasAccessibilityAccess {
+                Menu {
+                    if !vm.hasScreenRecordingAccess {
+                        Button("Grant Screen Recording Access") {
+                            vm.requestScreenRecordingAccess()
+                        }
+                    }
+                    if !vm.hasAccessibilityAccess {
+                        Button("Grant Accessibility Access") {
+                            vm.requestAccessibilityAccess()
+                        }
+                    }
+                } label: {
+                    Label("Permissions", systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.yellow)
+                }
+                .menuStyle(.borderlessButton)
+            }
 
             Spacer()
 
@@ -158,6 +217,7 @@ struct MainDashboardView: View {
 
             Button {
                 vm.discoveryManager.triggerImmediateScan()
+                vm.refreshGroupMembers()
                 vm.showToast("Scanning local Wi-Fi...")
             } label: {
                 Label(vm.discoveryManager.isScanning ? "Scanning" : "Scan", systemImage: "arrow.clockwise")
@@ -209,13 +269,17 @@ struct MainDashboardView: View {
                     vm.refreshRecentPhotos()
                     selectedTab = .photos
                 }
-                guidePill(icon: "laptopcomputer.and.iphone", title: "Connected Devices (\(vm.peers.count))") {
+                let uniquePeers = vm.deduplicatedPeers()
+                guidePill(icon: "laptopcomputer.and.iphone", title: "Connected Devices (\(uniquePeers.count))") {
                     selectedTab = .devices
+                }
+                guidePill(icon: "bell.badge", title: "Notifications (\(vm.unreadNotificationsCount))") {
+                    selectedTab = .notifications
                 }
                 guidePill(icon: "arrow.up.arrow.down.circle", title: "Transfer History (\(vm.transferHistory.count))") {
                     selectedTab = .transfers
                 }
-                if let first = vm.peers.first {
+                if let first = uniquePeers.first {
                     guidePill(icon: "paperclip", title: "Quick Send File to \(first.name)") {
                         vm.pickAndSendFiles(to: first)
                     }
@@ -373,14 +437,29 @@ struct MainDashboardView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
             } else if selectedTab == .photos {
-                Button("Refresh") {
-                    vm.refreshRecentPhotos()
+                HStack(spacing: 6) {
+                    if !vm.recentPhotos.isEmpty {
+                        Button("Clear") {
+                            vm.clearRecentPhotos()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                    Button("Refresh") {
+                        vm.refreshRecentPhotos()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
             } else if selectedTab == .transfers && !vm.transferHistory.isEmpty {
                 Button("Clear Transfers") {
                     vm.clearTransferHistory()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            } else if selectedTab == .notifications && !vm.mirroredNotifications.isEmpty {
+                Button("Clear All") {
+                    vm.clearMirroredNotifications()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
@@ -394,8 +473,9 @@ struct MainDashboardView: View {
         switch tab {
         case .history: return vm.clipboardHistory.count
         case .photos: return vm.recentPhotos.count
-        case .devices: return vm.peers.count
+        case .devices: return vm.discoveredPeers().count
         case .transfers: return vm.transferHistory.count
+        case .notifications: return vm.mirroredNotifications.count
         }
     }
 
@@ -412,6 +492,8 @@ struct MainDashboardView: View {
             devicesTabView
         case .transfers:
             transfersTabView
+        case .notifications:
+            notificationsTabView
         }
     }
 
@@ -446,7 +528,7 @@ struct MainDashboardView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(appleBlue)
                     .controlSize(.small)
-                    .disabled(textInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || vm.peers.isEmpty)
+                    .disabled(textInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || vm.deduplicatedPeers().isEmpty)
                 }
             }
             .padding(.horizontal, 18)
@@ -530,18 +612,7 @@ struct MainDashboardView: View {
                                 previewPhoto = photo
                             } label: {
                                 VStack(spacing: 6) {
-                                    if let img = NSImage(contentsOf: photo.url) {
-                                        Image(nsImage: img)
-                                            .resizable()
-                                            .scaledToFill()
-                                            .frame(height: 105)
-                                            .frame(maxWidth: .infinity)
-                                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                                    } else {
-                                        RoundedRectangle(cornerRadius: 10)
-                                            .fill(Color.white.opacity(0.05))
-                                            .frame(height: 105)
-                                    }
+                                    AsyncPhotoThumbnailView(url: photo.url)
                                     Text(photo.name)
                                         .font(.system(size: 11, weight: .medium))
                                         .foregroundStyle(.white)
@@ -564,9 +635,12 @@ struct MainDashboardView: View {
     }
 
     private var devicesTabView: some View {
-        let filtered = vm.peers.filter {
+        let allDiscovered = vm.discoveredPeers()
+        let filtered = allDiscovered.filter {
             searchQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(searchQuery) || $0.host.localizedCaseInsensitiveContains(searchQuery)
         }
+        let trustedCount = allDiscovered.filter { peer in vm.pairingState.peers.contains(where: { $0.id == peer.id }) }.count
+        let nearbyCount = max(0, allDiscovered.count - trustedCount)
 
         return VStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 6) {
@@ -620,10 +694,77 @@ struct MainDashboardView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(appleBlue)
-                .disabled(textInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || vm.peers.isEmpty)
+                .disabled(textInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || vm.deduplicatedPeers().isEmpty)
             }
             .padding(.horizontal, 18)
             .padding(.top, 12)
+
+            if vm.pairingState.role == "member", !vm.groupMembers.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Group Members (via Admin)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(secondaryText)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(vm.groupMembers) { member in
+                                HStack(spacing: 8) {
+                                    Circle()
+                                        .fill(member.online ? statusGreen : mutedText)
+                                        .frame(width: 7, height: 7)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(member.name)
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundStyle(.white)
+                                        Text(member.os.uppercased())
+                                            .font(.system(size: 9.5))
+                                            .foregroundStyle(secondaryText)
+                                    }
+                                    if member.online {
+                                        let isMemberDesktop = member.os.localizedCaseInsensitiveContains("win")
+                                            || member.os.localizedCaseInsensitiveContains("mac")
+                                            || member.os.localizedCaseInsensitiveContains("linux")
+                                        Button("Text") {
+                                            let content = textInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? vm.readMacClipboard() : textInput
+                                            if !content.isEmpty { vm.sendTextToGroupMember(content, target: member) }
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.mini)
+                                        Button("File") {
+                                            vm.pickAndSendFilesToGroupMember(member)
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.mini)
+                                        if !isMemberDesktop {
+                                            Button("Screen") {
+                                                vm.openPhoneMirrorViewer(forGroupMember: member)
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.mini)
+                                        }
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.05)))
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 18)
+            }
+
+            if nearbyCount > 0 {
+                HStack(spacing: 6) {
+                    Image(systemName: "wifi")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(appleBlue)
+                    Text("\(trustedCount) connected • \(nearbyCount) nearby on Wi-Fi")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(secondaryText)
+                    Spacer()
+                }
+                .padding(.horizontal, 18)
+            }
 
             if filtered.isEmpty {
                 Spacer()
@@ -651,6 +792,8 @@ struct MainDashboardView: View {
     }
 
     private func deviceRow(_ peer: DevicePeer) -> some View {
+        let isTrusted = vm.pairingState.peers.contains(where: { $0.id == peer.id })
+        let groupMember = vm.groupMembers.first(where: { $0.id == peer.id })
         let isDesktop = peer.os.localizedCaseInsensitiveContains("win")
             || peer.os.localizedCaseInsensitiveContains("mac")
             || peer.os.localizedCaseInsensitiveContains("linux")
@@ -658,25 +801,42 @@ struct MainDashboardView: View {
         return HStack(spacing: 12) {
             ZStack {
                 Circle()
-                    .fill(appleBlue.opacity(0.14))
+                    .fill((isTrusted ? statusGreen : (groupMember != nil ? appleBlue : Color.white)).opacity(0.14))
                     .frame(width: 40, height: 40)
                 Image(systemName: isDesktop ? "desktopcomputer" : "iphone")
                     .font(.system(size: 17))
-                    .foregroundStyle(appleBlue)
+                    .foregroundStyle(isTrusted ? statusGreen : (groupMember != nil ? appleBlue : secondaryText))
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(peer.name)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                Text("\(peer.os.uppercased()) • \(peer.host):\(peer.port) • Drop files here")
+                HStack(spacing: 6) {
+                    Text(peer.name)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                    if isTrusted {
+                        Text("Trusted")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(statusGreen)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(statusGreen.opacity(0.14), in: Capsule())
+                    } else if groupMember != nil {
+                        Text("Group Member")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(appleBlue)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(appleBlue.opacity(0.14), in: Capsule())
+                    }
+                }
+                Text("\(peer.os.uppercased()) • \(peer.host):\(peer.port) • \(isTrusted ? "Drop files here" : "Discovered on Wi-Fi")")
                     .font(.system(size: 11.5))
                     .foregroundStyle(secondaryText)
             }
 
             Spacer()
 
-            if vm.pairingState.peers.contains(where: { $0.id == peer.id }) {
+            if isTrusted {
             Button {
                 vm.pickAndSendFiles(to: peer, allowFolders: false)
             } label: {
@@ -709,13 +869,49 @@ struct MainDashboardView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            if !isDesktop {
+                Button {
+                    vm.openPhoneMirrorViewer(for: peer)
+                } label: {
+                    Label("View Screen", systemImage: "iphone.radiowaves.left.and.right")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
             Button("Remove") { vm.revokePair(peer.id) }
                 .buttonStyle(.bordered).controlSize(.small)
+            } else if let member = groupMember, member.online {
+                Button("Send File") {
+                    vm.pickAndSendFilesToGroupMember(member)
+                }
+                .buttonStyle(.bordered).controlSize(.small)
+                Button("Send Text") {
+                    let content = textInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? vm.readMacClipboard() : textInput
+                    if !content.isEmpty { vm.sendTextToGroupMember(content, target: member) }
+                }
+                .buttonStyle(.borderedProminent).tint(appleBlue).controlSize(.small)
+                if !isDesktop {
+                    Button {
+                        vm.openPhoneMirrorViewer(forGroupMember: member)
+                    } label: {
+                        Label("View Screen", systemImage: "iphone.radiowaves.left.and.right")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
             } else if vm.pairingState.role == "admin" {
                 Button("Invite") { vm.invite(peer) }
-                    .buttonStyle(.borderedProminent).controlSize(.small)
+                    .buttonStyle(.borderedProminent).tint(appleBlue).controlSize(.small)
+            } else if vm.pairingState.role == "unpaired" {
+                Button("Invite (Make Admin)") { vm.becomeAdminAndInvite(peer) }
+                    .buttonStyle(.borderedProminent).tint(appleBlue).controlSize(.small)
             } else {
-                Text("Unpaired").foregroundStyle(secondaryText)
+                Text("Unpaired · Invite from Admin")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(secondaryText)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.white.opacity(0.06), in: Capsule())
             }
         }
         .padding(12)
@@ -845,93 +1041,7 @@ struct MainDashboardView: View {
         )
     }
 
-    // MARK: - Integrated Terminal Activity Console (Logcat)
-
-    private var activityConsoleCard: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text("📟 Terminal Activity")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                Text("LIVE OUTPUT")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(appleBlue)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(appleBlue.opacity(0.16)))
-                Text("\(logger.entries.count) lines")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(secondaryText)
-
-                Spacer()
-
-                TextField("Filter logs...", text: $logFilter)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 170)
-
-                Toggle("Auto-scroll", isOn: $autoScrollLogs)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 11))
-                    .foregroundStyle(secondaryText)
-
-                Button("Clear") {
-                    logger.clear()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(Color.white.opacity(0.04))
-
-            Divider().overlay(Color.white.opacity(0.07))
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 3) {
-                        let visible = logger.entries.filter {
-                            logFilter.isEmpty || $0.text.localizedCaseInsensitiveContains(logFilter)
-                        }
-                        ForEach(visible) { entry in
-                            HStack(alignment: .top, spacing: 8) {
-                                Text("[\(entry.timeString)]")
-                                    .foregroundStyle(mutedText)
-                                Text(entry.text)
-                                    .foregroundStyle(colorForLogLevel(entry.level))
-                                    .textSelection(.enabled)
-                            }
-                            .font(.system(size: 11, design: .monospaced))
-                            .id(entry.id)
-                        }
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .background(Color.black.opacity(0.45))
-                .onChange(of: logger.entries.count) { _, _ in
-                    if autoScrollLogs, let last = logger.entries.last {
-                        proxy.scrollTo(last.id, anchor: .bottom)
-                    }
-                }
-            }
-            .frame(height: 150)
-        }
-        .background(
-            RoundedRectangle(cornerRadius: 18)
-                .fill(islandColor)
-                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.10), lineWidth: 1))
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-    }
-
-    private func colorForLogLevel(_ level: ActivityLogLevel) -> Color {
-        switch level {
-        case .info: return Color(red: 0xE5 / 255, green: 0xE5 / 255, blue: 0xEA / 255)
-        case .success: return statusGreen
-        case .warn: return .yellow
-        case .error: return .red
-        }
-    }
+    // MARK: - Integrated Terminal Activity Console (moved to ActivityConsoleCardView)
 
     // MARK: - Incoming Screenshot Card & Add IP Sheet
 
@@ -1038,7 +1148,7 @@ struct MacPhotoPreviewSheet: View {
                 Button("Reveal in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([photo.url])
                 }
-                if let firstPeer = vm.peers.first {
+                if let firstPeer = vm.deduplicatedPeers().first {
                     Button("Send to \(firstPeer.name)") {
                         vm.sendURLs([photo.url], to: firstPeer)
                         dismiss()
@@ -1057,6 +1167,240 @@ struct MacPhotoPreviewSheet: View {
         }
         .padding(20)
         .frame(width: 700, height: 520)
+    }
+}
+
+extension MainDashboardView {
+    private func activeCallDashboardBanner(_ call: ActiveCallBanner) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: call.phase.lowercased() == "incoming" ? "phone.arrow.down.left.fill" : "phone.fill")
+                .font(.system(size: 16))
+                .foregroundStyle(call.phase.lowercased() == "incoming" ? statusGreen : appleBlue)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(call.title) • \(call.appName)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if call.phase.lowercased() == "active", call.startedAtMs > 0 {
+                    TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                        let elapsed = max(0, Int(context.date.timeIntervalSince1970) - Int(call.startedAtMs / 1000))
+                        Text("\(call.sourceName) • \(String(format: "%02d:%02d:%02d", elapsed / 3600, (elapsed % 3600) / 60, elapsed % 60))")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(secondaryText)
+                    }
+                } else {
+                    Text("\(call.sourceName) • \(call.subtitle)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(secondaryText)
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+            ForEach(call.actions) { act in
+                Button(act.label) {
+                    vm.performCallAction(sourceId: call.sourceId, notificationId: call.notificationId, action: act.id)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(act.id.lowercased().contains("decline") || act.id.lowercased().contains("end") ? .red : statusGreen)
+                .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(statusGreen.opacity(0.10))
+    }
+
+    private var remoteControlDashboardBanner: some View {
+        VStack(spacing: 6) {
+            ForEach(vm.remoteSessionSnapshot.pending) { req in
+                HStack(spacing: 10) {
+                    Image(systemName: "cursorarrow.click.2")
+                        .foregroundStyle(.orange)
+                    Text("\(req.name) wants to view & control this Mac screen.")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button("Allow 5m") {
+                        vm.decideRemoteControl(requestId: req.id, accept: true)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(statusGreen)
+                    .controlSize(.small)
+                    Button("Decline") {
+                        vm.decideRemoteControl(requestId: req.id, accept: false)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            ForEach(vm.remoteSessionSnapshot.active) { session in
+                HStack(spacing: 10) {
+                    Image(systemName: "display")
+                        .foregroundStyle(appleBlue)
+                    Text("Remote control active: \(session.name)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button("Stop Access") {
+                        vm.revokeRemoteControl(peerId: session.peerId)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .controlSize(.mini)
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.08))
+    }
+
+    private var notificationsTabView: some View {
+        let filtered = vm.mirroredNotifications.filter { item in
+            searchQuery.isEmpty
+                || item.appName.localizedCaseInsensitiveContains(searchQuery)
+                || item.title.localizedCaseInsensitiveContains(searchQuery)
+                || item.message.localizedCaseInsensitiveContains(searchQuery)
+                || item.sourceName.localizedCaseInsensitiveContains(searchQuery)
+        }
+        return Group {
+            if filtered.isEmpty {
+                VStack(spacing: 8) {
+                    Spacer()
+                    Image(systemName: "bell.slash")
+                        .font(.system(size: 32))
+                        .foregroundStyle(mutedText)
+                    Text("No mirrored notifications yet.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(mutedText)
+                    Spacer()
+                }
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(filtered) { item in
+                            HStack(alignment: .top, spacing: 10) {
+                                CachedNotificationIconView(
+                                    base64: item.appIconBase64,
+                                    isCall: item.callNotification,
+                                    fallbackColor: item.isRead ? secondaryText : appleBlue
+                                )
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        if !item.isRead {
+                                            Circle().fill(appleBlue).frame(width: 6, height: 6)
+                                        }
+                                        Text(item.appName.isEmpty ? item.packageName : item.appName)
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundStyle(appleBlue)
+                                        Text("• \(item.sourceName)")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(secondaryText)
+                                        Spacer()
+                                        Text(Date(timeIntervalSince1970: TimeInterval(item.timestampMs) / 1000.0), style: .time)
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(mutedText)
+                                    }
+                                    if !item.title.isEmpty {
+                                        Text(item.title)
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                    }
+                                    if !item.message.isEmpty {
+                                        Text(item.message)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(secondaryText)
+                                            .lineLimit(3)
+                                    }
+                                    if item.callNotification && !item.callActions.isEmpty {
+                                        HStack(spacing: 6) {
+                                            ForEach(item.callActions) { action in
+                                                Button(action.label) {
+                                                    vm.performCallAction(sourceId: item.sourceId, notificationId: item.notificationId, action: action.id)
+                                                }
+                                                .buttonStyle(.borderedProminent)
+                                                .controlSize(.mini)
+                                            }
+                                        }
+                                        .padding(.top, 4)
+                                    }
+                                }
+
+                                VStack(spacing: 4) {
+                                    Button(item.isRead ? "Unread" : "Read") {
+                                        vm.markMirroredNotificationRead(item, read: !item.isRead)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                    Button("Dismiss") {
+                                        vm.dismissMirroredNotification(item)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                            }
+                            .padding(10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .fill(Color.white.opacity(item.isRead ? 0.03 : 0.07))
+                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                            )
+                        }
+                    }
+                    .padding(18)
+                }
+            }
+        }
+    }
+}
+
+struct MacPhoneMirrorSheet: View {
+    let peer: DevicePeer
+    @ObservedObject var phoneMirrorModel: MacPhoneMirrorObserver
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let status = phoneMirrorModel.status
+        let isMatchingPeer = status.active && (status.peerId == nil || status.peerId == peer.id)
+
+        return VStack(spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Phone Screen: \(peer.name)")
+                        .font(.headline)
+                    Text(isMatchingPeer ? "Live • \(status.fps) FPS" : "Waiting for \(peer.name) to share screen...")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Close") { dismiss() }
+                    .buttonStyle(.bordered)
+            }
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(Color.black)
+                if isMatchingPeer, let img = status.image {
+                    Image(nsImage: img)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(6)
+                } else {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("Tap 'Share screen' on \(peer.name) to stream to this Mac.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(16)
+        .frame(width: 520, height: 760)
     }
 }
 
@@ -1092,5 +1436,224 @@ struct MacTransferPreviewSheet: View {
         }
         .padding(20)
         .frame(width: 720, height: 540)
+    }
+}
+
+@MainActor
+private enum MacDashboardMediaCache {
+    static let photoThumbCache: NSCache<NSURL, NSImage> = {
+        let cache = NSCache<NSURL, NSImage>()
+        cache.countLimit = 120
+        return cache
+    }()
+
+    static let notificationIconCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 100
+        return cache
+    }()
+
+    nonisolated static func decodeThumbnail(for url: URL, maxPixelSize: CGFloat = 360) -> NSImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceShouldCache: false,
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ]
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let cgImg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            return NSImage(cgImage: cgImg, size: NSSize(width: cgImg.width, height: cgImg.height))
+        }
+        return NSImage(contentsOf: url)
+    }
+}
+
+private struct AsyncPhotoThumbnailView: View {
+    let url: URL
+    @State private var thumbnail: NSImage?
+
+    init(url: URL) {
+        self.url = url
+        _thumbnail = State(initialValue: MacDashboardMediaCache.photoThumbCache.object(forKey: url as NSURL))
+    }
+
+    var body: some View {
+        Group {
+            if let thumbnail {
+                Image(nsImage: thumbnail)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(height: 105)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            } else {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color.white.opacity(0.05))
+                    .frame(height: 105)
+            }
+        }
+        .task(id: url) {
+            let key = url as NSURL
+            if let cached = MacDashboardMediaCache.photoThumbCache.object(forKey: key) {
+                thumbnail = cached
+                return
+            }
+            let targetUrl = url
+            let decoded = await Task.detached(priority: .utility) {
+                MacDashboardMediaCache.decodeThumbnail(for: targetUrl)
+            }.value
+            if !Task.isCancelled, let decoded {
+                MacDashboardMediaCache.photoThumbCache.setObject(decoded, forKey: key)
+                thumbnail = decoded
+            }
+        }
+    }
+}
+
+private struct CachedNotificationIconView: View {
+    let base64: String
+    let isCall: Bool
+    let fallbackColor: Color
+    @State private var iconImage: NSImage?
+
+    init(base64: String, isCall: Bool, fallbackColor: Color) {
+        self.base64 = base64
+        self.isCall = isCall
+        self.fallbackColor = fallbackColor
+        if !base64.isEmpty {
+            _iconImage = State(initialValue: MacDashboardMediaCache.notificationIconCache.object(forKey: base64 as NSString))
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let iconImage {
+                Image(nsImage: iconImage)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 28, height: 28)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                Image(systemName: isCall ? "phone.fill" : "bell.fill")
+                    .frame(width: 28, height: 28)
+                    .foregroundStyle(fallbackColor)
+            }
+        }
+        .task(id: base64) {
+            guard !base64.isEmpty else { return }
+            let key = base64 as NSString
+            if let cached = MacDashboardMediaCache.notificationIconCache.object(forKey: key) {
+                iconImage = cached
+                return
+            }
+            let raw = base64
+            let decoded = await Task.detached(priority: .utility) { () -> NSImage? in
+                guard let data = Data(base64Encoded: raw),
+                      let img = NSImage(data: data) else { return nil }
+                return img
+            }.value
+            if !Task.isCancelled, let decoded {
+                MacDashboardMediaCache.notificationIconCache.setObject(decoded, forKey: key)
+                iconImage = decoded
+            }
+        }
+    }
+}
+
+private struct ActivityConsoleCardView: View {
+    @ObservedObject private var logger = ActivityLogger.shared
+    @State private var logFilter = ""
+    @State private var autoScrollLogs = true
+
+    private let islandColor = Color(red: 0x0E / 255, green: 0x0E / 255, blue: 0x12 / 255).opacity(0.95)
+    private let appleBlue = Color(red: 0x0A / 255, green: 0x84 / 255, blue: 0xFF / 255)
+    private let statusGreen = Color(red: 0x30 / 255, green: 0xD1 / 255, blue: 0x58 / 255)
+    private let secondaryText = Color(red: 0x86 / 255, green: 0x86 / 255, blue: 0x8B / 255)
+    private let mutedText = Color(red: 0x63 / 255, green: 0x63 / 255, blue: 0x66 / 255)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("📟 Terminal Activity")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text("LIVE OUTPUT")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(appleBlue)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(appleBlue.opacity(0.16)))
+                Text("\(logger.entries.count) lines")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(secondaryText)
+
+                Spacer()
+
+                TextField("Filter logs...", text: $logFilter)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 170)
+
+                Toggle("Auto-scroll", isOn: $autoScrollLogs)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 11))
+                    .foregroundStyle(secondaryText)
+
+                Button("Clear") {
+                    logger.clear()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.04))
+
+            Divider().overlay(Color.white.opacity(0.07))
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 3) {
+                        let visible = logger.entries.filter {
+                            logFilter.isEmpty || $0.text.localizedCaseInsensitiveContains(logFilter)
+                        }
+                        ForEach(visible) { entry in
+                            HStack(alignment: .top, spacing: 8) {
+                                Text("[\(entry.timeString)]")
+                                    .foregroundStyle(mutedText)
+                                Text(entry.text)
+                                    .foregroundStyle(colorForLogLevel(entry.level))
+                                    .textSelection(.enabled)
+                            }
+                            .font(.system(size: 11, design: .monospaced))
+                            .id(entry.id)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .background(Color.black.opacity(0.45))
+                .onChange(of: logger.entries.count) { _, _ in
+                    if autoScrollLogs, let last = logger.entries.last {
+                        proxy.scrollTo(last.id, anchor: .bottom)
+                    }
+                }
+            }
+            .frame(height: 150)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 18)
+                .fill(islandColor)
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.10), lineWidth: 1))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func colorForLogLevel(_ level: ActivityLogLevel) -> Color {
+        switch level {
+        case .info: return Color(red: 0xE5 / 255, green: 0xE5 / 255, blue: 0xEA / 255)
+        case .success: return statusGreen
+        case .warn: return .yellow
+        case .error: return .red
+        }
     }
 }

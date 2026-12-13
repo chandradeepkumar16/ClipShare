@@ -8,15 +8,23 @@ final class NetworkDiscoveryManager: ObservableObject {
 
     let deviceId: String = ClipSharePreferences.shared.deviceId
     let deviceName: String = UIDevice.current.name
-    let localPort: Int
+    private(set) var localPort: Int
     private let candidatePorts = [52520, 52521, 52522]
 
+    @Published private(set) var isScanning = false
     private var peersMap: [String: DevicePeer] = [:]
     private var failCounts: [String: Int] = [:]
     private var sweepTask: Task<Void, Never>?
+    private var livenessTask: Task<Void, Never>?
     private var bonjourBrowser: NWBrowser?
     private var pathMonitor: NWPathMonitor?
     private var lastNetworkAvailable = true
+    private var lastLocalIpSignature = ""
+
+    nonisolated private static let excludedInterfacePrefixes = [
+        "utun", "awdl", "llw", "bridge", "ipsec", "ppp",
+        "tap", "tun", "vmnet", "vboxnet", "gif", "stf", "anpi"
+    ]
 
     private let session: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
@@ -29,19 +37,31 @@ final class NetworkDiscoveryManager: ObservableObject {
         self.localPort = localPort
     }
 
+    func updateLocalPort(_ port: Int) {
+        localPort = port
+    }
+
     func start() {
+        lastLocalIpSignature = getLocalIPv4Addresses().sorted().joined(separator: ",")
         startPathMonitor()
         startBonjourBrowser()
         startPeriodicSweep()
+        startTrustedLivenessLoop()
     }
 
     func stop() {
         sweepTask?.cancel()
         sweepTask = nil
+        livenessTask?.cancel()
+        livenessTask = nil
         bonjourBrowser?.cancel()
         bonjourBrowser = nil
         pathMonitor?.cancel()
         pathMonitor = nil
+    }
+
+    func triggerImmediateScan() {
+        startPeriodicSweep()
     }
 
     private func startPathMonitor() {
@@ -65,7 +85,11 @@ final class NetworkDiscoveryManager: ObservableObject {
     }
 
     func addManualPeer(ip: String, port: Int = 52520) {
-        let trimmed = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+        probeManualTarget(raw: ip, port: port, save: true)
+    }
+
+    private func probeManualTarget(raw: String, port: Int = 52520, save: Bool) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
         var targetHost = trimmed
@@ -79,7 +103,9 @@ final class NetworkDiscoveryManager: ObservableObject {
             }
         }
 
-        ClipSharePreferences.shared.addManualHost(trimmed)
+        if save {
+            ClipSharePreferences.shared.addManualHost(trimmed)
+        }
         Task {
             if let explicitPort {
                 await probeDevice(ip: targetHost, port: explicitPort)
@@ -138,12 +164,14 @@ final class NetworkDiscoveryManager: ObservableObject {
         sweepTask?.cancel()
         sweepTask = Task { [weak self] in
             while let self, !Task.isCancelled {
-                // Probe saved manual hosts
+                self.isScanning = true
+                defer { self.isScanning = false }
+
                 for host in ClipSharePreferences.shared.savedManualHosts {
-                    self.addManualPeer(ip: host, port: self.localPort)
+                    self.probeManualTarget(raw: host, port: self.localPort, save: false)
                 }
 
-                // First probe local host IPs & loopback across candidate ports (co-resident macOS app on Simulator)
+                // Probe local host IPs & loopback across candidate ports (co-resident macOS app / Simulator)
                 let localTargets = Array(Set(self.getLocalIPv4Addresses() + ["127.0.0.1"]))
                 await withTaskGroup(of: Void.self) { group in
                     for ip in localTargets {
@@ -155,23 +183,22 @@ final class NetworkDiscoveryManager: ObservableObject {
                     }
                 }
 
-                guard let prefix = self.getSubnetPrefix() else {
-                    try? await Task.sleep(nanoseconds: 120_000_000_000)
-                    continue
-                }
-                var targets: [(String, Int)] = []
-                for i in 1...254 {
-                    targets.append(("\(prefix).\(i)", 52520))
-                }
-
-                // Concurrent burst scan (chunks of 48)
-                for chunkStart in stride(from: 0, to: targets.count, by: 48) {
-                    if Task.isCancelled { break }
-                    let chunk = targets[chunkStart..<min(chunkStart + 48, targets.count)]
-                    await withTaskGroup(of: Void.self) { group in
-                        for (ip, p) in chunk {
-                            group.addTask {
-                                await self.probeDevice(ip: ip, port: p)
+                let prefixes = self.getAllSubnetPrefixes()
+                if !prefixes.isEmpty {
+                    var targets: [(String, Int)] = []
+                    for prefix in prefixes {
+                        for i in 1...254 {
+                            targets.append(("\(prefix).\(i)", 52520))
+                        }
+                    }
+                    for chunkStart in stride(from: 0, to: targets.count, by: 48) {
+                        if Task.isCancelled { break }
+                        let chunk = targets[chunkStart..<min(chunkStart + 48, targets.count)]
+                        await withTaskGroup(of: Void.self) { group in
+                            for (ip, p) in chunk {
+                                group.addTask {
+                                    await self.probeDevice(ip: ip, port: p)
+                                }
                             }
                         }
                     }
@@ -182,16 +209,58 @@ final class NetworkDiscoveryManager: ObservableObject {
         }
     }
 
+    private func startTrustedLivenessLoop() {
+        livenessTask?.cancel()
+        livenessTask = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                if Task.isCancelled { break }
+
+                let currentIpSig = self.getLocalIPv4Addresses().sorted().joined(separator: ",")
+                if !currentIpSig.isEmpty && currentIpSig != self.lastLocalIpSignature {
+                    self.lastLocalIpSignature = currentIpSig
+                    self.startBonjourBrowser()
+                    self.startPeriodicSweep()
+                }
+
+                var endpoints: [(String, Int)] = []
+                var seen = Set<String>()
+                for peer in self.peersMap.values {
+                    let key = "\(peer.host):\(peer.port)"
+                    if seen.insert(key).inserted { endpoints.append((peer.host, peer.port)) }
+                }
+                for paired in PairingManager.shared.snapshot().peers {
+                    let host = paired.host.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !host.isEmpty else { continue }
+                    let key = "\(host):\(paired.port)"
+                    if seen.insert(key).inserted { endpoints.append((host, paired.port)) }
+                }
+                if endpoints.isEmpty { continue }
+
+                await withTaskGroup(of: Void.self) { group in
+                    for (host, port) in endpoints {
+                        group.addTask {
+                            await self.probeDevice(ip: host, port: port)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private func formatURLHost(_ host: String) -> String {
-        host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+        let stripped = PairingManager.normalizeAddress(host)
+        return stripped.contains(":") ? "[\(stripped)]" : stripped
     }
 
     private func isLoopbackHost(_ host: String) -> Bool {
-        host.hasPrefix("127.") || host == "::1" || host == "[::1]" || host == "localhost"
+        let norm = PairingManager.normalizeAddress(host)
+        return norm.hasPrefix("127.") || norm == "::1" || norm == "localhost"
     }
 
     private func probeDevice(ip: String, port: Int) async {
         let urlHost = formatURLHost(ip)
+        let normIP = PairingManager.normalizeAddress(ip)
         guard let url = URL(string: "http://\(urlHost):\(port)/api/ping") else { return }
         var req = URLRequest(url: url)
         req.timeoutInterval = 0.75
@@ -199,48 +268,61 @@ final class NetworkDiscoveryManager: ObservableObject {
         do {
             let (data, response) = try await session.data(for: req)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                handleProbeFailure(ip: ip, port: port)
+                handleProbeFailure(ip: normIP, port: port)
                 return
             }
 
             if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                let id = (json["id"] as? String) ?? "\(ip):\(port)"
+                let id = (json["id"] as? String) ?? "\(normIP):\(port)"
                 if id == deviceId { return } // Ignore self
 
-                let name = (json["name"] as? String) ?? "Device (\(ip))"
+                let name = (json["name"] as? String) ?? "Device (\(normIP))"
                 let os = (json["os"] as? String) ?? "unknown"
-                let peerPort = (json["port"] as? Int) ?? port
+                let peerPort: Int
+                if let intPort = json["port"] as? Int {
+                    peerPort = intPort
+                } else if let strPort = json["port"] as? String, let parsed = Int(strPort) {
+                    peerPort = parsed
+                } else {
+                    peerPort = port
+                }
 
-                let endpointKey = "\(ip):\(peerPort)"
-                failCounts[endpointKey] = 0
-                failCounts["\(ip):\(port)"] = 0
+                failCounts["\(normIP):\(peerPort)"] = 0
+                failCounts["\(normIP):\(port)"] = 0
 
                 if let existing = peersMap[id],
                    !isLoopbackHost(existing.host),
-                   isLoopbackHost(ip),
+                   isLoopbackHost(normIP),
                    existing.port == peerPort {
                     return
                 }
 
+                // Evict stale UUIDs previously seen at the exact same endpoint
+                let staleIds = peersMap.filter {
+                    $0.key != id && PairingManager.normalizeAddress($0.value.host) == normIP && $0.value.port == peerPort
+                }.map(\.key)
+                for stale in staleIds {
+                    peersMap.removeValue(forKey: stale)
+                }
+
                 let peer = DevicePeer(id: id, name: name, os: os, host: urlHost, port: peerPort)
                 peersMap[id] = peer
-                peers = peersMap.values.sorted {
-                    if $0.name.localizedCaseInsensitiveCompare($1.name) != .orderedSame {
-                        return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-                    }
-                    return $0.port < $1.port
-                }
+                PairingManager.shared.refreshPeerEndpoint(id: id, name: name, host: urlHost, port: peerPort)
+                publishSortedPeers()
             }
         } catch {
-            handleProbeFailure(ip: ip, port: port)
+            handleProbeFailure(ip: normIP, port: port)
         }
     }
 
     private func handleProbeFailure(ip: String, port: Int) {
-        let matching = peersMap.values.filter { $0.host == ip && $0.port == port }
+        let normIP = PairingManager.normalizeAddress(ip)
+        let matching = peersMap.values.filter {
+            PairingManager.normalizeAddress($0.host) == normIP && $0.port == port
+        }
         guard !matching.isEmpty else { return }
 
-        let endpointKey = "\(ip):\(port)"
+        let endpointKey = "\(normIP):\(port)"
         let count = (failCounts[endpointKey] ?? 0) + 1
         failCounts[endpointKey] = count
         if count >= 3 {
@@ -248,12 +330,16 @@ final class NetworkDiscoveryManager: ObservableObject {
                 peersMap.removeValue(forKey: peer.id)
             }
             failCounts.removeValue(forKey: endpointKey)
-            peers = peersMap.values.sorted {
-                if $0.name.localizedCaseInsensitiveCompare($1.name) != .orderedSame {
-                    return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-                }
-                return $0.port < $1.port
+            publishSortedPeers()
+        }
+    }
+
+    private func publishSortedPeers() {
+        peers = peersMap.values.sorted {
+            if $0.name.localizedCaseInsensitiveCompare($1.name) != .orderedSame {
+                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
             }
+            return $0.port < $1.port
         }
     }
 
@@ -270,10 +356,13 @@ final class NetworkDiscoveryManager: ObservableObject {
             guard (flags & IFF_UP) != 0, (flags & IFF_LOOPBACK) == 0 else { continue }
             guard let addr = current.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) else { continue }
 
+            let ifName = String(cString: current.pointee.ifa_name).lowercased()
+            if Self.excludedInterfacePrefixes.contains(where: { ifName.hasPrefix($0) }) { continue }
+
             var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             if getnameinfo(addr, socklen_t(addr.pointee.sa_len), &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST) == 0 {
                 let ip = String(cString: hostname)
-                if !ip.hasPrefix("127.") {
+                if !ip.hasPrefix("127.") && !ip.hasPrefix("169.254.") {
                     ips.append(ip)
                 }
             }
@@ -281,13 +370,18 @@ final class NetworkDiscoveryManager: ObservableObject {
         return ips
     }
 
-    private nonisolated func getSubnetPrefix() -> String? {
+    private nonisolated func getAllSubnetPrefixes() -> [String] {
+        var seen = Set<String>()
+        var prefixes: [String] = []
         for ip in getLocalIPv4Addresses() {
             let parts = ip.split(separator: ".")
             if parts.count == 4 {
-                return "\(parts[0]).\(parts[1]).\(parts[2])"
+                let prefix = "\(parts[0]).\(parts[1]).\(parts[2])"
+                if seen.insert(prefix).inserted {
+                    prefixes.append(prefix)
+                }
             }
         }
-        return nil
+        return prefixes
     }
 }

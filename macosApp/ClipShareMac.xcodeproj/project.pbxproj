@@ -26,6 +26,7 @@
 		2117 /* MacNotchWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2220 /* MacNotchWindowController.swift */; };
 		2118 /* ClipShareUninstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2221 /* ClipShareUninstaller.swift */; };
 		2119 /* PairingManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2222 /* PairingManager.swift */; };
+		2120 /* MacGroupServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2223 /* MacGroupServices.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -51,6 +52,7 @@
 		2220 /* MacNotchWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNotchWindowController.swift; sourceTree = "<group>"; };
 		2221 /* ClipShareUninstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipShareUninstaller.swift; sourceTree = "<group>"; };
 		2222 /* PairingManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../shared/PairingManager.swift; sourceTree = "<group>"; };
+		2223 /* MacGroupServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacGroupServices.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -86,6 +88,7 @@
 				2220 /* MacNotchWindowController.swift */,
 				2221 /* ClipShareUninstaller.swift */,
 				2222 /* PairingManager.swift */,
+				2223 /* MacGroupServices.swift */,
 				2202 /* Info.plist */,
 				2217 /* ClipShareMac.entitlements */,
 				2402 /* Products */,
@@ -170,6 +173,7 @@
 				2117 /* MacNotchWindowController.swift in Sources */,
 				2118 /* ClipShareUninstaller.swift in Sources */,
 				2119 /* PairingManager.swift in Sources */,
+				2120 /* MacGroupServices.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

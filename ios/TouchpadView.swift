@@ -1,7 +1,8 @@
 import SwiftUI
+import UIKit
 
 struct TouchpadView: View {
-    let peer: DevicePeer
+    let target: RemoteSessionTarget
     @Environment(\.dismiss) private var dismiss
 
     @State private var inputClient: RemoteInputClient?
@@ -11,15 +12,19 @@ struct TouchpadView: View {
     @State private var capsOn = false
 
     @State private var lastDragLocation: CGPoint?
+    @State private var lastScrollY: CGFloat?
     @State private var isDragging = false
 
-    private let keyboardRows: [[String]] = [
-        ["Esc", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "⌫"],
-        ["Tab", "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "[", "]", "\\"],
-        ["Caps", "a", "s", "d", "f", "g", "h", "j", "k", "l", ";", "'", "Enter"],
-        ["⇧", "z", "x", "c", "v", "b", "n", "m", ",", ".", "/", "⇧"],
-        ["Ctrl", "Alt", "Win", "Space", "←", "↓", "↑", "→"]
-    ]
+    private var keyboardRows: [[String]] {
+        let superLabel = target.os.lowercased().contains("mac") || target.os.lowercased().contains("darwin") ? "Cmd" : "Win"
+        return [
+            ["Esc", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "⌫"],
+            ["Tab", "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "[", "]", "\\"],
+            ["Caps", "a", "s", "d", "f", "g", "h", "j", "k", "l", ";", "'", "Enter"],
+            ["⇧", "z", "x", "c", "v", "b", "n", "m", ",", ".", "/", "⇧"],
+            ["Ctrl", "Alt", superLabel, "Space", "←", "↓", "↑", "→"]
+        ]
+    }
 
     var body: some View {
         ZStack {
@@ -28,7 +33,7 @@ struct TouchpadView: View {
 
             VStack(spacing: 10) {
                 HStack {
-                    Text("Trackpad & Keyboard • \(peer.name)")
+                    Text("Trackpad & Keyboard • \(target.displayName)")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
                     Spacer()
@@ -58,53 +63,95 @@ struct TouchpadView: View {
             .padding(.vertical, 8)
         }
         .onAppear {
-            inputClient = RemoteInputClient(peerHost: peer.host, peerPort: peer.port)
+            inputClient = RemoteInputClient(
+                peerHost: target.transportPeer.host,
+                peerPort: target.transportPeer.port,
+                peerId: target.transportPeer.id,
+                targetId: target.targetId
+            )
         }
     }
 
     private var trackpadSection: some View {
         VStack(spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color(red: 0x1E / 255, green: 0x29 / 255, blue: 0x3B / 255))
-                Text("⬚ Trackpad\n(Swipe to move • Tap to click • Hold to drag)")
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.45))
-                    .multilineTextAlignment(.center)
-                    .padding()
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(Color(red: 0x1E / 255, green: 0x29 / 255, blue: 0x3B / 255))
+                    Text("⬚ Trackpad\n(Swipe move • 2-finger scroll • Tap click • Hold drag)")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.45))
+                        .multilineTextAlignment(.center)
+                        .padding()
+                    TwoFingerScrollRecognizer { deltaY in
+                        inputClient?.sendScroll(deltaY)
+                    }
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            if let prev = lastDragLocation {
+                                let dx = value.location.x - prev.x
+                                let dy = value.location.y - prev.y
+                                let dist = hypot(dx, dy)
+                                let accel: CGFloat = dist > 40 ? 2.6 : (dist > 20 ? 2.0 : (dist > 8 ? 1.5 : 1.1))
+                                inputClient?.sendMove(dx: Int(dx * accel), dy: Int(dy * accel))
+                            }
+                            lastDragLocation = value.location
+                        }
+                        .onEnded { value in
+                            let moved = hypot(value.translation.width, value.translation.height)
+                            if moved < 5 && !isDragging {
+                                inputClient?.sendClick("left")
+                            }
+                            if isDragging {
+                                inputClient?.sendMouseUp("left")
+                                isDragging = false
+                            }
+                            lastDragLocation = nil
+                        }
+                )
+                .simultaneousGesture(
+                    LongPressGesture(minimumDuration: 0.4)
+                        .onEnded { _ in
+                            isDragging = true
+                            inputClient?.sendMouseDown("left")
+                        }
+                )
+
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color(red: 0x16 / 255, green: 0x20 / 255, blue: 0x33 / 255))
+                    VStack(spacing: 6) {
+                        Image(systemName: "chevron.up")
+                            .font(.caption2)
+                        Text("Scroll")
+                            .font(.system(size: 10, weight: .semibold))
+                        Image(systemName: "chevron.down")
+                            .font(.caption2)
+                    }
+                    .foregroundStyle(.white.opacity(0.6))
+                }
+                .frame(width: 46)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 1)
+                        .onChanged { value in
+                            if let prevY = lastScrollY {
+                                let dy = value.location.y - prevY
+                                let wheelSteps = Int(-dy * 4)
+                                if wheelSteps != 0 {
+                                    inputClient?.sendScroll(wheelSteps)
+                                }
+                            }
+                            lastScrollY = value.location.y
+                        }
+                        .onEnded { _ in
+                            lastScrollY = nil
+                        }
+                )
             }
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        if let prev = lastDragLocation {
-                            let dx = value.location.x - prev.x
-                            let dy = value.location.y - prev.y
-                            let dist = hypot(dx, dy)
-                            let accel: CGFloat = dist > 40 ? 2.6 : (dist > 20 ? 2.0 : (dist > 8 ? 1.5 : 1.1))
-                            inputClient?.sendMove(dx: Int(dx * accel), dy: Int(dy * accel))
-                        }
-                        lastDragLocation = value.location
-                    }
-                    .onEnded { value in
-                        let moved = hypot(value.translation.width, value.translation.height)
-                        if moved < 5 && !isDragging {
-                            inputClient?.sendClick("left")
-                        }
-                        if isDragging {
-                            inputClient?.sendMouseUp("left")
-                            isDragging = false
-                        }
-                        lastDragLocation = nil
-                    }
-            )
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.4)
-                    .onEnded { _ in
-                        isDragging = true
-                        inputClient?.sendMouseDown("left")
-                    }
-            )
 
             HStack(spacing: 6) {
                 mouseButton("Left Click") { inputClient?.sendClick("left") }
@@ -167,7 +214,7 @@ struct TouchpadView: View {
         case "Space": return 3.5
         case "⇧": return 1.6
         case "⌫", "Tab", "Caps", "Enter": return 1.4
-        case "Ctrl", "Alt", "Win": return 1.2
+        case "Ctrl", "Alt", "Win", "Cmd": return 1.2
         default: return 1.0
         }
     }
@@ -198,7 +245,7 @@ struct TouchpadView: View {
         case "Tab": mapped = "{TAB}"
         case "Enter": mapped = "{ENTER}"
         case "Space": mapped = "{SPACE}"
-        case "Win": mapped = "^{ESC}"
+        case "Win", "Cmd": mapped = "^{ESC}"
         case "←": mapped = "{LEFT}"
         case "→": mapped = "{RIGHT}"
         case "↑": mapped = "{UP}"
@@ -235,5 +282,51 @@ struct TouchpadView: View {
         shiftOn = false
         ctrlOn = false
         altOn = false
+    }
+}
+
+private struct TwoFingerScrollRecognizer: UIViewRepresentable {
+    let onScroll: (Int) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onScroll: onScroll)
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
+        pan.minimumNumberOfTouches = 2
+        pan.maximumNumberOfTouches = 2
+        pan.cancelsTouchesInView = false
+        view.addGestureRecognizer(pan)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.onScroll = onScroll
+    }
+
+    final class Coordinator: NSObject {
+        var onScroll: (Int) -> Void
+        private var lastY: CGFloat = 0
+
+        init(onScroll: @escaping (Int) -> Void) {
+            self.onScroll = onScroll
+        }
+
+        @objc func handlePan(_ recognizer: UIPanGestureRecognizer) {
+            let y = recognizer.translation(in: recognizer.view).y
+            if recognizer.state == .began {
+                lastY = y
+                return
+            }
+            let dy = y - lastY
+            lastY = y
+            let delta = Int(-dy * 4)
+            if delta != 0 {
+                onScroll(delta)
+            }
+        }
     }
 }

@@ -151,12 +151,38 @@
 
   async function buildState() {
     const el = pickPrimaryMedia();
+    const isBrave = await checkIsBrave();
+    const ms = navigator.mediaSession;
+    const msMeta = ms && ms.metadata;
     if (!el) {
+      if (ms && msMeta && msMeta.title) {
+        const playing = ms.playbackState === "playing";
+        const art = Array.isArray(msMeta.artwork) && msMeta.artwork.length > 0 ? (msMeta.artwork[msMeta.artwork.length - 1].src || "") : "";
+        return {
+          hasMedia: true,
+          playing,
+          buffering: false,
+          status: playing ? "Playing" : "Paused",
+          title: cleanTitle(msMeta.title),
+          artist: (msMeta.artist || "").trim() || inferSiteName(),
+          siteName: inferSiteName(),
+          isBrave,
+          artworkUrl: art,
+          currentTime: 0,
+          duration: 0,
+          playbackRate: 1,
+          volume: 1.0,
+          muted: false,
+          canSeek: false,
+          canControlVolume: true,
+          canNextPrev: true,
+          tabUrl: location.href,
+          isTopFrame: window.top === window,
+          updatedAtMs: Date.now()
+        };
+      }
       return { hasMedia: false };
     }
-
-    const isBrave = await checkIsBrave();
-    const msMeta = navigator.mediaSession && navigator.mediaSession.metadata;
     const rawTitle = (msMeta && msMeta.title)
       || document.querySelector("h1.ytd-watch-metadata yt-formatted-string, #title h1 yt-formatted-string")?.textContent
       || document.title;

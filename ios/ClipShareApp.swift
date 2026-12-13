@@ -8,11 +8,14 @@ struct ClipShareApp: App {
     var body: some Scene {
         WindowGroup {
             MainView(vm: vm)
+                .onOpenURL { url in
+                    vm.handleDeepLink(url)
+                }
         }
         .onChange(of: scenePhase) { phase in
             switch phase {
-            case .active: vm.startServices()
-            case .background: vm.stopServices()
+            case .active: vm.handleAppDidBecomeActive()
+            case .background: vm.handleAppDidEnterBackground()
             case .inactive: break
             @unknown default: break
             }

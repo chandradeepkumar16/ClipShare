@@ -18,4 +18,11 @@ class TrustStore(context: Context) {
     fun setTrusted(deviceName: String, trusted: Boolean) {
         prefs.edit().putBoolean("trust_${deviceName.trim()}", trusted).apply()
     }
+
+    fun isDynamicNotchEnabled(): Boolean =
+        prefs.getBoolean("dynamic_notch_enabled", true)
+
+    fun setDynamicNotchEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("dynamic_notch_enabled", enabled).apply()
+    }
 }

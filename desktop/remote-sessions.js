@@ -48,6 +48,9 @@ class RemoteSessions {
       this.pending.delete(peerId);
       this.denied.set(peerId, this.now() + this.deniedMs);
     } else {
+      const until = this.now() + this.deniedMs;
+      for (const id of this.active.keys()) this.denied.set(id, until);
+      for (const id of this.pending.keys()) this.denied.set(id, until);
       this.active.clear();
       this.pending.clear();
     }

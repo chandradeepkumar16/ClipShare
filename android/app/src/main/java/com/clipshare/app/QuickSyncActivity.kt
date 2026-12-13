@@ -49,12 +49,20 @@ class QuickSyncActivity : Activity() {
                         service.discoveryManager.deviceName
                     , onComplete = {})
                 }
-                service.showNotchEvent("Clipboard sent", "Synced to ${peers.size} device(s)")
+                val preview = text.trim().replace('\n', ' ').take(40)
+                val targetCount = maxOf(peers.size, service.groupMembers.value.count { it.id != service.discoveryManager.deviceId && it.online })
+                service.showNotchEvent(
+                    "Clipboard sent",
+                    if (preview.isNotBlank()) "$preview · $targetCount device(s)" else "Synced to $targetCount device(s)",
+                    3500L,
+                    badge = "SENT"
+                )
             } else if (uri != null) {
                 peers.forEach { peer ->
                     service.syncEngine.sendFileToPeer(uri, peer, onComplete = { _, _ -> })
                 }
-                service.showNotchEvent("Image sent", "Sent to ${peers.size} device(s)")
+                val targetCount = maxOf(peers.size, service.groupMembers.value.count { it.id != service.discoveryManager.deviceId && it.online })
+                service.showNotchEvent("Image sent", "Sent to $targetCount device(s)", 3500L, badge = "SENT")
             }
         } else {
             ClipSyncService.publishNotchEvent(this, "Clipboard is empty", "Copy text or an image first")

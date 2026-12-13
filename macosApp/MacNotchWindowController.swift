@@ -130,9 +130,10 @@ final class MacNotchWindowController: NSObject {
         vm.isNotchHovered = false
         vm.isNotchHiddenByFullScreen = false
         showPanel(initialState: .expanded)
-        hideDashboardWindows()
+        let exitedFullScreen = hideDashboardWindows()
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { [weak self] in
+        let collapseDelay: TimeInterval = exitedFullScreen ? 3.5 : 2.6
+        DispatchQueue.main.asyncAfter(deadline: .now() + collapseDelay) { [weak self] in
             guard let self, let vm = self.viewModel else { return }
             if !vm.isNotchHovered && !vm.notchDragTargeted && vm.pendingScreenshots.isEmpty && !vm.isNotchPinnedOpen {
                 self.collapseToRestingState()
@@ -195,6 +196,20 @@ final class MacNotchWindowController: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
+    func wakeNotchIfNeeded() {
+        guard let vm = viewModel else { return }
+        tuckRestoreWork?.cancel()
+        tuckRestoreWork = nil
+        if vm.isNotchTucked {
+            vm.isNotchTucked = false
+        }
+        panel?.alphaValue = 1.0
+        if (vm.alwaysShowNotch || vm.isNotchMode) && !vm.isNotchHiddenByFullScreen && panel?.isVisible == false {
+            panel?.orderFrontRegardless()
+            isVisible = true
+        }
+    }
+
     func expandInteractive(tab: NotchTab? = nil, pin: Bool = false) {
         guard let vm = viewModel else { return }
         tuckRestoreWork?.cancel()
@@ -231,7 +246,12 @@ final class MacNotchWindowController: NSObject {
         guard !vm.notchDragTargeted, vm.pendingScreenshots.isEmpty else { return }
         vm.isNotchPinnedOpen = false
 
-        let nextState: NotchPresentationState = (vm.notchActivity != nil || !vm.activeTransfers.isEmpty) ? .peek : .collapsed
+        let hasUrgentPeek = vm.notchActivity != nil
+            || !vm.activeTransfers.isEmpty
+            || (vm.activeCallBanner?.ended == false)
+            || !vm.remoteSessionSnapshot.pending.isEmpty
+            || vm.hasInteractivePairingPrompt
+        let nextState: NotchPresentationState = hasUrgentPeek ? .peek : .collapsed
         withAnimation(.spring(response: 0.34, dampingFraction: 0.86, blendDuration: 0.08)) {
             vm.notchPresentation = nextState
         }
@@ -264,12 +284,21 @@ final class MacNotchWindowController: NSObject {
             }
         }
         hoverExpandWork = work
-        let delay: TimeInterval = (vm.notchPresentation == .peek) ? 0.03 : 0.09
+        let delay: TimeInterval
+        if vm.notchPresentation == .peek && vm.activeCallBanner != nil {
+            // Keep Answer / Mute / Decline / End pills stationary under the cursor during active call peeks.
+            delay = 0.45
+        } else {
+            delay = (vm.notchPresentation == .peek) ? 0.03 : 0.04
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     func handleMouseMoved() {
         guard let vm = viewModel else { return }
+        if vm.isNotchHovered && vm.notchPresentation == .expanded {
+            return
+        }
         if isPointerInsideInteractiveZone(cushion: 4) {
             hoverCollapseWork?.cancel()
             if !vm.isNotchHovered {
@@ -492,7 +521,7 @@ final class MacNotchWindowController: NSObject {
         containerView?.cachedInteractiveSize = CGSize(width: layout.width, height: layout.height)
         let frame = panelFrame(for: state, layout: layout, metrics: metrics)
         if panel.frame != frame {
-            panel.setFrame(frame, display: true)
+            panel.setFrame(frame, display: false)
         }
         containerView?.updateTrackingAreas()
     }
@@ -506,7 +535,7 @@ final class MacNotchWindowController: NSObject {
         if targetFrame.width > curFrame.width + 0.5 || targetFrame.height > curFrame.height + 0.5 {
             // Grow immediately so SwiftUI spring overshoot is never clipped
             shrinkPanelFrameWork?.cancel()
-            panel.setFrame(targetFrame, display: true)
+            panel.setFrame(targetFrame, display: false)
             containerView?.updateTrackingAreas()
         } else if abs(targetFrame.width - curFrame.width) > 0.5
                     || abs(targetFrame.height - curFrame.height) > 0.5
@@ -527,13 +556,13 @@ final class MacNotchWindowController: NSObject {
                 self.containerView?.cachedInteractiveSize = CGSize(width: vm.notchLayout.width, height: vm.notchLayout.height)
                 let latestFrame = self.panelFrame(for: state, layout: vm.notchLayout, metrics: vm.notchMetrics)
                 if let panel = self.panel, panel.frame != latestFrame {
-                    panel.setFrame(latestFrame, display: true)
+                    panel.setFrame(latestFrame, display: false)
                 }
                 self.containerView?.updateTrackingAreas()
             }
         }
         shrinkPanelFrameWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.38, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: work)
     }
 
     private func bindViewModel(_ vm: ClipShareMacViewModel) {
@@ -622,6 +651,33 @@ final class MacNotchWindowController: NSObject {
                 }
             }
             .store(in: &cancellables)
+
+        Publishers.CombineLatest3(
+            vm.$activeCallBanner,
+            vm.$remoteSessionSnapshot,
+            vm.$pairingState
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] call, remote, _ in
+            guard let self, let vm = self.viewModel else { return }
+            vm.recomputeNotchLayout()
+            let hasLiveCall = (call != nil && call?.ended == false)
+            if hasLiveCall && vm.isNotchTucked {
+                self.wakeNotchIfNeeded()
+            }
+            let needsAttention = hasLiveCall || !remote.pending.isEmpty || vm.hasInteractivePairingPrompt
+            if needsAttention && (vm.alwaysShowNotch || vm.isNotchMode) && vm.notchPresentation == .collapsed && !vm.isNotchHiddenByFullScreen {
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                    vm.notchPresentation = .peek
+                }
+                self.syncPanelFrame(for: .peek, layout: vm.notchLayout, metrics: vm.notchMetrics)
+            } else if !needsAttention && (call == nil || call?.ended == true) && vm.notchPresentation == .peek && !vm.isNotchHovered && !vm.isNotchPinnedOpen && vm.activeTransfers.isEmpty && vm.notchActivity == nil && vm.pendingScreenshots.isEmpty {
+                if call == nil {
+                    self.collapseToRestingState()
+                }
+            }
+        }
+        .store(in: &cancellables)
     }
 
     private func observeSystemEvents() {
@@ -712,7 +768,7 @@ final class MacNotchWindowController: NSObject {
             }
         }
         contextDebounceWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: work)
     }
 
     private func findMainDashboardWindow() -> NSWindow? {
@@ -723,13 +779,58 @@ final class MacNotchWindowController: NSObject {
         }
     }
 
-    private func hideDashboardWindows() {
+    @discardableResult
+    private func hideDashboardWindows() -> Bool {
+        var exitedFullScreen = false
         for win in NSApp.windows {
             if !(win is ClipShareNotchPanel) && !String(describing: type(of: win)).contains("StatusBar") {
                 if win.title == "ClipShare" || win.identifier?.rawValue.contains("main") == true {
-                    win.orderOut(nil)
+                    if win.styleMask.contains(.fullScreen) {
+                        exitedFullScreen = true
+                        dismissFullScreenDashboardWindow(win)
+                    } else {
+                        win.orderOut(nil)
+                    }
                 }
             }
+        }
+        return exitedFullScreen
+    }
+
+    private func dismissFullScreenDashboardWindow(_ win: NSWindow) {
+        var completed = false
+        var observer: NSObjectProtocol?
+
+        let finishHide: () -> Void = { [weak self, weak win] in
+            guard !completed else { return }
+            completed = true
+            if let obs = observer {
+                NotificationCenter.default.removeObserver(obs)
+                observer = nil
+            }
+            if let win, !win.styleMask.contains(.fullScreen) {
+                win.orderOut(nil)
+            }
+            self?.refreshFullScreenContext()
+            if let vm = self?.viewModel, vm.isNotchMode {
+                self?.panel?.orderFrontRegardless()
+                self?.isVisible = true
+            }
+        }
+
+        observer = NotificationCenter.default.addObserver(
+            forName: NSWindow.didExitFullScreenNotification,
+            object: win,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                finishHide()
+            }
+        }
+
+        win.toggleFullScreen(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.25) {
+            finishHide()
         }
     }
 }
@@ -757,11 +858,10 @@ final class NotchHostContainerView: NSView {
         let stepped: Bool
         if Thread.isMainThread, let vm = MainActor.assumeIsolated({ viewModel }) {
             let layout = MainActor.assumeIsolated { vm.notchLayout }
-            let pres = MainActor.assumeIsolated { vm.notchPresentation }
             size = CGSize(width: layout.width, height: layout.height)
-            neckW = layout.neckWidth
+            neckW = layout.width
             neckH = layout.neckHeight
-            stepped = pres != .collapsed && layout.width > layout.neckWidth + 18 && layout.height > layout.neckHeight + 22
+            stepped = false
         } else {
             size = cachedInteractiveSize
             neckW = size.width
@@ -810,19 +910,19 @@ final class NotchHostContainerView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        Task { @MainActor in
+        MainActor.assumeIsolated {
             controller?.handleMouseEntered()
         }
     }
 
     override func mouseMoved(with event: NSEvent) {
-        Task { @MainActor in
+        MainActor.assumeIsolated {
             controller?.handleMouseMoved()
         }
     }
 
     override func mouseExited(with event: NSEvent) {
-        Task { @MainActor in
+        MainActor.assumeIsolated {
             controller?.handleMouseExited()
         }
     }

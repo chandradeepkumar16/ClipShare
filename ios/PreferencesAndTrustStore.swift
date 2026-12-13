@@ -8,9 +8,36 @@ final class ClipSharePreferences {
     private enum Keys {
         static let deviceId = "clipshare_device_id"
         static let manualPeers = "clipshare_manual_peers"
+        static let autoSyncScreenshots = "clipshare_auto_sync_screenshots"
+        static let mirroredNotificationsEnabled = "clipshare_mirrored_notifications_enabled"
+        static let dynamicIslandEnabled = "clipshare_dynamic_island_enabled"
     }
 
     private init() {}
+
+    var autoSyncScreenshots: Bool {
+        get {
+            if defaults.object(forKey: Keys.autoSyncScreenshots) == nil { return true }
+            return defaults.bool(forKey: Keys.autoSyncScreenshots)
+        }
+        set { defaults.set(newValue, forKey: Keys.autoSyncScreenshots) }
+    }
+
+    var mirroredNotificationsEnabled: Bool {
+        get {
+            if defaults.object(forKey: Keys.mirroredNotificationsEnabled) == nil { return true }
+            return defaults.bool(forKey: Keys.mirroredNotificationsEnabled)
+        }
+        set { defaults.set(newValue, forKey: Keys.mirroredNotificationsEnabled) }
+    }
+
+    var dynamicIslandEnabled: Bool {
+        get {
+            if defaults.object(forKey: Keys.dynamicIslandEnabled) == nil { return true }
+            return defaults.bool(forKey: Keys.dynamicIslandEnabled)
+        }
+        set { defaults.set(newValue, forKey: Keys.dynamicIslandEnabled) }
+    }
 
     var deviceId: String {
         if let existing = defaults.string(forKey: Keys.deviceId), !existing.isEmpty {
