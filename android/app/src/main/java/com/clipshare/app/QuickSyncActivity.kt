@@ -22,7 +22,7 @@ class QuickSyncActivity : Activity() {
         val service = ClipSyncService.instance
 
         if (service == null) {
-            ClipSyncService.publishNotchEvent(this, "ClipShare is starting", "Please try syncing again")
+            ClipSyncService.publishNotchEvent(this, "NearBind is starting", "Please try syncing again")
             startActivity(Intent(this, MainActivity::class.java))
             return
         }

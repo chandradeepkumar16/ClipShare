@@ -392,7 +392,7 @@ class ClipShareNotificationListener : NotificationListenerService() {
                     if (Build.VERSION.SDK_INT >= 34 && process.importance != android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) {
                         if (!Settings.canDrawOverlays(this@ClipShareNotificationListener)) return@withContext false
                         val view = android.widget.TextView(this@ClipShareNotificationListener).apply {
-                            text = "ClipShare · Answering call…"
+                            text = "NearBind · Answering call…"
                             textSize = 16f
                             setTextColor(android.graphics.Color.WHITE)
                             setBackgroundColor(android.graphics.Color.rgb(24, 26, 32))

@@ -51,6 +51,8 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MusicNote
@@ -74,6 +76,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -770,6 +773,9 @@ fun ModernClipScreen(
     var selectedPeerForFile by remember { mutableStateOf<DevicePeer?>(null) }
     var selectedMemberForFile by remember { mutableStateOf<GroupDeviceInfo?>(null) }
     var selectedDesktopId by remember { mutableStateOf<String?>(null) }
+    var showScreenControls by remember { mutableStateOf(false) }
+    var showPreferences by remember { mutableStateOf(false) }
+    var showGroupControls by remember { mutableStateOf(false) }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents()
@@ -880,15 +886,6 @@ fun ModernClipScreen(
                         onlineCount = totalOnlineCount
                     )
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { onOpenMirror(effectiveDesktop?.id) }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.Computer, contentDescription = "Mirror", tint = Color(0xFF0A84FF), modifier = Modifier.size(20.dp))
-                    }
-                    IconButton(onClick = { onOpenTouchpad(effectiveDesktop?.id) }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.TouchApp, contentDescription = "Trackpad", tint = Color(0xFF86868B), modifier = Modifier.size(19.dp))
-                    }
-                    IconButton(onClick = { showIpDialog = true }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.Add, contentDescription = "Add IP", tint = Color(0xFF86868B), modifier = Modifier.size(20.dp))
-                    }
                 }
             }
         },
@@ -1106,34 +1103,18 @@ fun ModernClipScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            Column(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFF14141C)).border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(18.dp)).padding(14.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Live Dynamic Notch", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        Text("Show clipboard, files, calls & alerts in top capsule like iOS Dynamic Island",
-                            color = Color(0xFF9699A3), fontSize = 11.sp)
-                    }
-                    Switch(checked = dynamicNotchEnabled, onCheckedChange = onToggleDynamicNotch)
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Notification sync", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        Text(if (!notificationSyncEnabled) "Off · choose what to share" else if (notificationAccessGranted) "On · private notifications are filtered" else "Setup required · grant notification access",
-                            color = Color(0xFF9699A3), fontSize = 11.sp)
-                    }
-                    TextButton(onClick = onOpenNotificationSettings) {
-                        Text(if (notificationSyncEnabled && notificationAccessGranted) "Manage" else "Set up", color = Color(0xFF0A84FF))
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
+            HomeSectionHeader(
+                title = "Screens & input",
+                subtitle = if (effectiveDesktop == null) "Connect a computer to mirror or control it" else "${effectiveDesktop.name} · mirroring and trackpad",
+                icon = Icons.Default.Computer,
+                expanded = showScreenControls,
+                onClick = { showScreenControls = !showScreenControls }
+            )
+            AnimatedVisibility(visible = showScreenControls) {
+                Column {
+                    Spacer(Modifier.height(8.dp))
 
             Column(
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
@@ -1158,8 +1139,7 @@ fun ModernClipScreen(
                                     onSelectMediaDesktop(option.id)
                                 },
                                 label = {
-                                    Text("${option.name} (${if (option.os.contains("mac", true) || option.os.contains("darwin", true)) "Mac" else "PC"})",
-                                        fontSize = 11.5.sp, maxLines = 1)
+                                    Text(option.name, fontSize = 11.5.sp, maxLines = 1)
                                 }
                             )
                         }
@@ -1193,8 +1173,64 @@ fun ModernClipScreen(
                 if (desktopOptions.isEmpty()) Text("Connect a trusted Windows PC or Mac to mirror screens.",
                     color = Color(0xFF86868B), fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
             }
+                }
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
+
+            HomeSectionHeader(
+                title = "Notch & notifications",
+                subtitle = if (notificationSyncEnabled && notificationAccessGranted) "Notch and notification sync controls" else "Customize alerts and the top capsule",
+                icon = Icons.Default.Notifications,
+                expanded = showPreferences,
+                onClick = { showPreferences = !showPreferences }
+            )
+            AnimatedVisibility(visible = showPreferences) {
+                Column {
+                    Spacer(Modifier.height(8.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xFF14141C)).border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(18.dp)).padding(14.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Live Dynamic Notch", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Text("Show clipboard, files, calls & alerts in the top capsule",
+                                    color = Color(0xFF9699A3), fontSize = 11.sp)
+                            }
+                            Switch(checked = dynamicNotchEnabled, onCheckedChange = onToggleDynamicNotch)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Notification sync", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Text(if (!notificationSyncEnabled) "Off · choose what to share" else if (notificationAccessGranted) "On · private notifications are filtered" else "Setup required · grant notification access",
+                                    color = Color(0xFF9699A3), fontSize = 11.sp)
+                            }
+                            TextButton(onClick = onOpenNotificationSettings) {
+                                Text(if (notificationSyncEnabled && notificationAccessGranted) "Manage" else "Set up", color = Color(0xFF0A84FF))
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            HomeSectionHeader(
+                title = "Private group",
+                subtitle = when (pairing.role) {
+                    "admin" -> "This device is the admin"
+                    "member" -> "Connected to admin"
+                    else -> "Set up a private group"
+                },
+                icon = Icons.Default.Devices,
+                expanded = showGroupControls,
+                onClick = { showGroupControls = !showGroupControls }
+            )
+            AnimatedVisibility(visible = showGroupControls || pairing.incoming != null || pairing.outgoing.isNotEmpty()) {
+                Column {
+                    Spacer(Modifier.height(8.dp))
 
             Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
                 .background(Color(0xFF14141C)).padding(12.dp)) {
@@ -1224,6 +1260,8 @@ fun ModernClipScreen(
                             Text("Codes match · connect")
                         }
                     }
+                }
+            }
                 }
             }
 
@@ -1431,6 +1469,39 @@ fun ModernClipScreen(
             }
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+}
+
+@Composable
+private fun HomeSectionHeader(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    expanded: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF141823))
+            .border(1.dp, Color(0x2AFFFFFF), RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = Color(0xFF75B5FF), modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text(subtitle, color = Color(0xFF9699A3), fontSize = 11.sp, maxLines = 1)
+        }
+        Icon(
+            if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+            contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+            tint = Color(0xFF9699A3),
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 

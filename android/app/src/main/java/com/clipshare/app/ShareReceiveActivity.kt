@@ -64,7 +64,7 @@ class ShareReceiveActivity : ComponentActivity() {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF0A84FF), background = Color(0xFF07080D), surface = Color(0xFF15161D))) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 20.dp, vertical = 16.dp)) {
-                        Text("Share with ClipShare", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text("Share with NearBind", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
                         Text(if (current.uris.isEmpty()) "Text ready to send" else "${current.uris.size} file(s) ready to send", color = Color.LightGray)
                         Spacer(Modifier.height(12.dp))
@@ -176,7 +176,7 @@ class ShareReceiveActivity : ComponentActivity() {
     }
 
     private fun send(shared: Payload, selected: Recipient?) {
-        val s = service ?: run { status.value = "ClipShare is connecting. Try again."; return }
+        val s = service ?: run { status.value = "NearBind is connecting. Try again."; return }
         if (shared.uris.isEmpty() && shared.text.isBlank()) { status.value = "Nothing to share"; return }
         if (sending.value) return
         val state = PairingManager.state.value

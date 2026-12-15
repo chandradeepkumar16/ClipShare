@@ -216,7 +216,7 @@ class ScreenMirrorActivity : Activity() {
         notchLayout.addView(dot, LinearLayout.LayoutParams(dp(8f), dp(8f)).apply { setMargins(0, 0, dp(8f), 0) })
 
         val notchText = TextView(this).apply {
-            text = "ClipShare • ${peerName.ifBlank { "Live PC Mirror" }}"
+            text = "NearBind • ${peerName.ifBlank { "Live PC Mirror" }}"
             setTextColor(0xFFFFFFFF.toInt())
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD

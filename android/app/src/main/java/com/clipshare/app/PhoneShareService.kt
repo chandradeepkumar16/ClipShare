@@ -132,7 +132,7 @@ class PhoneShareService : Service() {
                     sending.set(false)
                 } finally { image.close() }
             }, Handler(captureThread!!.looper))
-            display = projection!!.createVirtualDisplay("ClipShare phone screen", width, height, metrics.densityDpi,
+            display = projection!!.createVirtualDisplay("NearBind phone screen", width, height, metrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, Handler(captureThread!!.looper))
             active.value = true
         } catch (error: Exception) {
