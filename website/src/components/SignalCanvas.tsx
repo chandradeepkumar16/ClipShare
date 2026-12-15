@@ -27,15 +27,15 @@ export function SignalCanvas() {
       <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <motion.div initial={{ opacity: 0, y: 25 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ duration: .7 }} className="max-w-2xl">
           <span className="signal-kicker"><span className="signal-kicker-dot" /> THE LOCAL CONSTELLATION</span>
-          <h2 className="mt-5 text-4xl font-bold tracking-tight text-ink sm:text-5xl">Four operating systems.<br /><span className="signal-gradient-text">One shared orbit.</span></h2>
+          <h2 className="mt-5 text-[clamp(2rem,8vw,3rem)] font-bold tracking-tight leading-[1.08] text-ink sm:text-5xl">Four operating systems.<br /><span className="signal-gradient-text">One shared orbit.</span></h2>
           <p className="mt-5 max-w-xl text-base leading-relaxed text-mutedInk">Select a device to trace its path through your private Wi-Fi network. NearBind is built for Windows, macOS, Android, and iOS from the first release.</p>
         </motion.div>
 
         <div className="mt-7 grid items-stretch gap-5 sm:mt-9 sm:gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(300px,.75fr)]">
-          <div className="signal-panel relative h-full overflow-hidden rounded-[32px] p-5 sm:p-7 lg:sticky lg:top-24">
+          <div className="signal-panel relative h-full min-w-0 overflow-hidden rounded-[24px] p-4 sm:rounded-[32px] sm:p-7 lg:sticky lg:top-24">
             <div className="signal-panel-glow pointer-events-none" aria-hidden="true" />
             <div className="relative flex flex-wrap items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-[.12em] text-mutedInk sm:text-[11px] sm:tracking-[.2em]"><span>Local network / 52520</span><span className="flex items-center gap-2"><span className="signal-live-dot" /> Interactive preview</span></div>
-            <div className="relative mx-auto mt-14 flex h-full max-w-xl flex-col items-center justify-center sm:mt-10">
+            <div className="relative mx-auto mt-14 flex min-h-[390px] w-full max-w-xl flex-col items-center justify-center sm:mt-10 sm:min-h-[470px]">
               <div className="relative flex h-28 w-28 items-center justify-center rounded-full border border-cyanAccent/30 bg-cyanAccent/10 shadow-[0_0_70px_rgba(53,214,232,.22)]">
                 <div className="signal-orbit absolute inset-[-34px] rounded-full border border-dashed border-cyanAccent/20" aria-hidden="true" />
                 <div className="signal-orbit signal-orbit-reverse absolute inset-[-62px] rounded-full border border-cyanAccent/10" aria-hidden="true" />

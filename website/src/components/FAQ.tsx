@@ -33,7 +33,7 @@ export const FAQ: React.FC = () => {
                   type="button"
                   aria-expanded={isOpen}
                   onClick={() => setOpenIndex(isOpen ? null : idx)}
-                  className="flex w-full items-center justify-between gap-4 px-6 py-4 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-electric"
+                  className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-4 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-electric sm:px-6"
                 >
                   <span className="text-sm sm:text-base font-semibold text-ink">
                     {item.question}

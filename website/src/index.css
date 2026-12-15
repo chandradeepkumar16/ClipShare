@@ -40,6 +40,7 @@
     color: var(--text-primary);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     overflow-x: hidden;
+    scroll-padding-top: 5rem;
   }
 
   body {
@@ -47,6 +48,7 @@
     color: var(--text-primary);
     transition: background-color 280ms ease, color 280ms ease;
     overflow-x: hidden;
+    min-width: 320px;
   }
 
   html { scroll-behavior: smooth; }
@@ -95,6 +97,27 @@
     linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
     linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
   background-size: 64px 64px;
+}
+
+/* Shared layout safeguards for narrow phones, landscape devices and tablets. */
+@media (max-width: 639px) {
+  section[id] { scroll-margin-top: 4.5rem; }
+  section:not(#home) { scroll-margin-top: 4.5rem; }
+  .signal-section { padding-top: 2.75rem; padding-bottom: 2.75rem; }
+  .signal-phase { min-width: 0; }
+  .signal-phase h3 { min-width: 0; font-size: 1rem; }
+  .signal-phase p { overflow-wrap: anywhere; }
+  .nearbind-waiting-clock { width: 58px; height: 58px; }
+  .nearbind-clock-hour { height: 16px; }
+  .nearbind-clock-minute { height: 22px; }
+}
+
+@media (max-width: 380px) {
+  .hero-device-gallery { grid-template-columns: repeat(4, minmax(84%, 1fr)); }
+}
+
+@media (hover: none) {
+  .signal-phase:hover { transform: none; }
 }
 
 .surface-glass {

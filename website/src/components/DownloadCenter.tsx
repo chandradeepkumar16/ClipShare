@@ -70,7 +70,7 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
               >
                 <div>
                   {/* Card Header */}
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3.5">
                       <div
                         className={`flex h-12 w-12 items-center justify-center rounded-2xl ${
@@ -100,7 +100,7 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
                       </div>
                     </div>
 
-                    <div className="flex flex-col items-end gap-1.5">
+                    <div className="flex max-w-full flex-col items-start gap-1.5 sm:items-end">
                       <span
                         className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
                           release.availability === 'available'
@@ -143,7 +143,7 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
                       <dt className="text-mutedInk">Release Date</dt>
                       <dd className="mt-1 font-medium text-ink">{release.releaseDate}</dd>
                     </div>
-                    <div className="col-span-2 sm:col-span-4 border-t border-hairline pt-2.5 flex items-center justify-between gap-2">
+                    <div className="col-span-2 sm:col-span-4 border-t border-hairline pt-2.5 flex flex-wrap items-center justify-between gap-2">
                       <dt className="text-mutedInk">Minimum OS</dt>
                       <dd className="font-medium text-ink text-right">{release.minOsVersion}</dd>
                     </div>
@@ -177,7 +177,7 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
 
                 {/* Primary & Secondary Actions */}
                 <div className="mt-6 pt-5 border-t border-hairline">
-                  <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex flex-col items-stretch gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
                     <button
                       type="button"
                       onClick={() =>

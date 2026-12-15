@@ -163,7 +163,7 @@ export const Hero: React.FC = () => {
             </svg>
 
             <p className="mb-4 text-center text-xs font-medium text-mutedInk lg:hidden">Swipe to explore all four devices <span aria-hidden="true">→</span></p>
-            <div className="hero-device-gallery relative grid grid-cols-[repeat(4,82%)] items-center gap-4 overflow-x-auto pb-5 snap-x snap-mandatory sm:grid-cols-[repeat(4,56%)] lg:grid-cols-12 lg:items-end lg:gap-4 lg:overflow-visible lg:pb-0">
+            <div className="hero-device-gallery relative grid grid-cols-[repeat(4,minmax(78%,1fr))] items-center gap-3 overflow-x-auto px-1 pb-5 snap-x snap-mandatory sm:grid-cols-[repeat(4,minmax(52%,1fr))] sm:gap-4 lg:grid-cols-12 lg:items-end lg:gap-4 lg:overflow-visible lg:px-0 lg:pb-0">
               {/* Android */}
               <motion.div
                 whileHover={{ y: -8, scale: 1.02 }}
@@ -185,7 +185,7 @@ export const Hero: React.FC = () => {
               <motion.div
                 whileHover={{ y: -6, scale: 1.015 }}
                 transition={{ type: 'spring', stiffness: 300, damping: 25 }}
-                className="order-1 w-full snap-center lg:order-2 lg:col-span-5 z-30"
+                className="order-1 mx-auto w-full max-w-[640px] snap-center lg:order-2 lg:col-span-5 lg:max-w-none z-30"
               >
                 <div className="mb-2 flex items-center justify-center gap-2 text-xs font-semibold text-ink">
                   <Sparkles className="h-3.5 w-3.5 text-electric dark:text-cyanAccent" />
