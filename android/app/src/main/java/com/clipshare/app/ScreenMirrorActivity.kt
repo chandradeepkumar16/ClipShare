@@ -36,6 +36,9 @@ import java.net.URL
 
 class ScreenMirrorActivity : Activity() {
 
+    private var peerId: String = ""
+    private var targetId: String = ""
+    private var peerName: String = ""
     private var peerHost: String = ""
     private var peerPort: Int = 52520
 
@@ -76,9 +79,12 @@ class ScreenMirrorActivity : Activity() {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        peerId = intent.getStringExtra("peerId") ?: ""
+        targetId = intent.getStringExtra("targetId") ?: ""
+        peerName = intent.getStringExtra("peerName") ?: "Desktop Mirror"
         peerHost = intent.getStringExtra("peerHost") ?: ""
         peerPort = intent.getIntExtra("peerPort", 52520)
-        initUdp()
+        if (targetId.isEmpty()) initUdp()
 
         val mainContainer = FrameLayout(this)
         mainContainer.setBackgroundColor(0xFF0F172A.toInt())
@@ -133,7 +139,7 @@ class ScreenMirrorActivity : Activity() {
         trackpadBox.addView(trackTouch, FrameLayout.LayoutParams(-1, -1))
 
         val trackLbl = TextView(this).apply {
-            text = "⬚ MacBook Trackpad\n(Swipe to move • Tap click • Hold to drag)"
+            text = "⬚ Desktop Trackpad\n(Swipe to move • Tap click • Hold to drag)"
             setTextColor(0x88FFFFFF.toInt())
             textSize = 10f
             gravity = Gravity.CENTER
@@ -210,7 +216,7 @@ class ScreenMirrorActivity : Activity() {
         notchLayout.addView(dot, LinearLayout.LayoutParams(dp(8f), dp(8f)).apply { setMargins(0, 0, dp(8f), 0) })
 
         val notchText = TextView(this).apply {
-            text = "ClipShare Dual Screen • Live PC Mirror"
+            text = "ClipShare • ${peerName.ifBlank { "Live PC Mirror" }}"
             setTextColor(0xFFFFFFFF.toInt())
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
@@ -314,14 +320,23 @@ class ScreenMirrorActivity : Activity() {
         return true
     }
 
+    private fun signHttpHeaders(method: String, path: String): Map<String, String>? {
+        return if (peerId.isNotEmpty() && PairingManager.isTrusted(peerId)) {
+            PairingManager.sign(peerId, method, path)
+        } else {
+            PairingManager.signHost(peerHost, method, path)
+        }
+    }
+
     private fun startScreenStream() {
         screenStreamJob?.cancel()
         screenStreamJob = CoroutineScope(Dispatchers.IO).launch {
             while (isActive) {
                 try {
-                    val url = URL("http://$peerHost:$peerPort/api/screen-frame")
+                    val url = URL("http://${PairingManager.formatUrlHost(peerHost)}:$peerPort/api/screen-frame")
                     val conn = url.openConnection() as HttpURLConnection
-                    PairingManager.signHost(peerHost, "GET", "/api/screen-frame")?.forEach { (key, value) -> conn.setRequestProperty(key, value) }
+                    signHttpHeaders("GET", "/api/screen-frame")?.forEach { (key, value) -> conn.setRequestProperty(key, value) }
+                    if (targetId.isNotEmpty()) conn.setRequestProperty("X-ClipShare-Target-Id", targetId)
                     conn.connectTimeout = 1500
                     conn.readTimeout = 1500
                     if (conn.responseCode == 200) {
@@ -432,76 +447,74 @@ class ScreenMirrorActivity : Activity() {
         v?.let { (it.background as? GradientDrawable)?.setColor(if (on) 0xFF3B82F6.toInt() else 0xFF334155.toInt()); it.invalidate() }
     }
 
+    private fun postHttpInput(jsonPayload: String) {
+        if (peerHost.isEmpty()) return
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val url = URL("http://${PairingManager.formatUrlHost(peerHost)}:$peerPort/api/input")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.setRequestProperty("Content-Type", "application/json")
+                signHttpHeaders("POST", "/api/input")?.forEach { (key, value) -> conn.setRequestProperty(key, value) }
+                if (targetId.isNotEmpty()) conn.setRequestProperty("X-ClipShare-Target-Id", targetId)
+                conn.doOutput = true
+                conn.connectTimeout = 500
+                conn.readTimeout = 500
+                conn.outputStream.use { it.write(jsonPayload.toByteArray(Charsets.UTF_8)) }
+                conn.inputStream.use { it.readBytes() }
+                conn.disconnect()
+            } catch (_: Exception) {}
+        }
+    }
+
     private fun sendKeyCmd(s: String) {
         val cmd = "key $s"
         val sock = udpSocket; val addr = peerAddress
-        if (sock != null && addr != null) {
+        if (targetId.isEmpty() && sock != null && addr != null) {
             CoroutineScope(Dispatchers.IO).launch {
                 try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(Charsets.UTF_8); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {}
             }
             return
         }
-        if (peerHost.isNotEmpty()) {
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    val url = URL("http://$peerHost:$peerPort/api/input")
-                    val conn = url.openConnection() as HttpURLConnection
-                    conn.requestMethod = "POST"
-                    conn.setRequestProperty("Content-Type", "application/json")
-                    PairingManager.signHost(peerHost, "POST", "/api/input")?.forEach { (key, value) -> conn.setRequestProperty(key, value) }
-                    conn.doOutput = true
-                    conn.connectTimeout = 500
-                    conn.readTimeout = 500
-                    val json = """{"type":"key","key":${org.json.JSONObject.quote(s)}}"""
-                    conn.outputStream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
-                    conn.inputStream.use { it.readBytes() }
-                    conn.disconnect()
-                } catch (_: Exception) {}
-            }
-        }
+        postHttpInput("""{"type":"key","key":${org.json.JSONObject.quote(s)}}""")
     }
 
     private fun sendInputDirect(type: String, x: Int, y: Int) {
         val cmd = "$type $x $y"
         val sock = udpSocket; val addr = peerAddress
-        if (sock != null && addr != null) {
+        if (targetId.isEmpty() && sock != null && addr != null) {
             CoroutineScope(Dispatchers.IO).launch {
                 try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(Charsets.UTF_8); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {}
             }
             return
         }
-        if (peerHost.isNotEmpty()) {
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    val url = URL("http://$peerHost:$peerPort/api/input")
-                    val conn = url.openConnection() as HttpURLConnection
-                    conn.requestMethod = "POST"
-                    conn.setRequestProperty("Content-Type", "application/json")
-                    PairingManager.signHost(peerHost, "POST", "/api/input")?.forEach { (key, value) -> conn.setRequestProperty(key, value) }
-                    conn.doOutput = true
-                    val json = """{"type":"$type","x":$x,"y":$y}"""
-                    conn.outputStream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
-                    conn.inputStream.use { it.readBytes() }
-                    conn.disconnect()
-                } catch (_: Exception) {}
-            }
-        }
+        postHttpInput("""{"type":"$type","x":$x,"y":$y}""")
     }
 
     private fun sendInput(type: String, button: String = "left", dx: Int = 0, dy: Int = 0) {
         val cmd = when (type) { "move" -> "move $dx $dy"; "click" -> "click $button"; "mdown" -> "mdown $button"; "mup" -> "mup $button"; "scroll" -> "scroll ${dy * 120}"; else -> "" }
         if (cmd.isEmpty()) return
         val sock = udpSocket; val addr = peerAddress
-        if (sock != null && addr != null) { CoroutineScope(Dispatchers.IO).launch { try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {} } }
+        if (targetId.isEmpty() && sock != null && addr != null) {
+            CoroutineScope(Dispatchers.IO).launch { try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {} }
+            return
+        }
+        val json = when (type) {
+            "move" -> """{"type":"move","dx":$dx,"dy":$dy}"""
+            "click", "mdown", "mup" -> """{"type":"$type","button":"$button"}"""
+            "scroll" -> """{"type":"scroll","dy":${dy * 120}}"""
+            else -> ""
+        }
+        if (json.isNotEmpty()) postHttpInput(json)
     }
 
     override fun onResume() {
         super.onResume()
-        if (udpSocket == null || udpSocket?.isClosed == true || peerAddress == null) initUdp()
+        if (targetId.isEmpty() && (udpSocket == null || udpSocket?.isClosed == true || peerAddress == null)) initUdp()
         startScreenStream()
     }
 
-    private fun initUdp() { CoroutineScope(Dispatchers.IO).launch { try { if (udpSocket == null || udpSocket?.isClosed == true) udpSocket = DatagramSocket(); if (peerHost.isNotEmpty() && peerAddress == null) peerAddress = InetAddress.getByName(peerHost) } catch (_: Exception) {} } }
+    private fun initUdp() { if (targetId.isNotEmpty()) return; CoroutineScope(Dispatchers.IO).launch { try { if (udpSocket == null || udpSocket?.isClosed == true) udpSocket = DatagramSocket(); if (peerHost.isNotEmpty() && peerAddress == null) peerAddress = InetAddress.getByName(peerHost) } catch (_: Exception) {} } }
 
     override fun onDestroy() {
         super.onDestroy()

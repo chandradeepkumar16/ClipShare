@@ -96,20 +96,68 @@ final class PairingManager {
         lock.lock(); defer { lock.unlock() }
         return peers[id] != nil && (role == "admin" || id == adminId)
     }
+    func peer(for id: String) -> PairingPeer? {
+        lock.lock(); defer { lock.unlock() }
+        return peers[id]
+    }
+    func refreshPeerEndpoint(id: String, name: String, host: String, port: Int) {
+        let normalized = normalizeAddress(host)
+        guard !id.isEmpty, !normalized.isEmpty, (1...65535).contains(port) else { return }
+        lock.lock()
+        guard var existing = peers[id], (role == "admin" || id == adminId) else { lock.unlock(); return }
+        let updatedName = name.isEmpty ? existing.name : String(name.prefix(80))
+        if existing.host != normalized || existing.port != port || existing.name != updatedName {
+            existing.host = normalized
+            existing.port = port
+            existing.name = updatedName
+            peers[id] = existing
+            saveLocked()
+            lock.unlock()
+            changedState()
+        } else {
+            lock.unlock()
+        }
+    }
     func trustedPeers(_ candidates: [DevicePeer]) -> [DevicePeer] { candidates.filter { isTrusted($0.id) } }
     func becomeAdmin() throws {
         lock.lock(); defer { lock.unlock() }
         guard role == "unpaired" else { throw PairingFailure.invalid("Leave the existing group first") }
         role = "admin"; saveLocked(); changedState()
     }
-    func relinquishAdmin() throws {
-        lock.lock(); defer { lock.unlock() }
-        guard role == "admin" else { throw PairingFailure.invalid("This device is not the admin") }
-        guard peers.isEmpty else { throw PairingFailure.invalid("Remove or ask all trusted devices to leave before changing admin") }
-        role = "unpaired"; adminId = nil; saveLocked(); changedState()
+    func relinquishAdmin() async throws {
+        lock.lock()
+        guard role == "admin" else { lock.unlock(); throw PairingFailure.invalid("This device is not the admin") }
+        let memberIds = Array(peers.keys)
+        lock.unlock()
+        await withTaskGroup(of: Void.self) { group in
+            for id in memberIds {
+                group.addTask { await self.revoke(id) }
+            }
+        }
+        lock.lock()
+        role = "unpaired"; adminId = nil; lastFinalizedRequestId = nil; peers.removeAll()
+        saveLocked(); lock.unlock(); changedState()
     }
+    static func normalizeAddress(_ address: String) -> String {
+        var cleaned = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let pct = cleaned.firstIndex(of: "%"), !cleaned[pct...].contains("]") {
+            cleaned = String(cleaned[..<pct])
+        }
+        if cleaned.hasPrefix("[") && cleaned.hasSuffix("]") && cleaned.count >= 2 {
+            cleaned = String(cleaned.dropFirst().dropLast())
+        }
+        if let pct = cleaned.firstIndex(of: "%") {
+            cleaned = String(cleaned[..<pct])
+        }
+        if cleaned.lowercased().hasPrefix("::ffff:") {
+            cleaned = String(cleaned.dropFirst(7))
+        }
+        return cleaned
+    }
+    private func normalizeAddress(_ address: String) -> String { Self.normalizeAddress(address) }
     private func makeURL(_ host: String, _ port: Int, _ path: String) throws -> URL {
-        let h = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+        let stripped = normalizeAddress(host)
+        let h = stripped.contains(":") ? "[\(stripped)]" : stripped
         guard let url = URL(string: "http://\(h):\(port)\(path)") else { throw PairingFailure.invalid("Invalid device address") }
         return url
     }
@@ -169,7 +217,7 @@ final class PairingManager {
             throw PairingFailure.invalid("This device already has a group or invitation")
         }
         incoming = Incoming(requestId: requestId, adminId: adminId, adminName: String(adminName.prefix(80)),
-                            adminPort: adminPort, host: host, publicKey: key, expires: Date().addingTimeInterval(120))
+                            adminPort: adminPort, host: normalizeAddress(host), publicKey: key, expires: Date().addingTimeInterval(120))
         provisional = nil; provisionalRequestId = nil; changedState()
     }
     func decline() {
@@ -203,8 +251,10 @@ final class PairingManager {
               let remote = try? P256.KeyAgreement.PublicKey(x963Representation: key) else {
             throw PairingFailure.invalid("Invalid acceptance")
         }
+        let normalizedRemote = normalizeAddress(host)
         lock.lock(); defer { lock.unlock() }
-        guard var item = outgoing[requestId], item.expires > Date(), item.peer.id == deviceId, item.peer.host == host else {
+        guard var item = outgoing[requestId], item.expires > Date(),
+              item.peer.id == deviceId, normalizeAddress(item.peer.host) == normalizedRemote else {
             throw PairingFailure.invalid("Invitation peer mismatch")
         }
         let secret = derive(try item.privateKey.sharedSecretFromKeyAgreement(with: remote), requestId)
@@ -268,6 +318,19 @@ final class PairingManager {
         guard allowed, let peer, let key = Data(base64Encoded: peer.key) else { return nil }
         return signWithKey(key, id: localId, method: method, path: path)
     }
+    func signPayload(peerId: String, payload: Data) -> String? {
+        lock.lock(); let peer = peers[peerId], allowed = role == "admin" || peerId == adminId; lock.unlock()
+        guard allowed, let peer, let key = Data(base64Encoded: peer.key) else { return nil }
+        let mac = HMAC<SHA256>.authenticationCode(for: payload, using: SymmetricKey(data: key))
+        return mac.map { String(format: "%02x", $0) }.joined()
+    }
+    func verifyPayload(peerId: String, signature: String, payload: Data) -> Bool {
+        lock.lock(); let peer = peers[peerId], allowed = role == "admin" || peerId == adminId; lock.unlock()
+        guard allowed, let peer, peer.id == peerId, let key = Data(base64Encoded: peer.key),
+              signature.count == 64, let supplied = Data(hex: signature.lowercased()) else { return false }
+        let expected = Data(HMAC<SHA256>.authenticationCode(for: payload, using: SymmetricKey(data: key)))
+        return expected.constantTimeEqual(supplied)
+    }
     func authorize(_ request: inout URLRequest, peerId: String) -> Bool {
         guard let url = request.url,
               let headers = signedHeaders(peerId: peerId, method: request.httpMethod ?? "GET", path: url.path) else { return false }
@@ -296,17 +359,21 @@ final class PairingManager {
         return verifyLocked(headers, method, path)
     }
     func signedUDP(host: String, command: String) -> String? {
-        lock.lock(); let peer = peers.values.first { $0.host == host }; lock.unlock()
+        let target = normalizeAddress(host)
+        lock.lock(); let peer = peers.values.first { normalizeAddress($0.host) == target }; lock.unlock()
         guard let peer, let h = signedHeaders(peerId: peer.id, method: "UDP", path: command) else { return nil }
         return "CS1|\(h["X-ClipShare-Id"]!)|\(h["X-ClipShare-Time"]!)|\(h["X-ClipShare-Nonce"]!)|\(command):\(h["X-ClipShare-Signature"]!)"
     }
-    func verifyUDP(_ packet: String) -> String? {
+    func verifyUDPSender(_ packet: String) -> (peerId: String, command: String)? {
         let parts = packet.split(separator: "|", maxSplits: 4).map(String.init)
         guard parts.count == 5, parts[0] == "CS1", let colon = parts[4].lastIndex(of: ":") else { return nil }
         let command = String(parts[4][..<colon]), mac = String(parts[4][parts[4].index(after: colon)...])
         let h = ["x-clipshare-id": parts[1], "x-clipshare-time": parts[2],
                  "x-clipshare-nonce": parts[3], "x-clipshare-signature": mac]
-        return verify(h, method: "UDP", path: command) ? command : nil
+        return verify(h, method: "UDP", path: command) ? (parts[1], command) : nil
+    }
+    func verifyUDP(_ packet: String) -> String? {
+        verifyUDPSender(packet)?.command
     }
 }
 

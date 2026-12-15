@@ -13,36 +13,36 @@ struct HardwareNotchMetrics: Equatable {
     let rightStatusMinX: CGFloat
     let backingScale: CGFloat
 
-    static let compactWingWidth: CGFloat = 24
-    static let stealthWingWidth: CGFloat = 11
+    static let compactWingWidth: CGFloat = 28
+    static let stealthWingWidth: CGFloat = 12
 
     var screenTopY: CGFloat { screenFrame.maxY }
 
     /// Compact bezel ears hugging the physical camera cutout without intruding into app menus or status icons.
     var safeCollapsedWingWidth: CGFloat {
-        guard hasHardwareNotch else { return 18 }
+        guard hasHardwareNotch else { return 20 }
         let usableSide = min(auxLeftWidth, auxRightWidth)
-        let rightGap = max(18, (rightStatusMinX - (notchCenterX + notchWidth / 2.0)) - 20)
-        return max(16, min(Self.compactWingWidth, min(floor(usableSide * 0.08), rightGap)))
+        let rightGap = max(20, (rightStatusMinX - (notchCenterX + notchWidth / 2.0)) - 20)
+        return max(18, min(Self.compactWingWidth, min(floor(usableSide * 0.08), rightGap)))
     }
 
     var collapsedContentWidth: CGFloat {
-        hasHardwareNotch ? (notchWidth + safeCollapsedWingWidth * 2) : 116
+        hasHardwareNotch ? (notchWidth + safeCollapsedWingWidth * 2) : 136
     }
 
     var stealthCollapsedWidth: CGFloat {
-        hasHardwareNotch ? (notchWidth + Self.stealthWingWidth * 2) : 84
+        hasHardwareNotch ? (notchWidth + Self.stealthWingWidth * 2) : 92
     }
 
     /// Strictly flush with the physical camera notch / menu bar height so it never hangs over app tabs or toolbars.
     var collapsedContentHeight: CGFloat {
-        hasHardwareNotch ? notchHeight : min(max(notchHeight - 4, 24), 28)
+        hasHardwareNotch ? notchHeight : min(max(notchHeight - 2, 28), 34)
     }
 
     /// Maximum symmetric top-bar width centered on the notch that keeps Chrome/IDE menus and Control Centre clear.
     var maxClearExpandedWidth: CGFloat {
-        let rightClearHalf = max(188, (rightStatusMinX - notchCenterX) - 10)
-        let leftClearHalf = max(188, (notchCenterX - screenFrame.minX) - 24)
+        let rightClearHalf = max(235, (rightStatusMinX - notchCenterX) - 10)
+        let leftClearHalf = max(235, (notchCenterX - screenFrame.minX) - 24)
         return floor(min(rightClearHalf, leftClearHalf) * 2.0)
     }
 
@@ -91,12 +91,16 @@ enum NotchLayoutEngine {
         clipboardPreviewLength: Int,
         showQuickNoteInput: Bool,
         showManualIPInput: Bool,
-        fullScreenStealthActive: Bool
+        fullScreenStealthActive: Bool,
+        hasActiveCall: Bool = false,
+        hasRemoteControlBanner: Bool = false,
+        hasPairingPrompt: Bool = false
     ) -> NotchLayoutSpec {
-        let screenCapWidth = max(360, metrics.screenFrame.width - 120)
-        let nonOverlapWidth = max(388, metrics.maxClearExpandedWidth)
-        let maxAllowedWidth = min(screenCapWidth, min(nonOverlapWidth, 444))
-        let maxAllowedHeight = max(168, min(252, metrics.visibleFrame.height * 0.29))
+        let screenCapWidth = max(440, metrics.screenFrame.width - 80)
+        let nonOverlapWidth = max(468, metrics.maxClearExpandedWidth)
+        let maxAllowedWidth = min(screenCapWidth, min(nonOverlapWidth, 560))
+        let hasPriorityBanner = hasActiveCall || hasRemoteControlBanner || hasPairingPrompt
+        let maxAllowedHeight = max(168, min(hasPriorityBanner ? 344 : 256, metrics.visibleFrame.height * (hasPriorityBanner ? 0.42 : 0.30)))
         let standardNeckWidth = fullScreenStealthActive ? metrics.stealthCollapsedWidth : metrics.collapsedContentWidth
         let standardNeckHeight = metrics.collapsedContentHeight
 
@@ -118,7 +122,7 @@ enum NotchLayoutEngine {
                 width: metrics.collapsedContentWidth,
                 height: metrics.collapsedContentHeight,
                 topCornerRadius: 6,
-                bottomCornerRadius: 10,
+                bottomCornerRadius: 11,
                 wingWidth: metrics.safeCollapsedWingWidth,
                 neckWidth: metrics.collapsedContentWidth,
                 neckHeight: standardNeckHeight,
@@ -126,78 +130,113 @@ enum NotchLayoutEngine {
             )
 
         case .peek:
-            if !activeTransfers.isEmpty {
-                let maxFileChars = activeTransfers.prefix(3).map { $0.fileName.count }.max() ?? 12
-                let extraNameWidth = CGFloat(min(max(0, maxFileChars - 14), 20)) * 3.0
-                let desiredW = min(max(336 + extraNameWidth, metrics.notchWidth + 154), min(404, maxAllowedWidth))
-                let visibleRows = min(activeTransfers.count, 3)
-                let overflowBonus: CGFloat = activeTransfers.count > 3 ? 13 : 0
-                let rowStackHeight: CGFloat = CGFloat(visibleRows) * 28 + CGFloat(max(0, visibleRows - 1)) * 4 + overflowBonus
-                let desiredH = min(max(standardNeckHeight + 18 + rowStackHeight, 80), maxAllowedHeight)
+            if hasActiveCall {
+                let desiredW = min(max(488, metrics.notchWidth + 296), maxAllowedWidth)
+                let desiredH = min(standardNeckHeight + 98, maxAllowedHeight)
                 return NotchLayoutSpec(
                     width: round(desiredW),
                     height: round(desiredH),
-                    topCornerRadius: 6,
-                    bottomCornerRadius: 16,
+                    topCornerRadius: 11,
+                    bottomCornerRadius: 21,
                     wingWidth: metrics.safeCollapsedWingWidth,
-                    neckWidth: standardNeckWidth,
+                    neckWidth: round(desiredW),
+                    neckHeight: standardNeckHeight,
+                    isStealthCollapsed: false
+                )
+            }
+
+            if hasRemoteControlBanner || hasPairingPrompt {
+                let desiredW = min(max(464, metrics.notchWidth + 276), maxAllowedWidth)
+                let desiredH = min(standardNeckHeight + 74, maxAllowedHeight)
+                return NotchLayoutSpec(
+                    width: round(desiredW),
+                    height: round(desiredH),
+                    topCornerRadius: 11,
+                    bottomCornerRadius: 21,
+                    wingWidth: metrics.safeCollapsedWingWidth,
+                    neckWidth: round(desiredW),
+                    neckHeight: standardNeckHeight,
+                    isStealthCollapsed: false
+                )
+            }
+
+            if !activeTransfers.isEmpty {
+                let maxFileChars = activeTransfers.prefix(3).map { $0.fileName.count }.max() ?? 12
+                let extraNameWidth = CGFloat(min(max(0, maxFileChars - 14), 24)) * 3.0
+                let desiredW = min(max(442 + extraNameWidth, metrics.notchWidth + 256), min(512, maxAllowedWidth))
+                let visibleRows = min(activeTransfers.count, 3)
+                let overflowBonus: CGFloat = activeTransfers.count > 3 ? 13 : 0
+                let rowStackHeight: CGFloat = CGFloat(visibleRows) * 28 + CGFloat(max(0, visibleRows - 1)) * 4 + overflowBonus
+                let desiredH = min(max(standardNeckHeight + 18 + rowStackHeight, 84), maxAllowedHeight)
+                return NotchLayoutSpec(
+                    width: round(desiredW),
+                    height: round(desiredH),
+                    topCornerRadius: 11,
+                    bottomCornerRadius: 20,
+                    wingWidth: metrics.safeCollapsedWingWidth,
+                    neckWidth: round(desiredW),
                     neckHeight: standardNeckHeight,
                     isStealthCollapsed: false
                 )
             }
 
             if let activity {
-                let textChars = max(activity.title.count, min(activity.subtitle.count, 36))
+                let textChars = max(activity.title.count, min(activity.subtitle.count, 42))
                 let hasReveal = activity.localPath != nil
-                let textWidth = CGFloat(min(max(0, textChars - 16), 18)) * 3.2 + (hasReveal ? 44 : 0)
-                let desiredW = min(max(322 + textWidth, metrics.notchWidth + 144), min(398, maxAllowedWidth))
-                let isLongBody = activity.subtitle.count > 34
+                let textWidth = CGFloat(min(max(0, textChars - 16), 22)) * 3.2 + (hasReveal ? 48 : 0)
+                let desiredW = min(max(436 + textWidth, metrics.notchWidth + 248), min(510, maxAllowedWidth))
+                let isLongBody = activity.subtitle.count > 38
                 let desiredH: CGFloat = standardNeckHeight + (isLongBody ? 56 : 46)
                 return NotchLayoutSpec(
                     width: round(desiredW),
                     height: round(min(desiredH, maxAllowedHeight)),
-                    topCornerRadius: 6,
-                    bottomCornerRadius: 16,
+                    topCornerRadius: 11,
+                    bottomCornerRadius: 20,
                     wingWidth: metrics.safeCollapsedWingWidth,
-                    neckWidth: standardNeckWidth,
+                    neckWidth: round(desiredW),
                     neckHeight: standardNeckHeight,
                     isStealthCollapsed: false
                 )
             }
 
+            let defaultPeekW = round(min(440, maxAllowedWidth))
             return NotchLayoutSpec(
-                width: round(min(332, maxAllowedWidth)),
+                width: defaultPeekW,
                 height: round(standardNeckHeight + 46),
-                topCornerRadius: 6,
-                bottomCornerRadius: 16,
+                topCornerRadius: 11,
+                bottomCornerRadius: 20,
                 wingWidth: metrics.safeCollapsedWingWidth,
-                neckWidth: standardNeckWidth,
+                neckWidth: defaultPeekW,
                 neckHeight: standardNeckHeight,
                 isStealthCollapsed: false
             )
 
         case .expanded:
             let screenshotBannerHeight: CGFloat = pendingScreenshotsCount > 0 ? 40 : 0
+            let callBannerHeight: CGFloat = hasActiveCall ? 70 : 0
+            let remoteBannerHeight: CGFloat = hasRemoteControlBanner ? 44 : 0
+            let pairingBannerHeight: CGFloat = hasPairingPrompt ? 48 : 0
             let transferRows = min(activeTransfers.count, 3)
             let transferBannerHeight: CGFloat = transferRows > 0
                 ? (CGFloat(transferRows) * 22 + CGFloat(max(0, transferRows - 1)) * 4 + (activeTransfers.count > 3 ? 12 : 0) + 8)
                 : 0
             let maxActiveFileLen = activeTransfers.prefix(3).map { $0.fileName.count }.max() ?? 0
-            let topBannersHeight = screenshotBannerHeight + transferBannerHeight + ((screenshotBannerHeight > 0 && transferBannerHeight > 0) ? 4 : 0)
-            let bannerGap: CGFloat = topBannersHeight > 0 ? 5 : 0
+            let bannerItems = [callBannerHeight, remoteBannerHeight, pairingBannerHeight, screenshotBannerHeight, transferBannerHeight].filter { $0 > 0 }
+            let topBannersHeight = bannerItems.reduce(0, +) + CGFloat(max(0, bannerItems.count - 1)) * 5
+            let bannerGap: CGFloat = topBannersHeight > 0 ? 6 : 0
 
             let desiredW: CGFloat
             let contentH: CGFloat
 
             switch tab {
             case .notch:
-                let baseW: CGFloat = (maxActiveFileLen > 24 || showQuickNoteInput) ? 408 : 400
-                desiredW = max(baseW, metrics.notchWidth + 216)
-                let extraClipHeight: CGFloat = (!showQuickNoteInput && clipboardPreviewLength > 58) ? 8 : 0
-                contentH = 140 + extraClipHeight
+                let baseW: CGFloat = (maxActiveFileLen > 24 || showQuickNoteInput || hasPriorityBanner) ? 536 : 510
+                desiredW = max(baseW, metrics.notchWidth + 318)
+                let extraClipHeight: CGFloat = (!showQuickNoteInput && clipboardPreviewLength > 68) ? 8 : 0
+                contentH = 136 + extraClipHeight
 
             case .tray:
-                desiredW = max(400, metrics.notchWidth + 216)
+                desiredW = max(hasPriorityBanner ? 536 : 508, metrics.notchWidth + 316)
                 if droppedURLsCount > 0 {
                     contentH = 114
                 } else {
@@ -206,7 +245,7 @@ enum NotchLayoutEngine {
                 }
 
             case .devices:
-                desiredW = max(showManualIPInput || peersCount > 0 ? 402 : 398, metrics.notchWidth + 214)
+                desiredW = max((showManualIPInput || peersCount > 0 || hasPriorityBanner) ? 536 : 508, metrics.notchWidth + 316)
                 if peersCount == 0 {
                     contentH = 104
                 } else {
@@ -215,17 +254,17 @@ enum NotchLayoutEngine {
                 }
             }
 
-            let clampedW = round(min(max(desiredW, metrics.notchWidth + 210), maxAllowedWidth))
-            let totalH = metrics.notchHeight + 38 + topBannersHeight + bannerGap + contentH
-            let clampedH = round(min(max(totalH, metrics.notchHeight + 142), maxAllowedHeight))
+            let clampedW = round(min(max(desiredW, metrics.notchWidth + 310), maxAllowedWidth))
+            let totalH = standardNeckHeight + 34 + topBannersHeight + bannerGap + contentH
+            let clampedH = round(min(max(totalH, standardNeckHeight + 138), maxAllowedHeight))
 
             return NotchLayoutSpec(
                 width: clampedW,
                 height: clampedH,
-                topCornerRadius: 6,
-                bottomCornerRadius: 19,
+                topCornerRadius: 12,
+                bottomCornerRadius: 24,
                 wingWidth: metrics.safeCollapsedWingWidth,
-                neckWidth: standardNeckWidth,
+                neckWidth: clampedW,
                 neckHeight: standardNeckHeight,
                 isStealthCollapsed: false
             )
@@ -302,7 +341,16 @@ enum NotchGeometryHelper {
         )
     }
 
+    private static var cachedRightStatus: (displayId: CGDirectDisplayID?, value: CGFloat, at: Date) = (nil, 0, .distantPast)
+
     private static func detectRightStatusMinX(for screen: NSScreen, centerX: CGFloat) -> CGFloat {
+        let screenID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { CGDirectDisplayID($0.uint32Value) }
+        if cachedRightStatus.displayId == screenID,
+           cachedRightStatus.value > 0,
+           Date().timeIntervalSince(cachedRightStatus.at) < 12.0 {
+            return cachedRightStatus.value
+        }
+
         let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
         let screenTopCGY = primaryMaxY - screen.frame.maxY
         var minStatusX = screen.frame.maxX - 180
@@ -327,6 +375,7 @@ enum NotchGeometryHelper {
                 minStatusX = earliest
             }
         }
+        cachedRightStatus = (screenID, minStatusX, Date())
         return minStatusX
     }
 }
@@ -366,9 +415,7 @@ struct MacHardwareNotchShape: InsettableShape {
         guard rect.width > 8, rect.height > 8 else { return Path() }
 
         let rawNeckW = (neckWidth ?? 0) > 1 ? max(40, (neckWidth ?? rect.width) - insetAmount * 2) : rect.width
-        let useSteppedNeck = neckHeight > 4
-            && rawNeckW < rect.width - 18
-            && rect.height > neckHeight + 22
+        let useSteppedNeck = false
 
         if useSteppedNeck {
             let effectiveNeckW = min(rect.width - 16, rawNeckW)
@@ -428,7 +475,7 @@ struct MacHardwareNotchShape: InsettableShape {
             return p
         }
 
-        let topR = min(topCornerRadius, rect.width / 6, rect.height / 2)
+        let topR = min(topCornerRadius, rect.width / 8, rect.height / 3)
         let botR = min(bottomCornerRadius, (rect.width - 2 * topR) / 2, max(0, rect.height - topR))
 
         var p = Path()
@@ -436,7 +483,7 @@ struct MacHardwareNotchShape: InsettableShape {
 
         p.addQuadCurve(
             to: CGPoint(x: rect.minX + topR, y: rect.minY + topR),
-            control: CGPoint(x: rect.minX + topR, y: rect.minY)
+            control: CGPoint(x: rect.minX + topR * 0.85, y: rect.minY)
         )
 
         p.addLine(to: CGPoint(x: rect.minX + topR, y: rect.maxY - botR))
@@ -454,7 +501,7 @@ struct MacHardwareNotchShape: InsettableShape {
         p.addLine(to: CGPoint(x: rect.maxX - topR, y: rect.minY + topR))
         p.addQuadCurve(
             to: CGPoint(x: rect.maxX, y: rect.minY),
-            control: CGPoint(x: rect.maxX - topR, y: rect.minY)
+            control: CGPoint(x: rect.maxX - topR * 0.85, y: rect.minY)
         )
 
         p.closeSubpath()
@@ -469,6 +516,7 @@ struct NotchVisualEffectBackdrop: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
+        view.wantsLayer = true
         view.material = material
         view.blendingMode = .behindWindow
         view.state = state
@@ -554,47 +602,24 @@ struct NotchLiquidGlassBackground: View {
             if presentation == .collapsed {
                 Color.black
             } else {
-                // Layer 1: Live behind-window optical blur & Liquid Glass refraction
-                Group {
-                    if #available(macOS 26.0, *) {
-                        Color.clear
-                            .glassEffect(.regular.tint(Color.black.opacity(0.60)), in: shape)
-                    } else {
-                        NotchVisualEffectBackdrop(material: .hudWindow, state: .active)
-                    }
-                }
+                // Layer 1: Compositor-accelerated behind-window Liquid Glass vibrancy without WindowServer fence stalls
+                NotchVisualEffectBackdrop(material: .hudWindow, state: .active)
 
-                // Layer 2: Seamless #000000 obsidian neck over hardware bezel (0..notchHeight) fading into translucent smoky glass below
-                VStack(spacing: 0) {
-                    Color.black
-                        .frame(height: max(22, notchHeight - 2))
-                    LinearGradient(
-                        colors: [
-                            Color.black,
-                            Color.black.opacity(isSystemDarkAppearance ? 0.64 : 0.72)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 16)
-                    Color.black.opacity(isSystemDarkAppearance ? 0.60 : 0.69)
-                }
+                // Layer 2: Consistent dark smoky Liquid Glass tint across the entire broadened notch
+                Color.black.opacity(isSystemDarkAppearance ? 0.56 : 0.64)
 
                 // Layer 3: Fresnel glass sheen, top-shoulder catchlight & lower curved meniscus refraction
-                VStack(spacing: 0) {
-                    Color.clear.frame(height: max(22, notchHeight - 2))
-                    LinearGradient(
-                        stops: [
-                            .init(color: Color.white.opacity(isSystemDarkAppearance ? 0.08 : 0.12), location: 0.0),
-                            .init(color: coolPrism.opacity(0.03), location: 0.18),
-                            .init(color: .clear, location: 0.52),
-                            .init(color: coolPrism.opacity(0.04), location: 0.88),
-                            .init(color: Color.white.opacity(0.08), location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.white.opacity(isSystemDarkAppearance ? 0.08 : 0.12), location: 0.0),
+                        .init(color: coolPrism.opacity(0.03), location: 0.18),
+                        .init(color: .clear, location: 0.52),
+                        .init(color: coolPrism.opacity(0.04), location: 0.88),
+                        .init(color: Color.white.opacity(0.08), location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
 
                 // Layer 4: Sharp inner optical caustic lens stroke along curved shoulders and corners
                 shape

@@ -26,6 +26,8 @@ import java.net.URL
 
 class TouchpadActivity : Activity() {
 
+    private var peerId: String = ""
+    private var targetId: String = ""
     private var peerHost: String = ""
     private var peerPort: Int = 52520
 
@@ -67,9 +69,11 @@ class TouchpadActivity : Activity() {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        peerId = intent.getStringExtra("peerId") ?: ""
+        targetId = intent.getStringExtra("targetId") ?: ""
         peerHost = intent.getStringExtra("peerHost") ?: ""
         peerPort = intent.getIntExtra("peerPort", 52520)
-        initUdp()
+        if (targetId.isEmpty()) initUdp()
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.HORIZONTAL
@@ -88,7 +92,7 @@ class TouchpadActivity : Activity() {
         touchView.setOnTouchListener { _, event -> handleTouch(event) }
         trackpad.addView(touchView, FrameLayout.LayoutParams(-1, -1))
         val lbl = TextView(this).apply {
-            text = "⬚ Macbook Trackpad"; setTextColor(0x66FFFFFF.toInt()); textSize = 13f; gravity = Gravity.CENTER
+            text = "⬚ Desktop Trackpad"; setTextColor(0x66FFFFFF.toInt()); textSize = 13f; gravity = Gravity.CENTER
         }
         trackpad.addView(lbl, FrameLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER })
 
@@ -231,33 +235,44 @@ class TouchpadActivity : Activity() {
         v?.let { (it.background as? GradientDrawable)?.setColor(if (on) 0xFF3B82F6.toInt() else 0xFF334155.toInt()); it.invalidate() }
     }
 
+    private fun signHttpHeaders(method: String, path: String): Map<String, String>? {
+        return if (peerId.isNotEmpty() && PairingManager.isTrusted(peerId)) {
+            PairingManager.sign(peerId, method, path)
+        } else {
+            PairingManager.signHost(peerHost, method, path)
+        }
+    }
+
+    private fun postHttpInput(jsonPayload: String) {
+        if (peerHost.isEmpty()) return
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val url = URL("http://${PairingManager.formatUrlHost(peerHost)}:$peerPort/api/input")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.setRequestProperty("Content-Type", "application/json")
+                signHttpHeaders("POST", "/api/input")?.forEach { (key, value) -> conn.setRequestProperty(key, value) }
+                if (targetId.isNotEmpty()) conn.setRequestProperty("X-ClipShare-Target-Id", targetId)
+                conn.doOutput = true
+                conn.connectTimeout = 500
+                conn.readTimeout = 500
+                conn.outputStream.use { it.write(jsonPayload.toByteArray(Charsets.UTF_8)) }
+                conn.inputStream.use { it.readBytes() }
+                conn.disconnect()
+            } catch (_: Exception) {}
+        }
+    }
+
     private fun sendKeyCmd(s: String) {
         val cmd = "key $s"
         val sock = udpSocket; val addr = peerAddress
-        if (sock != null && addr != null) {
+        if (targetId.isEmpty() && sock != null && addr != null) {
             CoroutineScope(Dispatchers.IO).launch {
                 try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(Charsets.UTF_8); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {}
             }
             return
         }
-        if (peerHost.isNotEmpty()) {
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    val url = URL("http://$peerHost:$peerPort/api/input")
-                    val conn = url.openConnection() as HttpURLConnection
-                    conn.requestMethod = "POST"
-                    conn.setRequestProperty("Content-Type", "application/json")
-                    PairingManager.signHost(peerHost, "POST", "/api/input")?.forEach { (key, value) -> conn.setRequestProperty(key, value) }
-                    conn.doOutput = true
-                    conn.connectTimeout = 500
-                    conn.readTimeout = 500
-                    val json = """{"type":"key","key":${org.json.JSONObject.quote(s)}}"""
-                    conn.outputStream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
-                    conn.inputStream.use { it.readBytes() }
-                    conn.disconnect()
-                } catch (_: Exception) {}
-            }
-        }
+        postHttpInput("""{"type":"key","key":${org.json.JSONObject.quote(s)}}""")
     }
 
     private fun handleTouch(event: MotionEvent): Boolean {
@@ -311,11 +326,21 @@ class TouchpadActivity : Activity() {
         val cmd = when (type) { "move" -> "move $dx $dy"; "click" -> "click $button"; "mdown" -> "mdown $button"; "mup" -> "mup $button"; "scroll" -> "scroll ${dy * 120}"; else -> "" }
         if (cmd.isEmpty()) return
         val sock = udpSocket; val addr = peerAddress
-        if (sock != null && addr != null) { CoroutineScope(Dispatchers.IO).launch { try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {} } }
+        if (targetId.isEmpty() && sock != null && addr != null) {
+            CoroutineScope(Dispatchers.IO).launch { try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {} }
+            return
+        }
+        val json = when (type) {
+            "move" -> """{"type":"move","dx":$dx,"dy":$dy}"""
+            "click", "mdown", "mup" -> """{"type":"$type","button":"$button"}"""
+            "scroll" -> """{"type":"scroll","dy":${dy * 120}}"""
+            else -> ""
+        }
+        if (json.isNotEmpty()) postHttpInput(json)
     }
 
-    override fun onResume() { super.onResume(); if (udpSocket == null || udpSocket?.isClosed == true || peerAddress == null) initUdp() }
-    private fun initUdp() { CoroutineScope(Dispatchers.IO).launch { try { if (udpSocket == null || udpSocket?.isClosed == true) udpSocket = DatagramSocket(); if (peerHost.isNotEmpty() && peerAddress == null) peerAddress = InetAddress.getByName(peerHost) } catch (_: Exception) {} } }
+    override fun onResume() { super.onResume(); if (targetId.isEmpty() && (udpSocket == null || udpSocket?.isClosed == true || peerAddress == null)) initUdp() }
+    private fun initUdp() { if (targetId.isNotEmpty()) return; CoroutineScope(Dispatchers.IO).launch { try { if (udpSocket == null || udpSocket?.isClosed == true) udpSocket = DatagramSocket(); if (peerHost.isNotEmpty() && peerAddress == null) peerAddress = InetAddress.getByName(peerHost) } catch (_: Exception) {} } }
     override fun onDestroy() {
         super.onDestroy()
         handler.removeCallbacksAndMessages(null)

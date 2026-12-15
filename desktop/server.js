@@ -228,7 +228,7 @@ const bonjour = new Bonjour();
 app.use(express.json({ limit: '10mb', verify: (req, res, buffer) => {
   if (req.originalUrl.split('?')[0] === '/api/notifications/event') req.rawBody = Buffer.from(buffer);
 } }));
-app.use('/api/phone-mirror/frame', express.raw({ type: 'image/jpeg', limit: '1mb' }));
+app.use('/api/phone-mirror/frame', express.raw({ type: 'image/jpeg', limit: '3mb' }));
 
 function isLocalRequest(req) {
   return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
@@ -240,6 +240,8 @@ const REMOTE_ROUTES = new Set(['/api/devices', '/api/ring', '/api/clipboard', '/
   '/api/screen-info', '/api/input', '/api/pc-clipboard', '/api/pair/revoke',
   '/api/phone-mirror/frame', '/api/phone-mirror/stop', '/api/notifications/event', '/api/notifications/dismiss', '/api/call/action']);
 const REMOTE_CONTROL_ROUTES = new Set(['/api/screen-frame', '/api/screen-info', '/api/input']);
+const TARGET_RELAY_ROUTES = new Set(['/api/media', '/api/media/control', '/api/screen-frame', '/api/screen-info',
+  '/api/input', '/api/phone-mirror/frame', '/api/phone-mirror/stop', '/api/ring']);
 app.use('/api', (req, res, next) => {
   const route = req.originalUrl.split('?')[0];
   if (req.method === 'GET' && route === '/api/ping') return next();
@@ -256,10 +258,56 @@ app.use('/api', (req, res, next) => {
   if (!REMOTE_ROUTES.has(route)) return res.status(403).json({ error: 'Local app action only' });
   if (!pairing.verify(req.headers, req.method, route)) return res.status(403).json({ error: 'Device is not paired or request proof is invalid' });
   req.pairedDeviceId = String(req.headers['x-clipshare-id']);
+  const relayTargetId = String(req.headers['x-clipshare-target-id'] || '').trim();
+  if (relayTargetId && relayTargetId !== DEVICE_ID && TARGET_RELAY_ROUTES.has(route)) {
+    if (pairing.role !== 'admin') return res.status(403).json({ error: 'Only group admin may relay targeted requests' });
+    if (!pairing.isTrusted(relayTargetId)) return res.status(403).json({ error: 'Target device is not trusted in this group' });
+    const targetPeer = deduplicatedPeerList().find(p => p.id === relayTargetId);
+    if (!targetPeer) return res.status(502).json({ error: 'Target device offline' });
+    const payloadBuf = req.method === 'GET'
+      ? Buffer.alloc(0)
+      : (Buffer.isBuffer(req.body) ? req.body : (req.body && Object.keys(req.body).length ? Buffer.from(JSON.stringify(req.body), 'utf8') : Buffer.alloc(0)));
+    const originId = String(req.headers['x-clipshare-origin-id'] || req.pairedDeviceId || '').trim();
+    const originName = String(
+      req.headers['x-clipshare-origin-name'] ||
+      req.headers['x-clipshare-device-name'] ||
+      discoveredPeers.get(req.pairedDeviceId)?.name ||
+      originId
+    ).slice(0, 100);
+    const headers = {
+      ...pairing.sign(targetPeer.id, req.method, route),
+      'X-ClipShare-Group-Relay': DEVICE_ID,
+      'X-ClipShare-Origin-Id': originId,
+      'X-ClipShare-Origin-Name': originName
+    };
+    if (req.headers['content-type']) headers['Content-Type'] = req.headers['content-type'];
+    if (payloadBuf.length > 0) headers['Content-Length'] = payloadBuf.length;
+    if (req.headers['x-clipshare-device-name']) headers['X-ClipShare-Device-Name'] = req.headers['x-clipshare-device-name'];
+    const fwd = http.request({ hostname: targetPeer.address || targetPeer.host, port: targetPeer.port, path: req.originalUrl,
+      method: req.method, timeout: 4500, headers }, upstream => {
+      const chunks = [];
+      upstream.on('data', chunk => chunks.push(chunk));
+      upstream.on('end', () => {
+        const ct = upstream.headers['content-type'];
+        if (ct) res.setHeader('Content-Type', ct);
+        res.status(upstream.statusCode || 200).send(Buffer.concat(chunks));
+      });
+    });
+    fwd.on('error', err => res.status(502).json({ error: `Relay failed: ${err.message}` }));
+    fwd.on('timeout', () => fwd.destroy(new Error('timeout')));
+    fwd.end(payloadBuf);
+    return;
+  }
   if (REMOTE_CONTROL_ROUTES.has(route)) {
-    const peer = discoveredPeers.get(req.pairedDeviceId);
-    const consent = remoteSessions.request(req.pairedDeviceId, peer?.name || req.pairedDeviceId);
-    if (!consent.allowed) return res.status(403).json({ error: consent.denied ? 'remote_control_denied' : 'remote_control_approval_required' });
+    const isRelayedOrigin = Boolean(req.headers['x-clipshare-group-relay'] && req.headers['x-clipshare-origin-id']);
+    const requesterId = isRelayedOrigin ? String(req.headers['x-clipshare-origin-id']).trim() : req.pairedDeviceId;
+    const peer = discoveredPeers.get(requesterId) || groupMembersCache.find(m => m.id === requesterId);
+    const requesterName = (isRelayedOrigin && req.headers['x-clipshare-origin-name']) || peer?.name || requesterId;
+    const consent = remoteSessions.request(requesterId, requesterName);
+    if (!consent.allowed) {
+      if (consent.busy) return res.status(409).json({ error: `Another peer is already using this PC (${consent.owner?.name || 'trusted device'})` });
+      return res.status(403).json({ error: consent.denied ? 'remote_control_denied' : 'remote_control_approval_required' });
+    }
   }
   next();
 });
@@ -536,6 +584,7 @@ function probeHost(ip, port = 52520, retries = 0) {
               os: info.os || 'unknown', address: ip, port: peerPort,
               lastSeen: Date.now()
             });
+            pairing.refreshPeerEndpoint(String(info.id), info.name, ip, peerPort);
             finish(true);
           } catch (error) { finish(false); }
         });
@@ -609,15 +658,66 @@ app.get('/api/devices', (req, res) => {
     .map(p => ({ ...p, trusted: pairing.isTrusted(p.id) })));
 });
 
+let groupMembersCache = [];
+function getEffectiveGroupMembers() {
+  if (pairing.role === 'admin') {
+    const members = [{ id: DEVICE_ID, name: DEVICE_NAME, os: OS_TYPE, online: true }];
+    for (const peer of pairing.peers.values()) {
+      const active = discoveredPeers.get(peer.id);
+      members.push({ id: peer.id, name: active?.name || peer.name, os: active?.os || 'device', online: !!active });
+    }
+    return members;
+  }
+  if (pairing.role === 'member') return groupMembersCache;
+  return [];
+}
+
+function refreshGroupMembersFromAdmin() {
+  if (pairing.role !== 'member' || !pairing.adminId) {
+    groupMembersCache = [];
+    return Promise.resolve([]);
+  }
+  const stored = pairing.peers.get(pairing.adminId);
+  const adminPeer = discoveredPeers.get(pairing.adminId) || (stored ? { id: stored.id, address: stored.host, port: stored.port } : null);
+  if (!adminPeer || !(adminPeer.address || adminPeer.host)) return Promise.resolve(groupMembersCache);
+  return new Promise(resolve => {
+    const req = http.request({
+      hostname: adminPeer.address || adminPeer.host,
+      port: adminPeer.port || PORT,
+      path: '/api/group/devices',
+      method: 'GET',
+      timeout: 2500,
+      headers: pairing.sign(pairing.adminId, 'GET', '/api/group/devices')
+    }, response => {
+      let body = '';
+      response.on('data', c => { if (body.length < 65536) body += c; });
+      response.on('end', () => {
+        if (response.statusCode === 200) {
+          try {
+            const parsed = JSON.parse(body);
+            if (Array.isArray(parsed)) groupMembersCache = parsed.filter(m => m && m.id && m.id !== DEVICE_ID);
+          } catch (_) {}
+        }
+        resolve(groupMembersCache);
+      });
+    });
+    req.on('error', () => resolve(groupMembersCache));
+    req.on('timeout', () => { req.destroy(); resolve(groupMembersCache); });
+    req.end();
+  });
+}
+
 app.get('/api/group/devices', (req, res) => {
   if (pairing.role !== 'admin') return res.status(409).json({ error: 'Group directory is available from its admin' });
-  const members = [{ id: DEVICE_ID, name: DEVICE_NAME, os: OS_TYPE, online: true }];
-  for (const peer of pairing.peers.values()) {
-    const active = discoveredPeers.get(peer.id);
-    members.push({ id: peer.id, name: active?.name || peer.name, os: active?.os || 'device', online: !!active });
-  }
+  const members = getEffectiveGroupMembers();
   res.setHeader('Cache-Control', 'no-store');
   res.json(members);
+});
+
+app.get('/api/group/members', async (req, res) => {
+  if (pairing.role === 'member') await refreshGroupMembersFromAdmin();
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(getEffectiveGroupMembers());
 });
 
 // Notification events use the same paired-device proof as all other remote actions.
@@ -706,14 +806,47 @@ app.post('/api/notifications/event', async (req, res) => {
 });
 
 app.post('/api/notifications/dismiss', async (req, res) => {
-  const key = String(req.body?.key || '');
+  const srcParam = String(req.body?.sourceId || '');
+  const nidParam = String(req.body?.notificationId || '');
+  const key = String(req.body?.key || (srcParam && nidParam ? `${srcParam}:${nidParam}` : ''));
   const item = notificationStore.list().find(entry => entry.key === key);
-  if (!item) return res.status(404).json({ error: 'Notification not found' });
+  if (!item) {
+    if (pairing.role === 'member' && pairing.adminId) {
+      const adminPeer = deduplicatedPeerList().find(p => p.id === pairing.adminId);
+      if (adminPeer) {
+        const body = Buffer.from(JSON.stringify(req.body || {}), 'utf8');
+        const hdrs = { 'Content-Type': 'application/json', 'Content-Length': body.length, ...pairing.sign(adminPeer.id, 'POST', '/api/notifications/dismiss') };
+        const reqAdmin = http.request({ hostname: adminPeer.address || adminPeer.host, port: adminPeer.port, path: '/api/notifications/dismiss', method: 'POST', timeout: 4500, headers: hdrs }, r => r.resume());
+        reqAdmin.on('error', () => {}); reqAdmin.end(body);
+        return res.json({ status: 'relayed_to_admin' });
+      }
+    }
+    if (pairing.role === 'admin' && srcParam && nidParam && pairing.isTrusted(srcParam)) {
+      const event = { action: 'dismiss', notificationId: nidParam, originDeviceId: srcParam, originDeviceName: srcParam, targetIds: [] };
+      const source = deduplicatedPeerList().find(peer => peer.id === srcParam);
+      let sourceReached = false;
+      if (source) sourceReached = await postNotificationEvent(source, event);
+      if (!sourceReached) notificationRelayQueue.enqueue(srcParam, event);
+      await relayNotificationEvent({ ...event, action: 'remove' }, srcParam, new Set());
+      return res.json({ status: 'dismissed', sourceReached });
+    }
+    return res.status(404).json({ error: 'Notification not found' });
+  }
   notificationStore.remove(key); removeMirroredNotificationToast(key);
   const event = { action: 'dismiss', notificationId: item.notificationId, originDeviceId: item.sourceId,
     originDeviceName: item.sourceName, targetIds: [] };
   let sourceReached = false;
-  if (pairing.isTrusted(item.sourceId)) {
+  if (pairing.role === 'member' && !pairing.isTrusted(item.sourceId) && pairing.adminId) {
+    const stored = pairing.peers.get(pairing.adminId);
+    const adminPeer = deduplicatedPeerList().find(p => p.id === pairing.adminId) || (stored ? { id: stored.id, address: stored.host, port: stored.port } : null);
+    if (adminPeer) {
+      const body = Buffer.from(JSON.stringify({ key, sourceId: item.sourceId, notificationId: item.notificationId }), 'utf8');
+      const hdrs = { 'Content-Type': 'application/json', 'Content-Length': body.length, ...pairing.sign(adminPeer.id, 'POST', '/api/notifications/dismiss') };
+      const reqAdmin = http.request({ hostname: adminPeer.address || adminPeer.host, port: adminPeer.port, path: '/api/notifications/dismiss', method: 'POST', timeout: 4500, headers: hdrs }, r => r.resume());
+      reqAdmin.on('error', () => {}); reqAdmin.end(body);
+      sourceReached = true;
+    }
+  } else if (pairing.isTrusted(item.sourceId)) {
     const source = deduplicatedPeerList().find(peer => peer.id === item.sourceId);
     if (source) sourceReached = await postNotificationEvent(source, event);
     if (!sourceReached && pairing.role === 'admin') notificationRelayQueue.enqueue(item.sourceId, event);
@@ -725,6 +858,7 @@ app.post('/api/notifications/dismiss', async (req, res) => {
 app.post('/api/notifications/clear', (req, res) => {
   const removed = notificationStore.list();
   notificationStore.clear();
+  activeCallKey = null;
   for (const item of removed) removeMirroredNotificationToast(item.key);
   res.json({ status: 'cleared', count: removed.length });
 });
@@ -736,14 +870,17 @@ app.post('/api/call/action', async (req, res) => {
   if (!sourceId || sourceId.length > 128 || !notificationId || notificationId.length > 96 || !['answer', 'decline', 'mute', 'unmute', 'end'].includes(action))
     return res.status(400).json({ error: 'Invalid call action' });
   const item = notificationStore.list().find(entry => entry.sourceId === sourceId && entry.notificationId === notificationId);
-  const actionAvailable = item?.callNotification === true && Array.isArray(item.callActions) && item.callActions.some(value => value?.id === action);
+  const actionAvailable = item
+    ? (item.callNotification === true && Array.isArray(item.callActions) && item.callActions.some(value => value?.id === action))
+    : (pairing.role === 'admin' && !isLocalRequest(req));
   if (!actionAvailable) return res.status(409).json({ error: 'This call action is no longer available' });
-  if (!pairing.isTrusted(sourceId)) return res.status(403).json({ error: 'Call source is no longer trusted' });
-  const peer = deduplicatedPeerList().find(candidate => candidate.id === sourceId);
+  if (!pairing.isTrusted(sourceId) && !(pairing.role === 'member' && pairing.adminId)) return res.status(403).json({ error: 'Call source is no longer trusted' });
+  const peer = deduplicatedPeerList().find(candidate => candidate.id === sourceId)
+    || (pairing.role === 'member' && pairing.adminId ? deduplicatedPeerList().find(c => c.id === pairing.adminId) : null);
   if (!peer) return res.status(503).json({ error: 'The phone is currently offline' });
   const route = '/api/call/action';
-  const body = Buffer.from(JSON.stringify({ notificationId, action }), 'utf8');
-  const headers = { 'Content-Type': 'application/json', 'Content-Length': body.length, ...pairing.sign(sourceId, 'POST', route) };
+  const body = Buffer.from(JSON.stringify(peer.id === sourceId ? { notificationId, action } : { sourceId, notificationId, action }), 'utf8');
+  const headers = { 'Content-Type': 'application/json', 'Content-Length': body.length, ...pairing.sign(peer.id, 'POST', route) };
   const delivered = await new Promise(resolve => {
     const request = http.request({ hostname: peer.address || peer.host, port: peer.port, path: route, method: 'POST', timeout: 4500, headers }, response => {
       let responseBody = '';
@@ -788,25 +925,55 @@ app.post('/api/ring', (req, res) => {
 
 // Proxy ring request to target device (bypasses browser CORS / fetch restrictions)
 app.post('/api/ring-device', (req, res) => {
-  const { address, targetIp, port } = req.body || {};
+  const { address, targetIp, port, targetId } = req.body || {};
   const targetAddress = address || targetIp;
-  if (!targetAddress) return res.status(400).json({ error: 'Missing address' });
-  const targetPort = port || 52520;
-  const peerObj = Array.from(discoveredPeers.values()).find(p => p.address === targetAddress);
-  if (!peerObj || !pairing.isTrusted(peerObj.id)) return res.status(403).json({ error: 'Pair with this device first' });
-  const label = peerObj ? peerObj.name : targetAddress;
+  let destPeer = null;
+  let fwdTargetId = '';
+  let label = targetAddress || 'Device';
+
+  if (targetId && String(targetId).trim()) {
+    const tid = String(targetId).trim();
+    const direct = Array.from(discoveredPeers.values()).find(p => p.id === tid && pairing.isTrusted(p.id));
+    if (direct) {
+      destPeer = direct;
+      label = direct.name || tid;
+    } else if (pairing.role === 'member' && pairing.adminId) {
+      const stored = pairing.peers.get(pairing.adminId);
+      const adminPeer = discoveredPeers.get(pairing.adminId) || (stored ? { id: stored.id, address: stored.host, port: stored.port } : null);
+      if (!adminPeer) return res.status(503).json({ error: 'Group admin is offline' });
+      destPeer = adminPeer;
+      fwdTargetId = tid;
+      label = groupMembersCache.find(m => m.id === tid)?.name || tid;
+    } else {
+      return res.status(403).json({ error: 'Pair with this device first' });
+    }
+  } else {
+    if (!targetAddress) return res.status(400).json({ error: 'Missing address' });
+    const reqPort = Number(port) || 0;
+    const peerObj = Array.from(discoveredPeers.values()).find(p => p.address === targetAddress && (!reqPort || p.port === reqPort))
+      || Array.from(discoveredPeers.values()).find(p => p.address === targetAddress);
+    if (!peerObj || !pairing.isTrusted(peerObj.id)) return res.status(403).json({ error: 'Pair with this device first' });
+    destPeer = peerObj;
+    label = peerObj.name || targetAddress;
+  }
+
+  const hostAddr = destPeer.address || destPeer.host;
+  const hostPort = (fwdTargetId ? destPeer.port : (Number(port) || destPeer.port)) || PORT;
+  const headers = { 'Content-Length': 0, ...pairing.sign(destPeer.id, 'POST', '/api/ring') };
+  if (fwdTargetId) headers['X-ClipShare-Target-Id'] = fwdTargetId;
+
   const clientReq = http.request({
-    hostname: targetAddress,
-    port: targetPort,
+    hostname: hostAddr,
+    port: hostPort,
     path: '/api/ring',
     method: 'POST',
     timeout: 3000,
-    headers: { 'Content-Length': 0, ...pairing.sign(peerObj.id, 'POST', '/api/ring') }
+    headers
   }, (clientRes) => {
     let data = '';
     clientRes.on('data', chunk => data += chunk);
     clientRes.on('end', () => {
-      emitNotchActivity({ title: `Pinged ${label}`, subtitle: `${targetAddress}:${targetPort}`, kind: 'success' });
+      emitNotchActivity({ title: `Pinged ${label}`, subtitle: fwdTargetId ? 'Via Group Admin' : `${hostAddr}:${hostPort}`, kind: 'success' });
       res.json({ status: 'ok', deviceResponse: data });
     });
   });
@@ -828,6 +995,10 @@ app.post('/api/ring-device', (req, res) => {
 let phoneMirror = { peerId: null, frame: null, updatedAt: 0 };
 const phoneMirrorFrameTimes = [];
 const phoneMirrorClients = new Set();
+function canViewPhoneMirrorPeer(peerId) {
+  if (!peerId) return false;
+  return pairing.isTrusted(peerId) || groupMembersCache.some(m => m.id === peerId);
+}
 function writePhoneMirrorFrame(client, frame) {
   if (client.destroyed || client.writableNeedDrain) return;
   client.write(`--clipshare-frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`);
@@ -836,11 +1007,15 @@ function writePhoneMirrorFrame(client, frame) {
 }
 app.post('/api/phone-mirror/frame', (req, res) => {
   if (isLocalRequest(req)) return res.status(403).json({ error: 'A paired phone is required' });
-  if (!Buffer.isBuffer(req.body) || req.body.length < 4 || req.body.length > 1024 * 1024 ||
+  if (!Buffer.isBuffer(req.body) || req.body.length < 4 || req.body.length > 3 * 1024 * 1024 ||
       req.body[0] !== 0xff || req.body[1] !== 0xd8) return res.status(400).json({ error: 'JPEG frame required' });
-  if (phoneMirror.peerId && phoneMirror.peerId !== req.pairedDeviceId && Date.now() - phoneMirror.updatedAt < 4000)
-    return res.status(409).json({ error: 'Another phone is sharing its screen' });
-  phoneMirror = { peerId: req.pairedDeviceId, frame: req.body, updatedAt: Date.now() };
+  const isRelay = Boolean(req.headers['x-clipshare-group-relay'] && req.headers['x-clipshare-origin-id']);
+  const originPeerId = isRelay ? String(req.headers['x-clipshare-origin-id']).trim() : req.pairedDeviceId;
+  if (phoneMirror.peerId && phoneMirror.peerId !== originPeerId && Date.now() - phoneMirror.updatedAt < 4000) {
+    const currentPeer = discoveredPeers.get(phoneMirror.peerId) || groupMembersCache.find(member => member.id === phoneMirror.peerId);
+    return res.status(409).json({ error: `Screen sharing is busy. ${currentPeer?.name || 'Another peer'} is already sharing this PC.` });
+  }
+  phoneMirror = { peerId: originPeerId, frame: req.body, updatedAt: Date.now() };
   phoneMirrorFrameTimes.push(phoneMirror.updatedAt);
   while (phoneMirrorFrameTimes.length && phoneMirrorFrameTimes[0] < phoneMirror.updatedAt - 1000)
     phoneMirrorFrameTimes.shift();
@@ -848,16 +1023,20 @@ app.post('/api/phone-mirror/frame', (req, res) => {
   res.json({ status: 'ok' });
 });
 app.post('/api/phone-mirror/stop', (req, res) => {
-  if (!isLocalRequest(req) && phoneMirror.peerId === req.pairedDeviceId)
+  const isRelay = Boolean(req.headers['x-clipshare-group-relay'] && req.headers['x-clipshare-origin-id']);
+  const originPeerId = isRelay ? String(req.headers['x-clipshare-origin-id']).trim() : req.pairedDeviceId;
+  if (!isLocalRequest(req) && phoneMirror.peerId === originPeerId)
     phoneMirror = { peerId: null, frame: null, updatedAt: 0 };
   if (!phoneMirror.peerId) phoneMirrorFrameTimes.length = 0;
   res.json({ status: 'ok' });
 });
 app.get('/api/phone-mirror/status', (req, res) => {
   if (!isLocalRequest(req)) return res.status(403).end();
-  const active = !!phoneMirror.frame && Date.now() - phoneMirror.updatedAt < 4000 && pairing.isTrusted(phoneMirror.peerId);
+  const active = !!phoneMirror.frame && Date.now() - phoneMirror.updatedAt < 4000 && canViewPhoneMirrorPeer(phoneMirror.peerId);
+  const owner = active ? discoveredPeers.get(phoneMirror.peerId) || groupMembersCache.find(member => member.id === phoneMirror.peerId) : null;
   res.json({ active, peerId: active ? phoneMirror.peerId : null,
     updatedAt: active ? phoneMirror.updatedAt : null,
+    peerName: active ? owner?.name || phoneMirror.peerId : null,
     fps: active ? phoneMirrorFrameTimes.filter(time => time >= Date.now() - 1000).length : 0 });
 });
 app.get('/api/phone-mirror/stream', (req, res) => {
@@ -869,13 +1048,13 @@ app.get('/api/phone-mirror/stream', (req, res) => {
     'X-Content-Type-Options': 'nosniff'
   });
   phoneMirrorClients.add(res);
-  if (phoneMirror.frame && Date.now() - phoneMirror.updatedAt < 4000 && pairing.isTrusted(phoneMirror.peerId))
+  if (phoneMirror.frame && Date.now() - phoneMirror.updatedAt < 4000 && canViewPhoneMirrorPeer(phoneMirror.peerId))
     writePhoneMirrorFrame(res, phoneMirror.frame);
   req.on('close', () => phoneMirrorClients.delete(res));
 });
 app.get('/api/phone-mirror/frame', (req, res) => {
   if (!isLocalRequest(req)) return res.status(403).end();
-  if (!phoneMirror.frame || Date.now() - phoneMirror.updatedAt >= 4000 || !pairing.isTrusted(phoneMirror.peerId))
+  if (!phoneMirror.frame || Date.now() - phoneMirror.updatedAt >= 4000 || !canViewPhoneMirrorPeer(phoneMirror.peerId))
     return res.status(404).end();
   res.setHeader('Content-Type', 'image/jpeg');
   res.setHeader('Cache-Control', 'no-store');
@@ -932,6 +1111,8 @@ app.post('/api/input', (req, res) => {
     sendInputCmd('scroll ' + ((dy || 0) * 120));
   } else if (type === 'setpos') {
     sendInputCmd('setpos ' + Math.round(req.body.x || 0) + ' ' + Math.round(req.body.y || 0));
+  } else if (type === 'setpos_norm') {
+    sendInputCmd('setpos_norm ' + Math.round(req.body.x || 0) + ' ' + Math.round(req.body.y || 0));
   } else if (type === 'key') {
     sendInputCmd('key ' + (req.body.key || ''));
   }
@@ -952,15 +1133,41 @@ app.get('/api/pc-clipboard', async (req, res) => {
 });
 
 app.post('/api/send-direct', async (req, res) => {
-  const { address, port, text } = req.body;
-  if (!address || !text) return res.status(400).json({ error: 'Missing parameters' });
+  const { address, port, text, targetId } = req.body || {};
+  if (!text || (!address && !targetId)) return res.status(400).json({ error: 'Missing parameters' });
   latestClipboardText = text;
   latestClipboardSource = 'This PC';
   lastCopiedText = normalizeClipText(text);
-  const peerObj = Array.from(discoveredPeers.values()).find(p => p.address === address);
-  if (!peerObj || !pairing.isTrusted(peerObj.id)) return res.status(403).json({ error: 'Pair with this device first' });
-  const label = peerObj ? peerObj.name : address;
-  const success = await sendToSinglePeer({ ...peerObj, port: port || peerObj.port }, text);
+
+  let peerObj = null;
+  let fwdTargetId = '';
+  let label = address || 'Device';
+
+  if (targetId && String(targetId).trim()) {
+    const tid = String(targetId).trim();
+    const direct = Array.from(discoveredPeers.values()).find(p => p.id === tid && pairing.isTrusted(p.id));
+    if (direct) {
+      peerObj = direct;
+      label = direct.name || tid;
+    } else if (pairing.role === 'member' && pairing.adminId) {
+      const stored = pairing.peers.get(pairing.adminId);
+      peerObj = discoveredPeers.get(pairing.adminId) || (stored ? { id: stored.id, address: stored.host, port: stored.port, name: stored.name } : null);
+      if (!peerObj) return res.status(503).json({ error: 'Group admin is offline' });
+      fwdTargetId = tid;
+      label = groupMembersCache.find(m => m.id === tid)?.name || tid;
+    } else {
+      return res.status(403).json({ error: 'Pair with this device first' });
+    }
+  } else {
+    const reqPort = Number(port) || 0;
+    peerObj = Array.from(discoveredPeers.values()).find(p => p.address === address && (!reqPort || p.port === reqPort))
+      || Array.from(discoveredPeers.values()).find(p => p.address === address);
+    if (!peerObj || !pairing.isTrusted(peerObj.id)) return res.status(403).json({ error: 'Pair with this device first' });
+    label = peerObj.name || address;
+  }
+
+  const dest = fwdTargetId ? peerObj : { ...peerObj, port: Number(port) || peerObj.port };
+  const success = await sendToSinglePeer(dest, text, crypto.randomUUID().slice(0, 8), false, DEVICE_NAME, fwdTargetId);
   emitNotchActivity({
     title: success ? 'Sent Text' : 'Send Failed',
     subtitle: success ? `To ${label}` : `Could not reach ${label}`,
@@ -1092,7 +1299,7 @@ function removeMirroredNotificationToast(key) {
   } catch (_) {}
 }
 
-async function relayGroupUpload(filePath, fileName, senderName, senderId, screenshot, targetId = '', transferId = '') {
+async function relayGroupUpload(filePath, fileName, senderName, senderId, screenshot, targetId = '', transferId = '', sha256Hex = '') {
   if (pairing.role !== 'admin' || !senderId || !pairing.isTrusted(senderId)) return [];
   const route = screenshot ? '/api/upload-screenshot' : '/api/upload';
   const peers = deduplicatedPeerList().filter(peer => peer.id !== senderId && pairing.isTrusted(peer.id) &&
@@ -1101,14 +1308,21 @@ async function relayGroupUpload(filePath, fileName, senderName, senderId, screen
   const stat = await fs.promises.stat(filePath);
   const boundary = 'clipshare-' + crypto.randomUUID();
   const safeName = safeFileName(fileName);
-  const pre = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="senderName"\r\n\r\n${senderName}\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${safeName}"\r\nContent-Type: application/octet-stream\r\n\r\n`);
+  const pre = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="senderName"\r\n\r\n${senderName}\r\n--${boundary}\r\nContent-Disposition: form-data; name="transferId"\r\n\r\n${transferId || crypto.randomUUID()}\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${safeName}"\r\nContent-Type: application/octet-stream\r\n\r\n`);
   const post = Buffer.from(`\r\n--${boundary}--\r\n`);
   return Promise.all(peers.map(peer => new Promise(resolve => {
     const id = transferId || crypto.randomUUID();
-    const req = http.request({ hostname: peer.address, port: peer.port, path: route, method: 'POST', timeout: 30000,
-      headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}`,
-        'Content-Length': pre.length + stat.size + post.length, 'X-ClipShare-Transfer-Id': id,
-        'X-ClipShare-Group-Relay': DEVICE_ID, ...pairing.sign(peer.id, 'POST', route) } }, response => {
+    const hdrs = {
+      'Content-Type': `multipart/form-data; boundary=${boundary}`,
+      'Content-Length': pre.length + stat.size + post.length,
+      'X-ClipShare-Transfer-Id': id,
+      'X-ClipShare-Sender-Name': String(senderName || 'Device'),
+      'X-ClipShare-File-Name': safeName,
+      'X-ClipShare-Group-Relay': DEVICE_ID,
+      ...pairing.sign(peer.id, 'POST', route)
+    };
+    if (sha256Hex) hdrs['X-ClipShare-Sha256'] = sha256Hex;
+    const req = http.request({ hostname: peer.address, port: peer.port, path: route, method: 'POST', timeout: 30000, headers: hdrs }, response => {
       response.resume();
       response.on('end', () => resolve(response.statusCode >= 200 && response.statusCode < 300));
     });
@@ -1131,7 +1345,7 @@ const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, tempDir),
   filename: (req, file, cb) => cb(null, `${crypto.randomUUID()}_${safeFileName(file.originalname)}`)
 });
-const upload = multer({ storage, limits: { fileSize: 100 * 1024 * 1024, files: 1, parts: 16 } });
+const upload = multer({ storage, limits: { fileSize: 210 * 1024 * 1024, files: 1, parts: 16 } });
 
 const pendingStorage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, tempDir),
@@ -1167,6 +1381,7 @@ setInterval(() => {
 }, 60000);
 
 const completedTransfers = new Map();
+const inFlightTransfers = new Set();
 
 function checkDuplicateUploadTransfer(req, res, next) {
   const transferId = String(req.headers['x-clipshare-transfer-id'] || '').trim();
@@ -1176,6 +1391,13 @@ function checkDuplicateUploadTransfer(req, res, next) {
       console.log(`🔁 Duplicate transfer ignored (transferId=${transferId})`);
       return res.json({ status: 'saved', file: existing.file || '', duplicate: true });
     }
+    if (inFlightTransfers.has(transferId)) {
+      return res.json({ status: 'saved', file: '', duplicate: true });
+    }
+    inFlightTransfers.add(transferId);
+    const release = () => inFlightTransfers.delete(transferId);
+    res.once('finish', release);
+    res.once('close', release);
   }
   next();
 }
@@ -1310,7 +1532,7 @@ app.post('/api/upload', checkDuplicateUploadTransfer, trackIncomingUploadProgres
 });
 
 // Endpoint for screenshot notifications
-app.post('/api/upload-screenshot', receiveSingleFile(uploadScreenshot), async (req, res) => {
+app.post('/api/upload-screenshot', checkDuplicateUploadTransfer, receiveSingleFile(uploadScreenshot), async (req, res) => {
   if (req.file) {
     const senderId = req.pairedDeviceId || '';
     const senderName = String((req.body && req.body.senderName) || 'Remote Device').trim();
@@ -1374,8 +1596,10 @@ app.post('/api/upload-screenshot', receiveSingleFile(uploadScreenshot), async (r
     };
     pendingScreenshots.push(item);
     console.log(`📸 Received pending screenshot from ${item.senderName}: "${item.originalName}"`);
-    if (!relayed && !targetId && pairing.role === 'admin' && senderId) relayGroupUpload(item.tempPath, item.originalName, senderName, senderId, true, '', transferId)
-      .catch(error => console.warn(`[group] screenshot relay failed: ${error.message}`));
+    if (!relayed && !targetId && pairing.role === 'admin' && senderId) {
+      await relayGroupUpload(item.tempPath, item.originalName, senderName, senderId, true, '', transferId)
+        .catch(error => console.warn(`[group] screenshot relay failed: ${error.message}`));
+    }
     emitNotchActivity({
       title: 'Incoming Screenshot',
       subtitle: `From ${item.senderName}`,
@@ -1452,15 +1676,17 @@ app.post('/api/send-file-to-device', (req, res) => {
   let filePath = '';
   let targetAddress = '';
   let targetPort = PORT;
+  let targetId = '';
 
   if (req.is('application/json')) {
     filePath = req.body && req.body.filePath;
     targetAddress = req.body && req.body.address;
+    targetId = String((req.body && req.body.targetId) || '').trim();
     if (req.body && req.body.port) targetPort = parseInt(req.body.port, 10);
   } else {
     return upload.single('file')(req, res, () => {
       if (!req.file) return res.status(400).json({ error: 'No file' });
-      dispatchFile(req.file.path, req.file.originalname, req.body.address, req.body.port, res, true);
+      dispatchFile(req.file.path, req.file.originalname, req.body.address, req.body.port, res, true, req.body.targetId || '');
     });
   }
 
@@ -1468,7 +1694,7 @@ app.post('/api/send-file-to-device', (req, res) => {
     return res.status(400).json({ error: 'File path does not exist on PC' });
   }
 
-  dispatchFile(filePath, path.basename(filePath), targetAddress, targetPort, res, false);
+  dispatchFile(filePath, path.basename(filePath), targetAddress, targetPort, res, false, targetId);
 });
 
 function collectFilesRecursively(inputPath, outList) {
@@ -1486,14 +1712,32 @@ function collectFilesRecursively(inputPath, outList) {
   } catch (e) {}
 }
 
-function resolveDispatchTargets(targetAddress, targetPort) {
+function resolveDispatchTargets(targetAddress, targetPort, targetId = '') {
+  if (targetId && String(targetId).trim()) {
+    const tid = String(targetId).trim();
+    const direct = Array.from(discoveredPeers.values()).find(p => p.id === tid && pairing.isTrusted(p.id));
+    if (direct) {
+      return [{ id: direct.id, address: direct.address, port: direct.port || PORT, name: direct.name || tid }];
+    }
+    if (pairing.role === 'member' && pairing.adminId) {
+      const stored = pairing.peers.get(pairing.adminId);
+      const adminPeer = discoveredPeers.get(pairing.adminId) || (stored ? { id: stored.id, address: stored.host, port: stored.port, name: stored.name } : null);
+      if (adminPeer && (adminPeer.address || adminPeer.host)) {
+        const display = groupMembersCache.find(m => m.id === tid)?.name || tid;
+        return [{ id: adminPeer.id, address: adminPeer.address || adminPeer.host, port: adminPeer.port || PORT, name: display, targetId: tid }];
+      }
+    }
+    return [];
+  }
   if (targetAddress && !targetAddress.includes('mscorlib') && !targetAddress.includes('Address(')) {
-    const peerObj = Array.from(discoveredPeers.values()).find(p => p.address === targetAddress);
+    const reqPort = Number(targetPort) || 0;
+    const peerObj = Array.from(discoveredPeers.values()).find(p => p.address === targetAddress && (!reqPort || p.port === reqPort))
+      || Array.from(discoveredPeers.values()).find(p => p.address === targetAddress);
     if (!peerObj || !pairing.isTrusted(peerObj.id)) return [];
     return [{
       id: peerObj.id,
       address: targetAddress,
-      port: targetPort || (peerObj ? peerObj.port : PORT) || PORT,
+      port: reqPort || (peerObj ? peerObj.port : PORT) || PORT,
       name: peerObj ? peerObj.name : targetAddress
     }];
   }
@@ -1521,18 +1765,22 @@ function sendChunkedHttpUpload(target, body, fileName, transferId) {
     });
 
     const boundary = body.__boundary;
+    const hdrs = {
+      'Content-Type': `multipart/form-data; boundary=${boundary}`,
+      'Content-Length': totalBytes,
+      'X-ClipShare-Transfer-Id': transferId,
+      'X-ClipShare-Sha256': body.__sha256,
+      'X-ClipShare-Sender-Name': DEVICE_NAME,
+      'X-ClipShare-File-Name': fileName,
+      ...pairing.sign(target.id, 'POST', '/api/upload')
+    };
+    if (target.targetId) hdrs['X-ClipShare-Target-Id'] = target.targetId;
     const request = http.request({
       hostname: target.address,
       port: target.port,
       path: '/api/upload',
       method: 'POST',
-      headers: {
-        'Content-Type': `multipart/form-data; boundary=${boundary}`,
-        'Content-Length': totalBytes,
-        'X-ClipShare-Transfer-Id': transferId,
-        'X-ClipShare-Sha256': body.__sha256,
-        ...pairing.sign(target.id, 'POST', '/api/upload')
-      },
+      headers: hdrs,
       timeout: 30000
     }, (response) => {
       response.resume();
@@ -1579,8 +1827,8 @@ function sendChunkedHttpUpload(target, body, fileName, transferId) {
   });
 }
 
-async function dispatchFileAsync(absPath, originalName, targetAddress, targetPort, shouldDelete) {
-  const targets = resolveDispatchTargets(targetAddress, targetPort);
+async function dispatchFileAsync(absPath, originalName, targetAddress, targetPort, shouldDelete, targetId = '') {
+  const targets = resolveDispatchTargets(targetAddress, targetPort, targetId);
   if (targets.length === 0) {
     if (shouldDelete) try { fs.unlinkSync(absPath); } catch (e) {}
     return { status: 'no_targets', okCount: 0, targetCount: 0, error: 'No connected devices found on Wi-Fi' };
@@ -1589,11 +1837,12 @@ async function dispatchFileAsync(absPath, originalName, targetAddress, targetPor
   try {
     const boundary = '----WebKitFormBoundary' + Math.random().toString(36).substring(2);
     const fileData = fs.readFileSync(absPath);
+    const escapedFileName = String(originalName || 'file').replace(/[\r\n"]/g, '_');
     const header = Buffer.from(
       `--${boundary}\r\n` +
       `Content-Disposition: form-data; name="senderName"\r\n\r\n${DEVICE_NAME}\r\n` +
       `--${boundary}\r\n` +
-      `Content-Disposition: form-data; name="file"; filename="${originalName}"\r\n` +
+      `Content-Disposition: form-data; name="file"; filename="${escapedFileName}"\r\n` +
       `Content-Type: application/octet-stream\r\n\r\n`
     );
     const footer = Buffer.from(`\r\n--${boundary}--\r\n`);
@@ -1641,8 +1890,8 @@ async function dispatchFileAsync(absPath, originalName, targetAddress, targetPor
   }
 }
 
-function dispatchFile(absPath, originalName, targetAddress, targetPort, res, shouldDelete) {
-  dispatchFileAsync(absPath, originalName, targetAddress, targetPort, shouldDelete).then((result) => {
+function dispatchFile(absPath, originalName, targetAddress, targetPort, res, shouldDelete, targetId = '') {
+  dispatchFileAsync(absPath, originalName, targetAddress, targetPort, shouldDelete, targetId).then((result) => {
     if (result.status === 'no_targets') {
       return res.status(400).json({ error: result.error });
     }
@@ -1655,7 +1904,7 @@ function dispatchFile(absPath, originalName, targetAddress, targetPort, res, sho
 
 // Send multiple files and/or folders selected or dropped onto the Windows notch
 app.post('/api/send-paths', async (req, res) => {
-  const { paths, address, port } = req.body || {};
+  const { paths, address, port, targetId } = req.body || {};
   const rawPaths = Array.isArray(paths) ? paths : [];
   const files = [];
   for (const p of rawPaths) {
@@ -1668,7 +1917,7 @@ app.post('/api/send-paths', async (req, res) => {
     emitNotchActivity({ title: 'No Valid Files', subtitle: 'Selected path contained no files', kind: 'error' });
     return res.status(400).json({ error: 'No valid files found' });
   }
-  const targets = resolveDispatchTargets(address, Number(port) || PORT);
+  const targets = resolveDispatchTargets(address, Number(port) || PORT, targetId || '');
   if (targets.length === 0) {
     emitNotchActivity({ title: 'No Devices Found', subtitle: 'Connect a device on Wi-Fi first', kind: 'error' });
     return res.status(400).json({ error: 'No connected devices found on Wi-Fi' });
@@ -1676,7 +1925,7 @@ app.post('/api/send-paths', async (req, res) => {
 
   let sentFiles = 0;
   for (const fp of uniqueFiles) {
-    const r = await dispatchFileAsync(fp, path.basename(fp), address, Number(port) || PORT, false);
+    const r = await dispatchFileAsync(fp, path.basename(fp), address, Number(port) || PORT, false, targetId || '');
     if (r.okCount > 0) sentFiles++;
   }
 
@@ -2023,10 +2272,13 @@ app.get('/api/notch-state', (req, res) => {
     ? (latestClipboardText.length > 260 ? latestClipboardText.slice(0, 260) : latestClipboardText)
     : '';
   res.json({
+    deviceId: DEVICE_ID,
     deviceName: DEVICE_NAME,
     port: PORT,
     notchActive,
     groupConnectionState: getGroupConnectionState(),
+    pairing: pairing.snapshot(),
+    groupMembers: getEffectiveGroupMembers(),
     remoteSession: remoteSessions.snapshot(),
     downloadsDir,
     peers: deduplicatedPeerList(),
@@ -2305,10 +2557,10 @@ app.post('/api/clipboard', async (req, res) => {
     }
     const peer = deduplicatedPeerList().find(item => item.id === targetId);
     if (!peer) return res.status(503).json({ error: 'Selected group member is offline' });
-    const sent = await sendToSinglePeer(peer, text, crypto.randomUUID().slice(0, 8), true);
+    const sent = await sendToSinglePeer(peer, text, crypto.randomUUID().slice(0, 8), true, senderName || DEVICE_NAME);
     return res.status(sent ? 200 : 502).json({ status: sent ? 'received' : 'failed' });
   }
-  if (typeof text === 'string') {
+  if (typeof text === 'string' && text.trim().length > 0) {
     const normalizedIncoming = normalizeClipText(text);
     const sender = senderName || 'Device';
     try {
@@ -2325,7 +2577,7 @@ app.post('/api/clipboard', async (req, res) => {
       if (!relayed && !targetId && pairing.role === 'admin' && req.pairedDeviceId) {
         const targets = deduplicatedPeerList().filter(p => p.id !== req.pairedDeviceId);
         for (const peer of targets) {
-          sendToSinglePeer(peer, text, crypto.randomUUID().slice(0, 8), true)
+          sendToSinglePeer(peer, text, crypto.randomUUID().slice(0, 8), true, sender)
             .catch(error => console.warn(`[clipboard] relay failed destination=${peer.id} reason=${error.message}`));
         }
       }
@@ -2369,12 +2621,12 @@ app.post('/api/clipboard', async (req, res) => {
   res.status(400).json({ error: 'Invalid payload' });
 });
 
-function sendToSinglePeer(peer, text, eventId = crypto.randomUUID().slice(0, 8), groupRelay = false) {
+function sendToSinglePeer(peer, text, eventId = crypto.randomUUID().slice(0, 8), groupRelay = false, senderNameOverride = DEVICE_NAME, targetId = '') {
   return new Promise((resolve) => {
     const payload = JSON.stringify({
       text,
       senderId: DEVICE_ID,
-      senderName: DEVICE_NAME,
+      senderName: senderNameOverride || DEVICE_NAME,
       groupRelay,
       timestamp: Date.now()
     });
@@ -2399,7 +2651,8 @@ function sendToSinglePeer(peer, text, eventId = crypto.randomUUID().slice(0, 8),
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(payload),
           ...pairing.sign(peer.id, 'POST', '/api/clipboard'),
-          ...(groupRelay ? { 'X-ClipShare-Group-Relay': DEVICE_ID } : {})
+          ...(groupRelay ? { 'X-ClipShare-Group-Relay': DEVICE_ID } : {}),
+          ...(targetId ? { 'X-ClipShare-Target-Id': targetId } : {})
         },
         timeout: 2500
       }, (res) => {
@@ -2494,16 +2747,12 @@ function startClipboardMonitor() {
       try {
         const text = Buffer.from(line.slice(delimiter + 1), 'base64').toString('utf8');
         clipboardMonitorText = text;
-        if (!text.trim()) {
-          latestClipboardText = '';
-          latestClipboardSource = 'This PC';
-        }
         if (!clipboardMonitorReady) {
           clipboardMonitorReady = true;
-          latestClipboardText = text;
+          if (text.trim()) latestClipboardText = text;
           lastCopiedText = normalizeClipText(text);
           console.log('[clipboard] monitor ready');
-        } else {
+        } else if (text.trim()) {
           processClipboardChange(text).catch(error => console.error(`[clipboard] processing failed: ${error.message}`));
         }
       } catch (error) { console.error(`[clipboard] monitor output invalid: ${error.message}`); }
@@ -2935,6 +3184,9 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   const knownPeerFailures = new Map();
   setInterval(async () => {
     if (discoveryStopped) return;
+    if (pairing.role === 'member') {
+      refreshGroupMembersFromAdmin().catch(() => {});
+    }
     // Reconnect paired devices even after transient probe failures removed
     // them from the visible discovery list.
     await Promise.all([...pairing.peers.values()].map(peer => {
@@ -2955,14 +3207,15 @@ const server = app.listen(PORT, '0.0.0.0', () => {
         }
       }
     }
-  }, 20000);
+  }, 10000);
 });
 
 function getLocalIPv4() {
   const interfaces = os.networkInterfaces();
   for (const name of Object.keys(interfaces)) {
+    if (/^(vEthernet|vgate|VMware|VirtualBox|Loopback|Docker|WSL|Tailscale|WireGuard)/i.test(name)) continue;
     for (const net of interfaces[name]) {
-      if (net.family === 'IPv4' && !net.internal) return net.address;
+      if ((net.family === 'IPv4' || net.family === 4) && !net.internal && !String(net.address).startsWith('169.254.')) return net.address;
     }
   }
   return null;

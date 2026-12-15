@@ -2,29 +2,34 @@ import SwiftUI
 import UIKit
 
 struct ScreenMirrorView: View {
-    let peer: DevicePeer
+    let target: RemoteSessionTarget
     @Environment(\.dismiss) private var dismiss
 
     @State private var inputClient: RemoteInputClient?
     @State private var currentFrame: UIImage?
     @State private var streamTask: Task<Void, Never>?
+    @State private var streamStatusText: String?
 
     @State private var cursorPos = CGPoint(x: 150, y: 100)
     @State private var lastTrackpadPos: CGPoint?
     @State private var isDragging = false
+    @State private var isMirrorDragging = false
 
     @State private var shiftOn = false
     @State private var ctrlOn = false
     @State private var altOn = false
     @State private var capsOn = false
 
-    private let keyboardRows: [[String]] = [
-        ["Esc", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "⌫"],
-        ["Tab", "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "[", "]", "\\"],
-        ["Caps", "a", "s", "d", "f", "g", "h", "j", "k", "l", ";", "'", "Enter"],
-        ["⇧", "z", "x", "c", "v", "b", "n", "m", ",", ".", "/", "⇧"],
-        ["Ctrl", "Alt", "Win", "Space", "←", "↓", "↑", "→"]
-    ]
+    private var keyboardRows: [[String]] {
+        let superLabel = target.os.lowercased().contains("mac") || target.os.lowercased().contains("darwin") ? "Cmd" : "Win"
+        return [
+            ["Esc", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "⌫"],
+            ["Tab", "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "[", "]", "\\"],
+            ["Caps", "a", "s", "d", "f", "g", "h", "j", "k", "l", ";", "'", "Enter"],
+            ["⇧", "z", "x", "c", "v", "b", "n", "m", ",", ".", "/", "⇧"],
+            ["Ctrl", "Alt", superLabel, "Space", "←", "↓", "↑", "→"]
+        ]
+    }
 
     var body: some View {
         ZStack {
@@ -37,7 +42,7 @@ struct ScreenMirrorView: View {
                     Circle()
                         .fill(Color(red: 0x22 / 255, green: 0xC5 / 255, blue: 0x5E / 255))
                         .frame(width: 8, height: 8)
-                    Text("ClipShare Dual Screen • Live PC Mirror")
+                    Text("ClipShare Mirror • \(target.displayName)")
                         .font(.caption.bold())
                         .foregroundStyle(.white)
                         .lineLimit(1)
@@ -75,7 +80,12 @@ struct ScreenMirrorView: View {
             .padding(.vertical, 6)
         }
         .onAppear {
-            inputClient = RemoteInputClient(peerHost: peer.host, peerPort: peer.port)
+            inputClient = RemoteInputClient(
+                peerHost: target.transportPeer.host,
+                peerPort: target.transportPeer.port,
+                peerId: target.transportPeer.id,
+                targetId: target.targetId
+            )
             startStream()
         }
         .onDisappear {
@@ -86,6 +96,7 @@ struct ScreenMirrorView: View {
 
     private var mirrorCanvas: some View {
         GeometryReader { geo in
+            let activeRect = fittedImageRect(in: geo.size, imageSize: currentFrame?.size)
             ZStack {
                 RoundedRectangle(cornerRadius: 12)
                     .fill(Color.black)
@@ -102,9 +113,11 @@ struct ScreenMirrorView: View {
                 } else {
                     VStack(spacing: 8) {
                         ProgressView().tint(.white)
-                        Text("Connecting to \(peer.name)...")
+                        Text(streamStatusText ?? "Connecting to \(target.displayName)...")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
                     }
                 }
 
@@ -123,23 +136,50 @@ struct ScreenMirrorView: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        let w = max(geo.size.width, 1)
-                        let h = max(geo.size.height, 1)
-                        let x = min(max(value.location.x, 0), w)
-                        let y = min(max(value.location.y, 0), h)
-                        cursorPos = CGPoint(x: x, y: y)
-                        let normX = Int((x / w) * 65535)
-                        let normY = Int((y / h) * 65535)
-                        inputClient?.sendSetPosNorm(x: normX, y: normY)
+                        let clampedX = min(max(value.location.x, activeRect.minX), activeRect.maxX)
+                        let clampedY = min(max(value.location.y, activeRect.minY), activeRect.maxY)
+                        cursorPos = CGPoint(x: clampedX, y: clampedY)
+                        let relX = (clampedX - activeRect.minX) / max(activeRect.width, 1)
+                        let relY = (clampedY - activeRect.minY) / max(activeRect.height, 1)
+                        inputClient?.sendSetPosNorm(
+                            x: Int(min(max(relX, 0), 1) * 65535),
+                            y: Int(min(max(relY, 0), 1) * 65535)
+                        )
+                        let moved = hypot(value.translation.width, value.translation.height)
+                        if moved >= 8 && !isMirrorDragging {
+                            isMirrorDragging = true
+                            inputClient?.sendMouseDown("left")
+                        }
                     }
                     .onEnded { value in
                         let moved = hypot(value.translation.width, value.translation.height)
-                        if moved < 6 {
+                        if isMirrorDragging {
+                            inputClient?.sendMouseUp("left")
+                            isMirrorDragging = false
+                        } else if moved < 6 {
                             inputClient?.sendClick("left")
                         }
                     }
             )
         }
+    }
+
+    private func fittedImageRect(in container: CGSize, imageSize: CGSize?) -> CGRect {
+        guard container.width > 1, container.height > 1 else {
+            return CGRect(origin: .zero, size: CGSize(width: 1, height: 1))
+        }
+        guard let imageSize, imageSize.width > 1, imageSize.height > 1 else {
+            return CGRect(origin: .zero, size: container)
+        }
+        let scale = min(container.width / imageSize.width, container.height / imageSize.height)
+        let w = imageSize.width * scale
+        let h = imageSize.height * scale
+        return CGRect(
+            x: (container.width - w) * 0.5,
+            y: (container.height - h) * 0.5,
+            width: w,
+            height: h
+        )
     }
 
     private var controlPanel: some View {
@@ -164,8 +204,8 @@ struct ScreenMirrorView: View {
                             if let prev = lastTrackpadPos {
                                 let dx = value.location.x - prev.x
                                 let dy = value.location.y - prev.y
-                                let newX = min(max(cursorPos.x + dx * 1.5, 0), 400)
-                                let newY = min(max(cursorPos.y + dy * 1.5, 0), 260)
+                                let newX = min(max(cursorPos.x + dx * 1.5, 0), max(geo.size.width * 2, 400))
+                                let newY = min(max(cursorPos.y + dy * 1.5, 0), max(geo.size.height * 2, 260))
                                 cursorPos = CGPoint(x: newX, y: newY)
                                 inputClient?.sendMove(dx: Int(dx * 1.5), dy: Int(dy * 1.5))
                             }
@@ -262,11 +302,19 @@ struct ScreenMirrorView: View {
         case "Tab": mapped = "{TAB}"
         case "Enter": mapped = "{ENTER}"
         case "Space": mapped = "{SPACE}"
-        case "Win": mapped = "^{ESC}"
+        case "Win", "Cmd": mapped = "^{ESC}"
         case "←": mapped = "{LEFT}"
         case "→": mapped = "{RIGHT}"
         case "↑": mapped = "{UP}"
         case "↓": mapped = "{DOWN}"
+        case "+": mapped = "{+}"
+        case "^": mapped = "{^}"
+        case "%": mapped = "{%}"
+        case "~": mapped = "{~}"
+        case "(": mapped = "{(}"
+        case ")": mapped = "{)}"
+        case "{": mapped = "{{}"
+        case "}": mapped = "{}}"
         default:
             if label.count == 1, let ch = label.lowercased().first {
                 if ch >= "a" && ch <= "z" {
@@ -295,15 +343,41 @@ struct ScreenMirrorView: View {
             let cfg = URLSessionConfiguration.ephemeral
             cfg.timeoutIntervalForRequest = 1.5
             let session = URLSession(configuration: cfg)
-            guard let url = URL(string: "http://\(peer.host):\(peer.port)/api/screen-frame") else { return }
+            let norm = PairingManager.normalizeAddress(target.transportPeer.host)
+            let urlHost = norm.contains(":") ? "[\(norm)]" : norm
+            guard let url = URL(string: "http://\(urlHost):\(target.transportPeer.port)/api/screen-frame") else { return }
 
             while !Task.isCancelled {
                 var request = URLRequest(url: url)
-                guard PairingManager.shared.authorize(&request, peerId: peer.id) else { break }
+                if let tid = target.targetId, !tid.isEmpty {
+                    request.setValue(tid, forHTTPHeaderField: "X-ClipShare-Target-Id")
+                }
+                guard PairingManager.shared.authorize(&request, peerId: target.transportPeer.id) else {
+                    await MainActor.run {
+                        streamStatusText = "Device must be paired before mirroring."
+                    }
+                    break
+                }
                 if let (data, resp) = try? await session.data(for: request),
-                   (resp as? HTTPURLResponse)?.statusCode == 200,
-                   let img = UIImage(data: data) {
-                    await MainActor.run { currentFrame = img }
+                   let http = resp as? HTTPURLResponse {
+                    if http.statusCode == 200, let img = UIImage(data: data) {
+                        await MainActor.run {
+                            streamStatusText = nil
+                            currentFrame = img
+                        }
+                    } else if http.statusCode == 403,
+                              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                              let errCode = json["error"] as? String {
+                        await MainActor.run {
+                            if errCode == "remote_control_approval_required" {
+                                streamStatusText = "Waiting for user approval on \(target.displayName)..."
+                            } else if errCode == "remote_control_denied" {
+                                streamStatusText = "Remote control declined on \(target.displayName). Retry shortly."
+                            }
+                        }
+                        try? await Task.sleep(nanoseconds: 900_000_000)
+                        continue
+                    }
                 }
                 try? await Task.sleep(nanoseconds: 80_000_000)
             }

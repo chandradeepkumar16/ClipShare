@@ -240,13 +240,18 @@ final class MacFileStorageService {
                       let modDate = vals.contentModificationDate,
                       modDate >= cutoff else { continue }
 
+                let fileSize = Int64(vals.fileSize ?? 0)
+                if MacPhotoDismissalStore.shared.isDismissed(path: itemURL.path, modifiedAt: modDate, size: fileSize) {
+                    continue
+                }
+
                 seenPaths.insert(itemURL.path)
                 results.append(RecentPhotoItem(
                     id: itemURL.path,
                     name: itemURL.lastPathComponent,
                     url: itemURL,
                     modifiedAt: modDate,
-                    size: Int64(vals.fileSize ?? 0)
+                    size: fileSize
                 ))
             }
         }

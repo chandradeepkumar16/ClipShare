@@ -36,19 +36,29 @@ class ClipSyncService : Service() {
         const val ACTION_DISMISS_SCREENSHOT = "com.clipshare.app.ACTION_DISMISS_SCREENSHOT"
         const val ACTION_QUIT = "com.clipshare.app.ACTION_QUIT"
         const val ACTION_NOTCH_EVENT = "com.clipshare.app.ACTION_NOTCH_EVENT"
+        const val ACTION_STOP_RING = "com.clipshare.app.ACTION_STOP_RING"
+        const val ACTION_CALL_ACTION = "com.clipshare.app.ACTION_CALL_ACTION"
         private const val EXTRA_EVENT_TITLE = "notchEventTitle"
         private const val EXTRA_EVENT_TEXT = "notchEventText"
+        private const val EXTRA_EVENT_BADGE = "notchEventBadge"
 
-        fun publishNotchEvent(context: android.content.Context, title: String, text: String, durationMs: Long = 4200L) {
+        fun publishNotchEvent(
+            context: android.content.Context,
+            title: String,
+            text: String,
+            durationMs: Long = 4200L,
+            badge: String = ""
+        ) {
             val service = instance
             if (service != null) {
-                service.showNotchEvent(title, text, durationMs)
+                service.showNotchEvent(title, text, durationMs, badge = badge)
                 return
             }
             val intent = Intent(context, ClipSyncService::class.java).apply {
                 action = ACTION_NOTCH_EVENT
                 putExtra(EXTRA_EVENT_TITLE, title)
                 putExtra(EXTRA_EVENT_TEXT, text)
+                putExtra(EXTRA_EVENT_BADGE, badge)
                 putExtra("durationMs", durationMs)
             }
             try {
@@ -72,8 +82,13 @@ class ClipSyncService : Service() {
     private val notchHandler = Handler(Looper.getMainLooper())
     private val notchEventGeneration = AtomicInteger(0)
     val groupConnectionState = MutableStateFlow(GroupConnectionState.DISCONNECTED)
+    val groupMembers = MutableStateFlow<List<GroupDeviceInfo>>(emptyList())
     @Volatile private var connectionStatusText = "Not connected to a group"
+    @Volatile private var idleNotchTitle = "ClipShare"
+    @Volatile private var idleNotchBadge = "LAN"
     @Volatile private var transientNotchEventActive = false
+    @Volatile private var activeCallNotch: MirroredNotificationItem? = null
+    @Volatile private var activeActionKind: String = ""
     private var connectionPeerObserver: Observer<List<DevicePeer>>? = null
 
     inner class LocalBinder : Binder() {
@@ -99,11 +114,36 @@ class ClipSyncService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
 
         when (intent?.action) {
-            ACTION_SYNC_CLIP -> triggerClipboardBroadcast()
+            ACTION_SYNC_CLIP -> triggerClipboardBroadcast(showToast = true)
+            ACTION_STOP_RING -> {
+                if (::syncEngine.isInitialized) syncEngine.stopActiveRingAlert()
+                transientNotchEventActive = false
+                activeActionKind = ""
+                refreshDynamicNotch()
+            }
+            ACTION_CALL_ACTION -> {
+                val sourceId = intent.getStringExtra("sourceId").orEmpty()
+                val notificationId = intent.getStringExtra("notificationId").orEmpty()
+                val callAction = intent.getStringExtra("callAction").orEmpty()
+                if (sourceId.isNotBlank() && notificationId.isNotBlank() && callAction.isNotBlank()) {
+                    pairingScope.launch(Dispatchers.IO) {
+                        val peer = resolvedRelayPeer(sourceId) ?: return@launch
+                        val (ok, err) = syncEngine.sendCallAction(sourceId, notificationId, callAction, via = peer)
+                        notchHandler.post {
+                            if (!ok) {
+                                showNotchEvent("Call control failed", err ?: "Action unavailable", 3500L, badge = "ERR")
+                            } else if (callAction == "decline" || callAction == "end") {
+                                MirroredNotificationStore.dismissFromRemote(this@ClipSyncService, key = "$sourceId:$notificationId", sourceId = sourceId, notificationId = notificationId)
+                            }
+                        }
+                    }
+                }
+            }
             ACTION_NOTCH_EVENT -> showNotchEvent(
                 intent.getStringExtra(EXTRA_EVENT_TITLE).orEmpty(),
                 intent.getStringExtra(EXTRA_EVENT_TEXT).orEmpty(),
-                intent.getLongExtra("durationMs", 4200L)
+                intent.getLongExtra("durationMs", 4200L),
+                badge = intent.getStringExtra(EXTRA_EVENT_BADGE).orEmpty()
             )
             ACTION_ACCEPT_SCREENSHOT -> {
                 val notifId = intent.getIntExtra("notifId", 0)
@@ -163,6 +203,7 @@ class ClipSyncService : Service() {
         connectionPeerObserver = Observer { refreshConnectionStatus() }
         discoveryManager.peersList.observeForever(connectionPeerObserver!!)
         var lastInviteId: String? = null
+        var lastInviteCode: String? = null
         pairingScope.launch {
             PairingManager.state.collect { state ->
                 refreshConnectionStatus()
@@ -170,9 +211,15 @@ class ClipSyncService : Service() {
                 if (invite == null) {
                     if (lastInviteId != null) getSystemService(NotificationManager::class.java)?.cancel(103)
                     lastInviteId = null
+                    lastInviteCode = null
+                } else if (invite.code != null && (invite.requestId != lastInviteId || invite.code != lastInviteCode)) {
+                    lastInviteId = invite.requestId
+                    lastInviteCode = invite.code
+                    showNotchEvent("Compare code · ${invite.code}", "Confirm ${invite.name} on both devices", 10000L, badge = invite.code ?: "PAIR")
                 } else if (invite.code == null && invite.requestId != lastInviteId) {
                     lastInviteId = invite.requestId
-                    showNotchEvent("Trust request", invite.name)
+                    lastInviteCode = null
+                    showNotchEvent("Trust request · ${invite.name}", "Tap to review group invitation", 8000L, badge = "PAIR")
                     val open = PendingIntent.getActivity(this@ClipSyncService, 103,
                         Intent(this@ClipSyncService, MainActivity::class.java),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -189,6 +236,13 @@ class ClipSyncService : Service() {
 
         syncEngine.startServer(discoveryManager.deviceId, discoveryManager.deviceName)
         discoveryManager.start()
+        SimCallMonitor.start(this)
+        pairingScope.launch(Dispatchers.IO) {
+            while (true) {
+                try { refreshGroupMembersFromAdmin() } catch (_: Exception) {}
+                kotlinx.coroutines.delay(5000)
+            }
+        }
 
         startScreenshotObserver()
     }
@@ -332,20 +386,138 @@ class ClipSyncService : Service() {
         if (lastReceivedText == text) lastReceivedTime = 0L
     }
 
-    fun showNotchEvent(title: String, text: String, durationMs: Long = 4200L) {
+    fun resolvedRelayPeer(targetOrSourceId: String? = null): DevicePeer? {
+        if (!::discoveryManager.isInitialized) return null
+        val peers = discoveryManager.peersList.value.orEmpty().distinctBy { it.id }
+        val pairing = PairingManager.state.value
+        if (!targetOrSourceId.isNullOrBlank()) {
+            val direct = peers.firstOrNull { it.id == targetOrSourceId && PairingManager.isTrusted(it.id) }
+            if (direct != null) return direct
+        }
+        val trusted = PairingManager.trustedPeers(peers)
+        if (pairing.role == "member") {
+            val adminLive = pairing.adminId?.let { id -> trusted.firstOrNull { it.id == id } }
+            if (adminLive != null) return adminLive
+            val pairedAdmin = pairing.adminId?.let { PairingManager.peerFor(it) }
+            if (pairedAdmin != null) {
+                return DevicePeer(pairedAdmin.id, pairedAdmin.name, "device", pairedAdmin.host, pairedAdmin.port)
+            }
+        }
+        return trusted.firstOrNull()
+    }
+
+    private suspend fun refreshGroupMembersFromAdmin() {
+        val pairing = PairingManager.state.value
+        if (pairing.role != "member") {
+            val selfList = if (pairing.role == "admin") {
+                val live = (discoveryManager.peersList.value ?: emptyList()).associateBy { it.id }
+                listOf(GroupDeviceInfo(discoveryManager.deviceId, discoveryManager.deviceName, "android", true)) +
+                    pairing.peers.map { m ->
+                        val found = live[m.id]
+                        GroupDeviceInfo(m.id, found?.name ?: m.name, found?.os ?: "device", found != null)
+                    }
+            } else emptyList()
+            if (groupMembers.value != selfList) {
+                groupMembers.value = selfList
+                notchHandler.post { refreshConnectionStatus() }
+            }
+            return
+        }
+        val admin = resolvedRelayPeer(pairing.adminId) ?: return
+        val members = syncEngine.fetchGroupDevices(admin)
+        if (members.isNotEmpty() && members != groupMembers.value) {
+            groupMembers.value = members
+            notchHandler.post { refreshConnectionStatus() }
+        }
+    }
+
+    private fun buildLiveCallTitleAndText(call: MirroredNotificationItem): Pair<String, String> {
+        val who = call.callDisplayName.ifBlank { call.title.ifBlank { call.appName } }
+        val title = "$who · ${call.sourceName}"
+        val subtitle = when (call.callPhase) {
+            "incoming" -> "Incoming ${call.appName} call"
+            "outgoing", "connecting" -> "Dialing via ${call.sourceName}"
+            "active" -> "Call active · ${call.appName}"
+            else -> call.message.ifBlank { "${call.appName} call" }
+        }
+        return title to subtitle
+    }
+
+    fun showLiveCallNotch(call: MirroredNotificationItem) {
+        activeCallNotch = call
+        activeActionKind = "call"
+        notchHandler.post {
+            if (::trustStore.isInitialized && !trustStore.isDynamicNotchEnabled()) return@post
+            transientNotchEventActive = false
+            val manager = getSystemService(NotificationManager::class.java) ?: return@post
+            val (title, subtitle) = buildLiveCallTitleAndText(call)
+            updateForegroundNotification(buildNotification(title, subtitle, badge = "CALL", actionKind = "call"), manager)
+        }
+    }
+
+    fun clearLiveCallNotch() {
+        val hadCall = activeCallNotch != null
+        activeCallNotch = null
+        if (activeActionKind == "call") activeActionKind = ""
+        notchHandler.post {
+            if (hadCall) {
+                showNotchEvent("Call ended", "Ready for sharing", 2400L, badge = "CALL")
+            } else {
+                refreshDynamicNotch()
+            }
+        }
+    }
+
+    fun refreshDynamicNotch() {
+        notchHandler.post {
+            val manager = getSystemService(NotificationManager::class.java) ?: return@post
+            if (::trustStore.isInitialized && !trustStore.isDynamicNotchEnabled()) {
+                transientNotchEventActive = false
+                updateForegroundNotification(buildNotification(), manager)
+                return@post
+            }
+            val activeCall = activeCallNotch
+            if (activeCall != null) {
+                val (t, s) = buildLiveCallTitleAndText(activeCall)
+                updateForegroundNotification(buildNotification(t, s, badge = "CALL", actionKind = "call"), manager)
+            } else if (!transientNotchEventActive) {
+                updateForegroundNotification(buildNotification(), manager)
+            }
+        }
+    }
+
+    fun showNotchEvent(
+        title: String,
+        text: String,
+        durationMs: Long = 4200L,
+        badge: String = "",
+        actionKind: String = ""
+    ) {
+        if (::trustStore.isInitialized && !trustStore.isDynamicNotchEnabled() && actionKind != "ring") {
+            return
+        }
         val cleanTitle = title.trim().take(48).ifBlank { "ClipShare" }
         val cleanText = text.trim().take(100)
+        val effectiveBadge = badge.ifBlank { notchCriticalText(cleanTitle) }
         val generation = notchEventGeneration.incrementAndGet()
         transientNotchEventActive = true
+        activeActionKind = actionKind
         val manager = getSystemService(NotificationManager::class.java) ?: return
         // Refresh the active foreground-service notification through Service API.
         // Some OEM Live Alert implementations only observe this path reliably;
         // notify() alone can update the shade while leaving the capsule stale.
-        updateForegroundNotification(buildNotification(cleanTitle, cleanText), manager)
+        updateForegroundNotification(buildNotification(cleanTitle, cleanText, badge = effectiveBadge, actionKind = actionKind), manager)
         notchHandler.postDelayed({
             if (generation == notchEventGeneration.get() && instance === this) {
                 transientNotchEventActive = false
-                updateForegroundNotification(buildNotification(), manager)
+                activeActionKind = ""
+                val liveCall = activeCallNotch
+                if (liveCall != null && (!::trustStore.isInitialized || trustStore.isDynamicNotchEnabled())) {
+                    val (t, s) = buildLiveCallTitleAndText(liveCall)
+                    updateForegroundNotification(buildNotification(t, s, badge = "CALL", actionKind = "call"), manager)
+                } else {
+                    updateForegroundNotification(buildNotification(), manager)
+                }
             }
         }, durationMs.coerceIn(1800L, 10000L))
     }
@@ -358,9 +530,15 @@ class ClipSyncService : Service() {
             "member" -> pairing.adminId?.let { setOf(it) }.orEmpty()
             else -> emptySet()
         }
-        val onlineCount = (discoveryManager.peersList.value ?: emptyList())
+        val directOnlineCount = (discoveryManager.peersList.value ?: emptyList())
             .distinctBy { it.id }
             .count { it.id in trustedIds }
+        val groupOnlineCount = if (pairing.role == "member") {
+            groupMembers.value.count { it.id != discoveryManager.deviceId && it.online }
+        } else {
+            directOnlineCount
+        }
+        val onlineCount = maxOf(directOnlineCount, groupOnlineCount)
         val configured = pairing.role == "member" || (pairing.role == "admin" && pairing.peers.isNotEmpty())
         val connectivity = getSystemService(ConnectivityManager::class.java)
         val activeNetwork = connectivity?.activeNetwork
@@ -370,11 +548,13 @@ class ClipSyncService : Service() {
                 it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
         } == true
         val nextStatus = when {
-            onlineCount > 0 -> "$onlineCount trusted device${if (onlineCount == 1) "" else "s"} online"
-            !configured -> "Not connected to a group"
+            onlineCount > 0 -> "$onlineCount device${if (onlineCount == 1) "" else "s"} online · LAN Ready"
+            !configured -> "Ready for local Wi-Fi"
             !networkAvailable -> "Group offline · waiting for network"
             else -> "Reconnecting to group"
         }
+        idleNotchTitle = if (onlineCount > 0) "ClipShare Connected" else "ClipShare"
+        idleNotchBadge = if (onlineCount > 0) "$onlineCount Live" else "LAN"
         groupConnectionState.value = when {
             onlineCount > 0 -> GroupConnectionState.CONNECTED
             configured && networkAvailable -> GroupConnectionState.RECONNECTING
@@ -382,7 +562,7 @@ class ClipSyncService : Service() {
         }
         if (nextStatus == connectionStatusText) return
         connectionStatusText = nextStatus
-        if (!transientNotchEventActive) {
+        if (!transientNotchEventActive && activeCallNotch == null) {
             getSystemService(NotificationManager::class.java)?.let { manager ->
                 updateForegroundNotification(buildNotification(), manager)
             }
@@ -508,7 +688,7 @@ class ClipSyncService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(this, "clipshare_persistent_service")
+        val notification = NotificationCompat.Builder(this, "clipshare_alerts")
             .setContentTitle("📸 Screenshot from $senderName")
             .setContentText("File: $fileName - Download?")
             .setSmallIcon(android.R.drawable.ic_menu_camera)
@@ -553,9 +733,14 @@ class ClipSyncService : Service() {
                 peers.forEach { peer ->
                     this@ClipSyncService.syncEngine.sendTextToPeer(text, peer, discoveryManager.deviceId, discoveryManager.deviceName, onComplete = {})
                 }
-                if (showToast && peers.isNotEmpty()) {
-                    showNotchEvent("Clipboard sent", "Synced to ${peers.size} device(s)")
-                }
+                val preview = text.trim().replace('\n', ' ').take(40)
+                val targetCount = maxOf(peers.size, groupMembers.value.count { it.id != discoveryManager.deviceId && it.online })
+                showNotchEvent(
+                    "Clipboard synced",
+                    if (preview.isNotBlank()) "$preview · $targetCount device(s)" else "Synced to $targetCount device(s)",
+                    3500L,
+                    badge = "SENT"
+                )
             } else if (uri != null) {
                 val uriStr = uri.toString()
                 if (!showToast && uriStr == lastSentText && now - lastSentTime < 1500) return
@@ -566,14 +751,14 @@ class ClipSyncService : Service() {
                 peers.forEach { peer ->
                     this@ClipSyncService.syncEngine.sendFileToPeer(uri, peer, onComplete = { _, _ -> })
                 }
-                if (showToast && peers.isNotEmpty()) {
-                    showNotchEvent("Image sent", "Sent to ${peers.size} device(s)")
-                }
+                val targetCount = maxOf(peers.size, groupMembers.value.count { it.id != discoveryManager.deviceId && it.online })
+                showNotchEvent("Image synced", "Sent to $targetCount device(s)", 3500L, badge = "SENT")
             }
         }
     }
 
     override fun onDestroy() {
+        SimCallMonitor.stop(this)
         pairingScope.cancel()
         connectionPeerObserver?.let { if (::discoveryManager.isInitialized) discoveryManager.peersList.removeObserver(it) }
         connectionPeerObserver = null
@@ -600,10 +785,17 @@ class ClipSyncService : Service() {
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(channel)
             manager.createNotificationChannel(NotificationChannel("clipshare_pairing", "Pairing requests", NotificationManager.IMPORTANCE_HIGH))
+            manager.createNotificationChannel(NotificationChannel("clipshare_alerts", "Screenshots & Alerts", NotificationManager.IMPORTANCE_HIGH))
         }
     }
 
-    private fun buildNotification(title: String = "ClipShare", text: String = connectionStatusText): Notification {
+    private fun buildNotification(
+        title: String = idleNotchTitle,
+        text: String = connectionStatusText,
+        badge: String = idleNotchBadge,
+        actionKind: String = activeActionKind
+    ): Notification {
+        val notchEnabled = !::trustStore.isInitialized || trustStore.isDynamicNotchEnabled()
         val openIntent = PendingIntent.getActivity(this, 1,
             Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -622,25 +814,58 @@ class ClipSyncService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
         val builder = NotificationCompat.Builder(this, "clipshare_persistent_service")
-            .setContentTitle(title)
-            .setContentText(text)
+            .setContentTitle(if (notchEnabled || actionKind == "ring") title else "ClipShare")
+            .setContentText(if (notchEnabled || actionKind == "ring") text else "Background sync active")
             .setSmallIcon(R.drawable.ic_clipshare_status)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setCategory(if (actionKind == "call") NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .addAction(android.R.drawable.ic_menu_send, "📤 Send Clipboard", pIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Quit ClipShare", quitIntent)
+
+        if (actionKind == "ring") {
+            val stopRingIntent = PendingIntent.getService(
+                this, 104,
+                Intent(this, ClipSyncService::class.java).setAction(ACTION_STOP_RING),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(android.R.drawable.ic_lock_silent_mode, "Silence", stopRingIntent)
+            builder.addAction(android.R.drawable.ic_menu_send, "Send Clip", pIntent)
+        } else if (actionKind == "call" && activeCallNotch != null && notchEnabled) {
+            val call = activeCallNotch!!
+            val callActions = call.callActions.take(2)
+            callActions.forEachIndexed { index, act ->
+                val actIntent = PendingIntent.getService(
+                    this, 200 + index,
+                    Intent(this, ClipSyncService::class.java).apply {
+                        action = ACTION_CALL_ACTION
+                        putExtra("sourceId", call.sourceId)
+                        putExtra("notificationId", call.notificationId)
+                        putExtra("callAction", act.id)
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.addAction(android.R.drawable.ic_menu_call, act.label, actIntent)
+            }
+            if (callActions.isEmpty()) {
+                builder.addAction(android.R.drawable.ic_menu_send, "Send Clipboard", pIntent)
+            }
+        } else {
+            builder.addAction(android.R.drawable.ic_menu_send, "📤 Send Clipboard", pIntent)
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Quit ClipShare", quitIntent)
+        }
 
         if (Build.VERSION.SDK_INT >= 34) {
             builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         }
         builder.addExtras(Bundle().apply {
-            putBoolean("android.requestPromotedOngoing", Build.VERSION.SDK_INT >= 36)
-            putString("android.shortCriticalText", notchCriticalText(title))
+            val promote = notchEnabled && Build.VERSION.SDK_INT >= 36
+            putBoolean("android.requestPromotedOngoing", promote)
+            if (notchEnabled) {
+                putString("android.shortCriticalText", badge.take(10).ifBlank { notchCriticalText(title) })
+            }
         })
         val notification = builder.build()
         notification.flags = notification.flags or Notification.FLAG_ONGOING_EVENT or Notification.FLAG_NO_CLEAR or Notification.FLAG_FOREGROUND_SERVICE
@@ -648,13 +873,16 @@ class ClipSyncService : Service() {
     }
 
     private fun notchCriticalText(title: String): String = when {
-        title == "ClipShare" -> "ClipShare"
+        title == "ClipShare" -> idleNotchBadge
         title.contains("clipboard", ignoreCase = true) -> "Clipboard"
-        title.contains("screenshot", ignoreCase = true) || title.contains("image", ignoreCase = true) -> "Photo"
+        title.contains("call", ignoreCase = true) -> "Call"
+        title.contains("ring", ignoreCase = true) || title.contains("find my", ignoreCase = true) -> "Ring"
+        title.contains("screenshot", ignoreCase = true) || title.contains("image", ignoreCase = true) || title.contains("photo", ignoreCase = true) -> "Photo"
+        title.contains("pdf", ignoreCase = true) -> "PDF"
         title.contains("file", ignoreCase = true) -> "File"
         title.contains("screen sharing", ignoreCase = true) -> "Sharing"
         title.contains("pair", ignoreCase = true) || title.contains("trust", ignoreCase = true) -> "Pairing"
         title.contains("error", ignoreCase = true) || title.contains("failed", ignoreCase = true) -> "Error"
-        else -> title.take(7)
+        else -> title.take(8)
     }
 }

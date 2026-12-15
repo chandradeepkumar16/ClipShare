@@ -7,7 +7,13 @@ const AUTH_WINDOW_MS = 60000;
 const CONTEXT = Buffer.from('ClipShare pairing v1', 'utf8');
 
 function sha(data) { return crypto.createHash('sha256').update(data).digest(); }
-function normalizeAddress(address) { return String(address || '').replace(/^::ffff:/, ''); }
+function normalizeAddress(address) {
+  let clean = String(address || '').trim().replace(/^::ffff:/, '');
+  if (clean.startsWith('[') && clean.endsWith(']') && clean.length >= 2) clean = clean.slice(1, -1);
+  const zoneIdx = clean.indexOf('%');
+  if (zoneIdx !== -1) clean = clean.slice(0, zoneIdx);
+  return clean;
+}
 function codeFor(secret) { return String(sha(Buffer.concat([secret, Buffer.from('code')])).readUInt32BE(0) % 1000000).padStart(6, '0'); }
 
 function postJSON(host, port, route, value, headers = {}) {
@@ -75,6 +81,18 @@ class PairingManager {
     await Promise.all([...this.peers.keys()].map(id => this.revoke(id)));
     this.role = 'unpaired';
     this.adminId = null;
+    this.lastFinalizedRequestId = null;
+    this.save();
+  }
+
+  refreshPeerEndpoint(id, name, host, port) {
+    const existing = this.peers.get(id);
+    if (!existing) return;
+    const cleanHost = normalizeAddress(host || existing.host);
+    const cleanName = String(name || existing.name || '').slice(0, 80) || existing.name;
+    const cleanPort = Number(port) || existing.port || 52520;
+    if (existing.name === cleanName && existing.host === cleanHost && Number(existing.port) === cleanPort) return;
+    this.peers.set(id, { ...existing, name: cleanName, host: cleanHost, port: cleanPort });
     this.save();
   }
 

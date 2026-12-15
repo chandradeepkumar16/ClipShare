@@ -13,6 +13,8 @@ import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyManager
 import android.util.Base64
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -21,6 +23,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withContext
@@ -162,10 +167,9 @@ class ClipShareNotificationListener : NotificationListenerService() {
             !callLike && previousPhase != null -> "ended"
             !callLike -> ""
             terminal -> "ended"
+            (callType == 2 && extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)) || explicitActive -> "active"
             explicitOutgoing -> "outgoing"
             callType == 1 || availableCallActions.any { it.first == "answer" } -> "incoming"
-            callType == 2 && extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) -> "active"
-            explicitActive -> "active"
             previousPhase == "active" -> "active"
             previousPhase == "outgoing" -> "outgoing"
             explicitIncoming && callType != 2 -> "incoming"
@@ -179,7 +183,10 @@ class ClipShareNotificationListener : NotificationListenerService() {
         if (callPhase.isNotEmpty() && callPhase != "ended") callSessions.putIfAbsent(eventId, java.util.UUID.randomUUID().toString())
         if (callPhase != "incoming") answerRequests[eventId]?.complete(callPhase in setOf("connecting", "active"))
         if (callPhase.isEmpty() || callPhase == "ended") callSessions.remove(eventId)
-        if (callLike || previousPhase != null) Log.i(TAG, "Call event id=$eventId phase=$callPhase type=$callType actions=${availableCallActions.map { it.first }} chronometer=${extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)} profile=${sbn.user}")
+        if (callLike || previousPhase != null) {
+            SimCallMonitor.onNotificationCallUpdated(this, eventId, isCarrierCall(sbn), callPhase)
+            Log.i(TAG, "Call event id=$eventId phase=$callPhase type=$callType actions=${availableCallActions.map { it.first }} chronometer=${extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)} profile=${sbn.user}")
+        }
         postedNotifications[eventId] = sbn
         val callActions = if (callLike && callPhase != "ended") availableCallActions.filter {
             when (callPhase) {
@@ -195,6 +202,13 @@ class ClipShareNotificationListener : NotificationListenerService() {
         }
         if (callLike && callPhase == "incoming") {
             actionMetadata.add(JSONObject().put("id", "mute").put("label", "Mute ringer"))
+        } else if (callLike && callPhase in setOf("outgoing", "connecting", "active") && isCarrierCall(sbn)) {
+            actionMetadata.add(JSONObject().put("id", "mute").put("label", "Mute"))
+        }
+        if (callLike && callPhase == "incoming" && isCarrierCall(sbn) &&
+            actionMetadata.none { it.optString("id") == "answer" } &&
+            checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED) {
+            actionMetadata.add(0, JSONObject().put("id", "answer").put("label", "Answer"))
         }
         if (callLike && callPhase != "ended" && isCarrierCall(sbn) && actionMetadata.none { it.optString("id") in setOf("end", "decline") }) {
             actionMetadata.add(JSONObject().put("id", "end").put("label", if (callPhase == "incoming") "Decline" else "End call"))
@@ -227,7 +241,10 @@ class ClipShareNotificationListener : NotificationListenerService() {
         answerRequests[id]?.complete(false)
         callSessions.remove(id)
         val wasCall = callPhases.containsKey(id)
-        if (callPhases.containsKey(id)) Log.i(TAG, "Call notification removed id=$id reason=$reason")
+        if (wasCall) {
+            SimCallMonitor.onNotificationCallRemoved(this, id)
+            Log.i(TAG, "Call notification removed id=$id reason=$reason")
+        }
         restoreMutedRinger(id)
         if (!NotificationSyncPreferences.enabled(this) || sbn.packageName == packageName || sbn.packageName in NotificationSyncPreferences.excluded(this)) return
         sourceKeys.remove(id)
@@ -257,12 +274,16 @@ class ClipShareNotificationListener : NotificationListenerService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) cancelNotification(key)
     }
 
-    /** Invokes only call actions exposed by the current trusted call notification. */
+    /** Invokes only call actions exposed by the current trusted call notification or direct Telecom SIM controls. */
     internal suspend fun performCallAction(notificationId: String, requestedAction: String): Boolean {
         if (requestedAction !in setOf("answer", "decline", "mute", "unmute", "end")) return false
+        if (notificationId == SimCallMonitor.SYNTHETIC_CALL_ID) {
+            return performDirectCarrierAction(this, notificationId, requestedAction, SimCallMonitor.currentPhase)
+        }
         val sbn = activeNotifications.orEmpty().firstOrNull { eventKey(it) == notificationId } ?: return false
         val notification = sbn.notification
         val availableCallActions = callActions(notification)
+        val carrierCall = isCarrierCall(sbn)
         val callLike = isTelephonyCall(sbn) ||
             (sbn.packageName == "com.whatsapp" && (notification.category == Notification.CATEGORY_CALL ||
                 availableCallActions.any { it.first in setOf("answer", "decline", "end") } && listOf(
@@ -275,28 +296,23 @@ class ClipShareNotificationListener : NotificationListenerService() {
             ?: if (requestedAction == "end" && callPhases[notificationId] in setOf("outgoing", "connecting", "active"))
                 availableCallActions.firstOrNull { it.first == "decline" } else null
         if (requestedAction in setOf("mute", "unmute") && action == null) {
-            if (callPhases[notificationId] == "incoming") return requestedAction == "mute" && muteRinger(notificationId)
+            if (callPhases[notificationId] == "incoming") {
+                return if (requestedAction == "mute") muteRinger(notificationId) else { restoreMutedRinger(notificationId); true }
+            }
             return try {
                 (getSystemService(Context.AUDIO_SERVICE) as AudioManager).isMicrophoneMute = requestedAction == "mute"
                 true
             } catch (error: Exception) { Log.w(TAG, "Microphone control failed", error); false }
         }
-        if (requestedAction == "end" && action == null) {
-            if (!isCarrierCall(sbn)) return false
-            if (checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) {
-                Log.w(TAG, "End call requires ANSWER_PHONE_CALLS permission")
-                return false
-            }
-            return try {
-                val telecom = getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager
-                telecom.endCall()
-            } catch (error: Exception) {
-                Log.w(TAG, "Android did not allow ending this call", error)
-                false
-            }
+        if ((requestedAction == "end" || requestedAction == "decline") && action == null) {
+            if (!carrierCall) return false
+            return endCarrierCall(this)
+        }
+        if (requestedAction == "answer") {
+            if (action != null && answerIncomingCall(notificationId)) return true
+            return carrierCall && acceptCarrierRingingCall(this)
         }
         action ?: return false
-        if (requestedAction == "answer") return answerIncomingCall(notificationId)
         return try {
             action.third.send()
             true
@@ -304,6 +320,58 @@ class ClipShareNotificationListener : NotificationListenerService() {
             Log.w(TAG, "Call action expired for $notificationId", error); false
         } catch (error: Exception) {
             Log.w(TAG, "Call action failed for $notificationId", error); false
+        }
+    }
+
+    internal fun performDirectCarrierAction(context: Context, notificationId: String, requestedAction: String, phase: String): Boolean {
+        return when (requestedAction) {
+            "answer" -> acceptCarrierRingingCall(context)
+            "decline", "end" -> endCarrierCall(context)
+            "mute", "unmute" -> {
+                if (phase == "incoming") {
+                    if (requestedAction == "mute") muteRinger(notificationId) else { restoreMutedRinger(notificationId); true }
+                } else {
+                    try {
+                        (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).isMicrophoneMute = requestedAction == "mute"
+                        true
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Direct SIM microphone control failed", error)
+                        false
+                    }
+                }
+            }
+            else -> false
+        }
+    }
+
+    private fun acceptCarrierRingingCall(context: Context): Boolean {
+        if (context.checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) {
+            Log.w(TAG, "Accept call requires ANSWER_PHONE_CALLS permission")
+            return false
+        }
+        return try {
+            @Suppress("DEPRECATION")
+            val telecom = context.getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager
+            @Suppress("DEPRECATION")
+            telecom.acceptRingingCall()
+            true
+        } catch (error: Exception) {
+            Log.w(TAG, "Android did not allow answering this carrier call", error)
+            false
+        }
+    }
+
+    private fun endCarrierCall(context: Context): Boolean {
+        if (context.checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) {
+            Log.w(TAG, "End call requires ANSWER_PHONE_CALLS permission")
+            return false
+        }
+        return try {
+            val telecom = context.getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager
+            telecom.endCall()
+        } catch (error: Exception) {
+            Log.w(TAG, "Android did not allow ending this call", error)
+            false
         }
     }
 
@@ -455,25 +523,63 @@ class ClipShareNotificationListener : NotificationListenerService() {
         }).distinctBy { it.first }
     }
 
-    private fun isTelephonyCall(sbn: StatusBarNotification): Boolean {
-        val notification = sbn.notification
-        val packageName = sbn.packageName.lowercase()
-        val knownPhonePackage = packageName in setOf(
-            "com.android.phone", "com.android.server.telecom", "com.android.incallui",
-            "com.google.android.dialer", "com.android.dialer", "com.samsung.android.incallui"
-        ) || packageName.contains("telecom") || packageName.contains("incall")
-        val extras = notification.extras
-        val callStyle = extras.containsKey("android.callType") || extras.containsKey("android.callPerson")
-        return notification.category == Notification.CATEGORY_CALL || callStyle ||
-            (knownPhonePackage && (sbn.isOngoing || notification.fullScreenIntent != null || callActions(notification).isNotEmpty()))
+    private fun isKnownPhonePackage(packageName: String): Boolean {
+        val pkg = packageName.lowercase()
+        return pkg in CARRIER_CALL_PACKAGES || pkg.contains("telecom") || pkg.contains("incall") || pkg.contains("dialer")
     }
 
-    private fun isCarrierCall(sbn: StatusBarNotification): Boolean {
-        val pkg = sbn.packageName.lowercase()
-        return pkg in setOf("com.android.phone", "com.android.server.telecom", "com.android.incallui",
-            "com.google.android.dialer", "com.android.dialer", "com.samsung.android.incallui",
-            "com.coloros.phone", "com.oplus.phone") || pkg.contains("telecom") || pkg.contains("incall")
+    private fun hasCallTextSignal(notification: Notification): Boolean {
+        val extras = notification.extras
+        val combined = listOf(
+            extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+            extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+            extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+            extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+        ).filterNotNull().joinToString(" ")
+        return CALL_TEXT_SIGNAL_REGEX.containsMatchIn(combined)
     }
+
+    private fun isTelephonyCall(sbn: StatusBarNotification): Boolean {
+        val notification = sbn.notification
+        val extras = notification.extras
+        val callStyle = extras.containsKey("android.callType") || extras.containsKey("android.callPerson")
+        if (notification.category == Notification.CATEGORY_CALL || callStyle) return true
+        return isKnownPhonePackage(sbn.packageName) && (
+            sbn.isOngoing ||
+                notification.fullScreenIntent != null ||
+                callActions(notification).isNotEmpty() ||
+                hasCallTextSignal(notification)
+            )
+    }
+
+    private fun isCarrierCall(sbn: StatusBarNotification): Boolean = isKnownPhonePackage(sbn.packageName)
+
+    private val CARRIER_CALL_PACKAGES = setOf(
+        "com.android.phone",
+        "com.android.server.telecom",
+        "com.android.incallui",
+        "com.google.android.dialer",
+        "com.android.dialer",
+        "com.samsung.android.incallui",
+        "com.coloros.phone",
+        "com.oplus.phone",
+        "com.coloros.dialer",
+        "com.oplus.dialer",
+        "com.oneplus.dialer",
+        "com.miui.phone",
+        "com.vivo.dialer",
+        "com.vivo.incallui",
+        "com.vivo.phone",
+        "com.bbk.incallui",
+        "com.bbk.phone",
+        "com.iqoo.dialer",
+        "com.iqoo.incallui",
+        "com.huawei.contacts",
+        "com.sonyericsson.android.socialphonebook",
+        "com.asus.contacts",
+        "com.motorola.dialer"
+    )
+    private val CALL_TEXT_SIGNAL_REGEX = Regex("(?i)\\b(call|calling|dialing|ringing|incoming|ongoing|talking|connected|ended|declined)\\b|(?<!\\d)\\d{1,2}:\\d{2}(?::\\d{2})?(?!\\d)")
 
     private fun callDisplayName(personName: String, rawTitle: String, rawText: String, appName: String): String {
         val candidates = listOf(personName, rawTitle, rawText)
@@ -610,28 +716,450 @@ object NotificationSyncOutbox {
 }
 
 object MirroredNotificationStore {
+    private val _items = MutableStateFlow<List<MirroredNotificationItem>>(emptyList())
+    val items: StateFlow<List<MirroredNotificationItem>> = _items.asStateFlow()
+
+    private val _activeCall = MutableStateFlow<MirroredNotificationItem?>(null)
+    val activeCall: StateFlow<MirroredNotificationItem?> = _activeCall.asStateFlow()
+
+    private fun parseCallActions(jsonArray: JSONArray?): List<MirroredCallAction> {
+        if (jsonArray == null) return emptyList()
+        return (0 until jsonArray.length()).mapNotNull { i ->
+            val obj = jsonArray.optJSONObject(i) ?: return@mapNotNull null
+            val id = obj.optString("id").trim()
+            val label = obj.optString("label").trim().ifBlank { id.replaceFirstChar { it.uppercase() } }
+            if (id.isBlank()) null else MirroredCallAction(id = id, label = label)
+        }
+    }
+
+    private fun androidNotificationId(sourceDeviceId: String, id: String): Int =
+        ("$sourceDeviceId:$id".hashCode() and 0x7fffffff).coerceAtLeast(1)
+
+    @Synchronized
+    fun clearAll(context: Context) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+        _items.value.forEach { manager?.cancel(androidNotificationId(it.sourceId, it.notificationId)) }
+        _items.value = emptyList()
+        _activeCall.value = null
+        ClipSyncService.instance?.clearLiveCallNotch()
+    }
+
+    @Synchronized
+    fun dismissFromRemote(
+        context: Context,
+        key: String = "",
+        sourceId: String = "",
+        notificationId: String = "",
+        revision: Long = 0L
+    ) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+        val matching = _items.value.filter { item ->
+            (key.isNotBlank() && item.key == key) ||
+                (sourceId.isNotBlank() && notificationId.isNotBlank() && item.sourceId == sourceId && item.notificationId == notificationId)
+        }
+        matching.forEach { item ->
+            if (revision == 0L || revision >= item.revision) {
+                manager?.cancel(androidNotificationId(item.sourceId, item.notificationId))
+            }
+        }
+        _items.value = _items.value.filterNot { item ->
+            matching.any { it.key == item.key && (revision == 0L || revision >= item.revision) }
+        }
+        val active = _activeCall.value
+        if (active != null && matching.any { it.key == active.key && (revision == 0L || revision >= active.revision) }) {
+            _activeCall.value = null
+            ClipSyncService.instance?.clearLiveCallNotch()
+        }
+    }
+
     fun apply(context: Context, event: JSONObject, sourceDeviceId: String, sourceName: String) {
         val id = event.optString("notificationId")
         if (id.isBlank()) return
-        if (event.optString("action") == "dismiss") {
-            if (sourceDeviceId == ClipSyncService.instance?.discoveryManager?.deviceId) ClipShareNotificationListener.instance?.dismissOriginal(id)
+        val action = event.optString("action")
+        val revision = event.optLong("revision", event.optLong("timestamp", System.currentTimeMillis()))
+        if (action == "dismiss") {
+            if (sourceDeviceId == ClipSyncService.instance?.discoveryManager?.deviceId) {
+                ClipShareNotificationListener.instance?.dismissOriginal(id)
+            }
+            dismissFromRemote(context, key = "$sourceDeviceId:$id", sourceId = sourceDeviceId, notificationId = id, revision = revision)
             return
         }
-        val androidId = ("$sourceDeviceId:$id".hashCode() and 0x7fffffff).coerceAtLeast(1)
+        val androidId = androidNotificationId(sourceDeviceId, id)
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-        if (event.optString("action") == "remove") { manager.cancel(androidId); return }
+        val key = "$sourceDeviceId:$id"
+        val callPhase = event.optString("callPhase").lowercase()
+        if (action == "remove" || callPhase in setOf("ended", "declined", "missed", "rejected")) {
+            manager.cancel(androidId)
+            synchronized(this) {
+                _items.value = _items.value.filterNot { it.key == key }
+                if (_activeCall.value?.key == key) {
+                    _activeCall.value = null
+                    ClipSyncService.instance?.clearLiveCallNotch()
+                }
+            }
+            return
+        }
+
+        val item = MirroredNotificationItem(
+            key = key,
+            sourceId = sourceDeviceId,
+            sourceName = sourceName.ifBlank { "Trusted device" },
+            notificationId = id,
+            packageName = event.optString("packageName"),
+            appName = event.optString("appName", "App"),
+            title = event.optString("title", "Notification"),
+            message = event.optString("message"),
+            timestamp = event.optLong("timestamp", System.currentTimeMillis()),
+            revision = revision,
+            ongoing = event.optBoolean("ongoing", false),
+            clearable = event.optBoolean("clearable", true),
+            callNotification = event.optBoolean("callNotification", false),
+            callPhase = callPhase,
+            callStartedAt = event.optLong("callStartedAt", 0L),
+            callDisplayName = event.optString("callDisplayName"),
+            callActions = parseCallActions(event.optJSONArray("callActions"))
+        )
+
+        var previousItem: MirroredNotificationItem? = null
+        var accepted = false
+        synchronized(this) {
+            val current = _items.value.toMutableList()
+            val idx = current.indexOfFirst { it.key == key }
+            if (idx >= 0) {
+                previousItem = current[idx]
+                if (item.revision < previousItem!!.revision) return
+                current[idx] = item
+            } else {
+                current.add(0, item)
+            }
+            _items.value = current
+                .sortedWith(compareByDescending<MirroredNotificationItem> { it.callNotification && it.callPhase !in setOf("ended", "declined", "missed") }
+                    .thenByDescending { it.timestamp })
+                .take(40)
+            accepted = true
+
+            if (item.callNotification) {
+                _activeCall.value = item
+            }
+        }
+        if (!accepted) return
+
+        val selfId = ClipSyncService.instance?.discoveryManager?.deviceId
+        if (sourceDeviceId == selfId) return
+
+        if (item.callNotification) {
+            ClipSyncService.instance?.showLiveCallNotch(item)
+        } else {
+            val changed = previousItem == null ||
+                previousItem!!.title != item.title ||
+                previousItem!!.message != item.message ||
+                previousItem!!.revision != item.revision
+            if (changed) {
+                val notchTitle = "${item.appName} · ${item.sourceName}"
+                val notchSub = item.title.takeIf { it.isNotBlank() && !it.equals("New notification", true) }
+                    ?.let { t -> if (item.message.isNotBlank()) "$t: ${item.message}" else t }
+                    ?: item.message.ifBlank { "New notification" }
+                ClipSyncService.instance?.showNotchEvent(notchTitle, notchSub, 4500L, badge = "NOTIF")
+            }
+        }
+
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
             android.app.NotificationChannel("clipshare_mirrored_notifications", "Synced notifications", android.app.NotificationManager.IMPORTANCE_DEFAULT)
         )
-        val content = if (event.optString("title") == "New notification") event.optString("message") else event.optString("message")
+        val content = item.message
         val notification = androidx.core.app.NotificationCompat.Builder(context, "clipshare_mirrored_notifications")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("${event.optString("appName", "App")} · ${event.optString("title", "Notification")}")
-            .setContentText("${sourceName}: $content")
-            .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText("$sourceName · ${event.optString("message")}"))
+            .setContentTitle("${item.appName} · ${item.title}")
+            .setContentText("${item.sourceName}: $content")
+            .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText("${item.sourceName} · ${item.message}"))
             .setOnlyAlertOnce(true).setAutoCancel(true)
             .setGroup("clipshare-${sourceDeviceId.take(24)}")
             .build()
         manager.notify(androidId, notification)
+    }
+}
+
+/**
+ * Fallback SIM/carrier call-state observer using TelephonyManager.
+ * Supplies immediate incoming/outgoing/active/ended events when an OEM dialer
+ * (e.g. ColorOS/Realme/MIUI InCallUI) hides or delays status-bar notifications.
+ */
+object SimCallMonitor {
+    const val SYNTHETIC_CALL_ID = "clipshare-sim-call"
+    private const val TAG = "ClipShare_SimCall"
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    @Volatile var currentPhase: String = ""
+        private set
+    @Volatile private var started = false
+    @Volatile private var lastPhoneState: Int = TelephonyManager.CALL_STATE_IDLE
+    @Volatile private var activeNotificationCallId: String? = null
+    @Volatile private var activeNotificationIsCarrier: Boolean = false
+    @Volatile private var lastNotificationCallAtMs: Long = 0L
+    @Volatile private var syntheticCallStartedAtMs: Long = 0L
+    @Volatile private var syntheticPublished: Boolean = false
+    @Volatile private var pendingEmitRunnable: Runnable? = null
+
+    private var telephonyCallback: Any? = null
+    @Suppress("DEPRECATION")
+    private var legacyListener: android.telephony.PhoneStateListener? = null
+
+    fun start(context: Context) {
+        if (started) return
+        if (context.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            Log.i(TAG, "READ_PHONE_STATE not granted; relying on notification listener only")
+            return
+        }
+        val appContext = context.applicationContext
+        val tm = appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return
+        started = true
+        mainHandler.post {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val cb = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+                        override fun onCallStateChanged(state: Int) {
+                            handleCallStateChanged(appContext, state)
+                        }
+                    }
+                    tm.registerTelephonyCallback(appContext.mainExecutor, cb)
+                    telephonyCallback = cb
+                } else {
+                    @Suppress("DEPRECATION")
+                    val listener = object : android.telephony.PhoneStateListener() {
+                        @Deprecated("Deprecated in Java")
+                        override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                            handleCallStateChanged(appContext, state)
+                        }
+                    }
+                    @Suppress("DEPRECATION")
+                    tm.listen(listener, android.telephony.PhoneStateListener.LISTEN_CALL_STATE)
+                    legacyListener = listener
+                }
+                Log.i(TAG, "Started SIM call monitor")
+            } catch (error: Exception) {
+                started = false
+                Log.w(TAG, "Failed to register TelephonyManager callback", error)
+            }
+        }
+    }
+
+    fun stop(context: Context) {
+        if (!started) return
+        started = false
+        pendingEmitRunnable?.let(mainHandler::removeCallbacks)
+        pendingEmitRunnable = null
+        val appContext = context.applicationContext
+        val tm = appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return
+        mainHandler.post {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    (telephonyCallback as? TelephonyCallback)?.let { tm.unregisterTelephonyCallback(it) }
+                    telephonyCallback = null
+                } else {
+                    @Suppress("DEPRECATION")
+                    legacyListener?.let { tm.listen(it, android.telephony.PhoneStateListener.LISTEN_NONE) }
+                    legacyListener = null
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun onNotificationCallUpdated(context: Context, id: String, carrier: Boolean, phase: String) {
+        if (id == SYNTHETIC_CALL_ID) return
+        if (phase.isNotEmpty() && phase != "ended") {
+            activeNotificationCallId = id
+            activeNotificationIsCarrier = carrier
+            lastNotificationCallAtMs = System.currentTimeMillis()
+            if (carrier && syntheticPublished) {
+                // OEM notification appeared with richer details; retire synthetic banner cleanly without flashing ended.
+                syntheticPublished = false
+                currentPhase = ""
+                emitSyntheticRemove(context, wasCall = false)
+            }
+        } else if (activeNotificationCallId == id) {
+            activeNotificationCallId = null
+            activeNotificationIsCarrier = false
+        }
+    }
+
+    fun onNotificationCallRemoved(context: Context, id: String) {
+        if (activeNotificationCallId == id) {
+            activeNotificationCallId = null
+            activeNotificationIsCarrier = false
+        }
+        // If TelephonyManager still sees an active/ringing SIM call and the dialer dismissed its notification,
+        // promote the synthetic SIM call immediately so the macOS notch keeps showing the live call.
+        if (started && lastPhoneState != TelephonyManager.CALL_STATE_IDLE) {
+            handleCallStateChanged(context, lastPhoneState)
+        }
+    }
+
+    fun performAction(context: Context, notificationId: String, action: String): Boolean {
+        if (notificationId != SYNTHETIC_CALL_ID) return false
+        return ClipShareNotificationListener.instance?.performDirectCarrierAction(context, notificationId, action, currentPhase)
+            ?: directFallbackAction(context, action)
+    }
+
+    private fun directFallbackAction(context: Context, action: String): Boolean {
+        return when (action) {
+            "answer" -> {
+                if (context.checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) false
+                else runCatching {
+                    @Suppress("DEPRECATION")
+                    (context.getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager).acceptRingingCall()
+                    true
+                }.getOrDefault(false)
+            }
+            "decline", "end" -> {
+                if (context.checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) false
+                else runCatching {
+                    (context.getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager).endCall()
+                }.getOrDefault(false)
+            }
+            "mute", "unmute" -> {
+                if (currentPhase == "incoming") false
+                else runCatching {
+                    (context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).isMicrophoneMute = (action == "mute")
+                    true
+                }.getOrDefault(false)
+            }
+            else -> false
+        }
+    }
+
+    private fun handleCallStateChanged(context: Context, state: Int) {
+        val prev = lastPhoneState
+        lastPhoneState = state
+        pendingEmitRunnable?.let(mainHandler::removeCallbacks)
+        pendingEmitRunnable = null
+
+        if (!NotificationSyncPreferences.enabled(context)) return
+        if ("com.android.phone" in NotificationSyncPreferences.excluded(context) ||
+            "com.android.server.telecom" in NotificationSyncPreferences.excluded(context)) {
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        when (state) {
+            TelephonyManager.CALL_STATE_RINGING -> {
+                currentPhase = "incoming"
+                syntheticCallStartedAtMs = 0L
+                scheduleIfNoCarrierNotification(context, "incoming", delayMs = 350L)
+            }
+            TelephonyManager.CALL_STATE_OFFHOOK -> {
+                val answeredFromRinging = (prev == TelephonyManager.CALL_STATE_RINGING || currentPhase == "incoming")
+                val nextPhase = if (answeredFromRinging) "active" else "outgoing"
+                currentPhase = nextPhase
+                if (nextPhase == "active") {
+                    if (syntheticCallStartedAtMs == 0L) syntheticCallStartedAtMs = now
+                } else {
+                    syntheticCallStartedAtMs = 0L
+                }
+                scheduleIfNoCarrierNotification(context, nextPhase, delayMs = if (answeredFromRinging) 250L else 350L)
+            }
+            TelephonyManager.CALL_STATE_IDLE -> {
+                val hadCall = currentPhase.isNotEmpty() || syntheticPublished
+                currentPhase = ""
+                syntheticCallStartedAtMs = 0L
+                if (hadCall && syntheticPublished) {
+                    syntheticPublished = false
+                    emitSyntheticUpsert(context, "ended")
+                    mainHandler.postDelayed({
+                        if (!syntheticPublished && lastPhoneState == TelephonyManager.CALL_STATE_IDLE) {
+                            emitSyntheticRemove(context, wasCall = true)
+                        }
+                    }, 900L)
+                } else if (activeNotificationIsCarrier && activeNotificationCallId != null) {
+                    // OEM dialer removed or froze without posting ended event; wait briefly then clean up if still present.
+                    val danglingId = activeNotificationCallId
+                    mainHandler.postDelayed({
+                        if (lastPhoneState == TelephonyManager.CALL_STATE_IDLE && activeNotificationCallId == danglingId) {
+                            activeNotificationCallId = null
+                            activeNotificationIsCarrier = false
+                            NotificationSyncOutbox.enqueue(context, JSONObject()
+                                .put("action", "remove")
+                                .put("notificationId", danglingId)
+                                .put("packageName", "com.android.phone")
+                                .put("timestamp", System.currentTimeMillis())
+                                .put("callNotification", true)
+                                .put("targetIds", JSONArray(NotificationSyncPreferences.targets(context))))
+                            scope.launch { NotificationSyncOutbox.flush(context) }
+                        }
+                    }, 1200L)
+                }
+            }
+        }
+    }
+
+    private fun scheduleIfNoCarrierNotification(context: Context, phase: String, delayMs: Long) {
+        val runnable = Runnable {
+            if (lastPhoneState == TelephonyManager.CALL_STATE_IDLE) return@Runnable
+            val hasLiveCarrierNotif = activeNotificationIsCarrier && activeNotificationCallId != null &&
+                (System.currentTimeMillis() - lastNotificationCallAtMs < 60_000L)
+            if (hasLiveCarrierNotif) return@Runnable
+            syntheticPublished = true
+            emitSyntheticUpsert(context, phase)
+        }
+        pendingEmitRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
+    private fun emitSyntheticUpsert(context: Context, phase: String) {
+        val privateContent = NotificationSyncPreferences.hideContent(context)
+        val label = when (phase) {
+            "incoming" -> "Incoming phone call"
+            "outgoing" -> "Outgoing phone call"
+            "active" -> "Phone call in progress"
+            "ended" -> "Phone call ended"
+            else -> "Phone call"
+        }
+        val canControlCalls = context.checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED
+        val actions = JSONArray()
+        when (phase) {
+            "incoming" -> {
+                if (canControlCalls) actions.put(JSONObject().put("id", "answer").put("label", "Answer"))
+                actions.put(JSONObject().put("id", "mute").put("label", "Mute ringer"))
+                if (canControlCalls) actions.put(JSONObject().put("id", "end").put("label", "Decline"))
+            }
+            "outgoing", "active" -> {
+                actions.put(JSONObject().put("id", "mute").put("label", "Mute"))
+                if (canControlCalls) actions.put(JSONObject().put("id", "end").put("label", "End call"))
+            }
+        }
+        val event = JSONObject()
+            .put("action", "upsert")
+            .put("notificationId", SYNTHETIC_CALL_ID)
+            .put("packageName", "com.android.phone")
+            .put("appName", "Phone")
+            .put("title", if (privateContent) label else "SIM / Phone Call")
+            .put("message", if (privateContent) "SIM call status" else label)
+            .put("timestamp", System.currentTimeMillis())
+            .put("revision", System.currentTimeMillis())
+            .put("groupKey", "")
+            .put("groupSummary", false)
+            .put("ongoing", phase != "ended")
+            .put("clearable", phase == "ended")
+            .put("callNotification", true)
+            .put("callPhase", phase)
+            .put("callStartedAt", if (phase == "active") syntheticCallStartedAtMs else 0L)
+            .put("callDisplayName", if (privateContent) "" else label)
+            .put("callActions", actions)
+            .put("appIcon", "")
+            .put("targetIds", JSONArray(NotificationSyncPreferences.targets(context)))
+        NotificationSyncOutbox.enqueue(context, event)
+        scope.launch { NotificationSyncOutbox.flush(context) }
+    }
+
+    private fun emitSyntheticRemove(context: Context, wasCall: Boolean) {
+        val event = JSONObject()
+            .put("action", "remove")
+            .put("notificationId", SYNTHETIC_CALL_ID)
+            .put("packageName", "com.android.phone")
+            .put("timestamp", System.currentTimeMillis())
+            .put("callNotification", wasCall)
+            .put("targetIds", JSONArray(NotificationSyncPreferences.targets(context)))
+        NotificationSyncOutbox.enqueue(context, event)
+        scope.launch { NotificationSyncOutbox.flush(context) }
     }
 }

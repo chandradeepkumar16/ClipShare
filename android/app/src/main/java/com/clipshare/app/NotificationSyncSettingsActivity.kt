@@ -77,8 +77,19 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                 var hideContent by remember { mutableStateOf(prefs.hideContent(this)) }
                 var accessGranted by remember { mutableStateOf(prefs.listenerAllowed(this)) }
                 var backgroundAnswerAllowed by remember { mutableStateOf(Settings.canDrawOverlays(this)) }
-                var callControlAllowed by remember { mutableStateOf(checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) == android.content.pm.PackageManager.PERMISSION_GRANTED) }
-                val callPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> callControlAllowed = granted }
+                var callControlAllowed by remember {
+                    mutableStateOf(
+                        checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                            checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    )
+                }
+                val callPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+                    val answerOk = checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    val phoneStateOk = checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    callControlAllowed = answerOk && phoneStateOk
+                    if (phoneStateOk) SimCallMonitor.start(this@NotificationSyncSettingsActivity)
+                    Log.d("ClipShare_Notification", "Call permission request result=$results")
+                }
                 var excluded by remember { mutableStateOf(prefs.excluded(this)) }
                 var appSearch by remember { mutableStateOf("") }
                 var trusted by remember { mutableStateOf(PairingManager.state.value.peers.map { NotificationRecipient(it.id, it.name, it.host) }) }
@@ -137,11 +148,16 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                         }
                         item {
                             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                                Text("Call controls", color = MaterialTheme.colorScheme.onSurface)
-                                Text("Allow trusted ClipShare devices to end regular phone calls. WhatsApp calls can only be ended when WhatsApp exposes a decline or hang-up action.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                                Text("Call controls & SIM calls", color = MaterialTheme.colorScheme.onSurface)
+                                Text("Allow ClipShare to detect incoming & outgoing SIM calls and answer, mute, or end them from your Mac/PC. WhatsApp calls use WhatsApp's notification actions.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                                 Spacer(Modifier.height(7.dp))
-                                Button(onClick = { callPermissionLauncher.launch(android.Manifest.permission.ANSWER_PHONE_CALLS) }, enabled = !callControlAllowed) {
-                                    Text(if (callControlAllowed) "Call control enabled" else "Allow ending phone calls")
+                                Button(onClick = {
+                                    callPermissionLauncher.launch(arrayOf(
+                                        android.Manifest.permission.READ_PHONE_STATE,
+                                        android.Manifest.permission.ANSWER_PHONE_CALLS
+                                    ))
+                                }, enabled = !callControlAllowed) {
+                                    Text(if (callControlAllowed) "SIM & call control enabled" else "Allow SIM & call controls")
                                 }
                             }
                         }

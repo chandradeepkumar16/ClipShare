@@ -108,6 +108,10 @@ final class UploadStagingService {
             UTType.gif.identifier,
             UTType.tiff.identifier,
             UTType.bmp.identifier,
+            UTType.mpeg4Movie.identifier,
+            UTType.quickTimeMovie.identifier,
+            UTType.movie.identifier,
+            UTType.video.identifier,
             UTType.image.identifier
         ]
         for typeId in preferredOrder where provider.hasItemConformingToTypeIdentifier(typeId) {

@@ -21,9 +21,10 @@ struct HardwareNotchView: View {
     private var metrics: HardwareNotchMetrics { vm.notchMetrics }
     private var layout: NotchLayoutSpec { vm.notchLayout }
     private var peers: [DevicePeer] { vm.deduplicatedPeers() }
+    private var nearbyPeers: [DevicePeer] { vm.discoveredPeers() }
 
     private var fluidSpring: Animation {
-        .spring(response: 0.36, dampingFraction: 0.85, blendDuration: 0.08)
+        .spring(response: 0.22, dampingFraction: 0.90)
     }
 
     var body: some View {
@@ -38,35 +39,26 @@ struct HardwareNotchView: View {
                             topCornerRadius: layout.topCornerRadius,
                             bottomCornerRadius: layout.bottomCornerRadius,
                             notchHeight: layout.neckHeight,
-                            neckWidth: presentation == .collapsed ? nil : layout.neckWidth,
+                            neckWidth: nil,
                             isDragTargeted: vm.notchDragTargeted,
                             isSystemDarkAppearance: isSystemDarkAppearance
-                        )
-                    )
-                    .clipShape(
-                        MacHardwareNotchShape(
-                            topCornerRadius: layout.topCornerRadius,
-                            bottomCornerRadius: layout.bottomCornerRadius,
-                            neckWidth: presentation == .collapsed ? nil : layout.neckWidth,
-                            neckHeight: presentation == .collapsed ? 0 : layout.neckHeight
                         )
                     )
                     .shadow(
                         color: presentation == .collapsed
                             ? .clear
-                            : Color.black.opacity(isSystemDarkAppearance ? 0.56 : 0.38),
-                        radius: presentation == .expanded ? 14 : 8,
+                            : Color.black.opacity(isSystemDarkAppearance ? 0.48 : 0.34),
+                        radius: presentation == .expanded ? 10 : 5,
                         x: 0,
-                        y: presentation == .expanded ? 6 : 3
+                        y: presentation == .expanded ? 4 : 2
                     )
                     .environment(\.colorScheme, .dark)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(fluidSpring, value: presentation)
-        .animation(fluidSpring, value: layout)
-        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: vm.selectedNotchTab)
-        .animation(.easeInOut(duration: 0.16), value: vm.notchDragTargeted)
+        .animation(.easeOut(duration: 0.16), value: vm.selectedNotchTab)
+        .animation(.easeInOut(duration: 0.14), value: vm.notchDragTargeted)
         .onAppear {
             refreshClipboardSnapshot()
             updateSystemAppearanceFlag()
@@ -123,6 +115,19 @@ struct HardwareNotchView: View {
 
     // MARK: - Collapsed Compact Bezel Wings (Standard & Full-Screen Stealth)
 
+    private var statusAccentColor: Color {
+        if vm.activeCallBanner != nil { return accentGreen }
+        if !vm.activeTransfers.isEmpty { return accentBlue }
+        if !vm.remoteSessionSnapshot.active.isEmpty || !vm.remoteSessionSnapshot.pending.isEmpty || !vm.pendingScreenshots.isEmpty {
+            return accentAmber
+        }
+        switch vm.groupConnectionState {
+        case .connected: return accentGreen
+        case .connecting: return accentAmber
+        case .disconnected: return Color.white.opacity(0.38)
+        }
+    }
+
     private var collapsedWingsView: some View {
         Group {
             if !metrics.hasHardwareNotch {
@@ -131,14 +136,22 @@ struct HardwareNotchView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(peers.isEmpty ? accentAmber : accentGreen)
+                            .fill(statusAccentColor)
                             .frame(width: 6, height: 6)
                         if !layout.isStealthCollapsed {
-                            Text("ClipShare")
+                            Text(vm.activeCallBanner != nil ? "Call" : "ClipShare")
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.92))
                         }
-                        if peers.count > 0 {
+                        if vm.activeCallBanner != nil {
+                            Image(systemName: "phone.fill")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(accentGreen)
+                        } else if vm.mediaState.hasMedia && vm.mediaState.playing {
+                            Image(systemName: "waveform")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(accentGreen)
+                        } else if peers.count > 0 {
                             Text("\(peers.count)")
                                 .font(.system(size: 9.5, weight: .bold, design: .rounded))
                                 .foregroundStyle(accentGreen)
@@ -175,11 +188,7 @@ struct HardwareNotchView: View {
             controller.expandInteractive(pin: true)
         } label: {
             Circle()
-                .fill(
-                    !vm.activeTransfers.isEmpty
-                        ? accentBlue
-                        : (!vm.pendingScreenshots.isEmpty ? accentAmber : (peers.isEmpty ? Color.white.opacity(0.35) : accentGreen))
-                )
+                .fill(statusAccentColor)
                 .frame(width: 5, height: 5)
                 .frame(width: layout.wingWidth, height: layout.neckHeight, alignment: .center)
                 .contentShape(Rectangle())
@@ -192,7 +201,11 @@ struct HardwareNotchView: View {
             controller.expandInteractive(pin: true)
         } label: {
             Group {
-                if let transfer = vm.activeTransfers.first {
+                if vm.activeCallBanner != nil {
+                    Image(systemName: "phone.fill")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(accentGreen)
+                } else if let transfer = vm.activeTransfers.first {
                     ProgressView(value: transfer.progress)
                         .progressViewStyle(.circular)
                         .controlSize(.mini)
@@ -201,7 +214,6 @@ struct HardwareNotchView: View {
                     Image(systemName: "waveform")
                         .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(accentGreen)
-                        .symbolEffect(.variableColor.iterative, isActive: vm.mediaState.playing)
                 } else {
                     Circle()
                         .fill(Color.white.opacity(0.28))
@@ -219,19 +231,27 @@ struct HardwareNotchView: View {
             controller.expandInteractive(pin: true)
         } label: {
             HStack(spacing: 0) {
-                if vm.mediaState.hasMedia, let art = vm.mediaArtwork {
+                if vm.activeCallBanner != nil {
+                    Image(systemName: "phone.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(accentGreen)
+                } else if vm.mediaState.hasMedia, let art = vm.mediaArtwork {
                     Image(nsImage: art)
                         .resizable()
                         .scaledToFill()
                         .frame(width: 15, height: 15)
                         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                } else if vm.mediaState.hasMedia && vm.mediaState.playing {
+                    Image(systemName: "music.note")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(accentGreen)
                 } else {
                     ZStack {
                         Circle()
-                            .fill((!vm.activeTransfers.isEmpty ? accentBlue : (peers.isEmpty ? accentAmber : accentGreen)).opacity(0.26))
+                            .fill(statusAccentColor.opacity(0.26))
                             .frame(width: 11, height: 11)
                         Circle()
-                            .fill(!vm.activeTransfers.isEmpty ? accentBlue : (peers.isEmpty ? accentAmber : accentGreen))
+                            .fill(statusAccentColor)
                             .frame(width: 6, height: 6)
                     }
                 }
@@ -253,6 +273,10 @@ struct HardwareNotchView: View {
                         .progressViewStyle(.circular)
                         .controlSize(.mini)
                         .tint(accentBlue)
+                } else if !vm.remoteSessionSnapshot.active.isEmpty {
+                    Image(systemName: "cursorarrow.click.2")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(accentAmber)
                 } else if !vm.pendingScreenshots.isEmpty {
                     Text("\(vm.pendingScreenshots.count)")
                         .font(.system(size: 9.5, weight: .bold, design: .rounded))
@@ -264,7 +288,6 @@ struct HardwareNotchView: View {
                     Image(systemName: "waveform")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(accentGreen)
-                        .symbolEffect(.variableColor.iterative, isActive: vm.mediaState.playing)
                 } else if peers.count > 0 {
                     Text("\(peers.count)")
                         .font(.system(size: 10, weight: .bold, design: .rounded))
@@ -287,11 +310,16 @@ struct HardwareNotchView: View {
 
     private var peekView: some View {
         VStack(spacing: 0) {
-            collapsedWingsView
-                .frame(width: layout.neckWidth, height: layout.neckHeight)
+            broadTopBezelBar(showControls: false)
 
             Group {
-                if !vm.activeTransfers.isEmpty {
+                if let call = vm.activeCallBanner {
+                    notchCallBannerView(call, compact: true)
+                } else if let pendingRemote = vm.remoteSessionSnapshot.pending.first {
+                    notchRemotePendingRow(pendingRemote)
+                } else if vm.hasInteractivePairingPrompt {
+                    notchPairingPromptRow
+                } else if !vm.activeTransfers.isEmpty {
                     VStack(spacing: 5) {
                         ForEach(vm.activeTransfers.prefix(3)) { transfer in
                             TransferProgressRowView(transfer: transfer, accentBlue: accentBlue, compact: false)
@@ -338,7 +366,7 @@ struct HardwareNotchView: View {
                 }
             }
             .padding(.horizontal, layout.topCornerRadius + 10)
-            .padding(.top, 9)
+            .padding(.top, 7)
             .padding(.bottom, 9)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -371,11 +399,28 @@ struct HardwareNotchView: View {
 
     private var expandedView: some View {
         VStack(spacing: 0) {
-            collapsedWingsView
-                .frame(width: layout.neckWidth, height: layout.neckHeight)
+            broadTopBezelBar(showControls: true)
 
             VStack(spacing: 7) {
                 segmentedTabBar
+
+                if let call = vm.activeCallBanner {
+                    notchCallBannerView(call, compact: true)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
+                if let pendingRemote = vm.remoteSessionSnapshot.pending.first {
+                    notchRemotePendingRow(pendingRemote)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                } else if let activeRemote = vm.remoteSessionSnapshot.active.first {
+                    notchRemoteActiveRow(activeRemote)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
+                if vm.hasInteractivePairingPrompt {
+                    notchPairingPromptRow
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
 
                 if let pending = vm.pendingScreenshots.first {
                     pendingScreenshotBanner(pending)
@@ -396,15 +441,122 @@ struct HardwareNotchView: View {
                     devicesTabView
                 }
             }
-            .padding(.horizontal, layout.topCornerRadius + 9)
-            .padding(.top, 11)
+            .padding(.horizontal, layout.topCornerRadius + 8)
+            .padding(.top, 6)
             .padding(.bottom, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 
+    @ViewBuilder
+    private func broadTopBezelBar(showControls: Bool) -> some View {
+        let sidePad = layout.topCornerRadius + 6
+        if metrics.hasHardwareNotch {
+            let sideWidth = max(92, (layout.width - metrics.notchWidth) / 2.0 - sidePad)
+            HStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(statusAccentColor)
+                        .frame(width: 6.5, height: 6.5)
+                        .shadow(color: statusAccentColor.opacity(0.65), radius: 3)
+                    Text("ClipShare")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.94))
+                        .lineLimit(1)
+                    if let call = vm.activeCallBanner, !call.ended {
+                        Text(call.phase == "outgoing" ? "Dialing" : "Call")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(call.phase == "outgoing" ? accentBlue : accentGreen)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background((call.phase == "outgoing" ? accentBlue : accentGreen).opacity(0.18), in: Capsule())
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(width: sideWidth, height: layout.neckHeight, alignment: .leading)
+
+                Color.black
+                    .frame(width: metrics.notchWidth, height: layout.neckHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                HStack(spacing: 4.5) {
+                    Spacer(minLength: 0)
+                    if showControls {
+                        notchTopControlsCluster
+                    } else {
+                        Text(peers.isEmpty ? "Ready" : "\(peers.count) online")
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .foregroundStyle(peers.isEmpty ? .white.opacity(0.58) : accentGreen)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(width: sideWidth, height: layout.neckHeight, alignment: .trailing)
+            }
+            .padding(.horizontal, sidePad)
+            .frame(width: layout.width, height: layout.neckHeight, alignment: .top)
+        } else {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(statusAccentColor)
+                    .frame(width: 6.5, height: 6.5)
+                    .shadow(color: statusAccentColor.opacity(0.65), radius: 3)
+                Text("ClipShare")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.94))
+                Text(peers.isEmpty ? "Ready" : "\(peers.count) online")
+                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(peers.isEmpty ? .white.opacity(0.56) : accentGreen)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+                Spacer(minLength: 4)
+                if showControls {
+                    notchTopControlsCluster
+                }
+            }
+            .padding(.horizontal, sidePad)
+            .frame(width: layout.width, height: layout.neckHeight, alignment: .center)
+        }
+    }
+
+    private var notchTopControlsCluster: some View {
+        HStack(spacing: 4.5) {
+            headerIconButton(
+                icon: vm.isNotchPinnedOpen ? "pin.fill" : "pin",
+                tint: vm.isNotchPinnedOpen ? accentBlue : .white.opacity(0.80),
+                help: vm.isNotchPinnedOpen ? "Unpin notch (auto-collapse on leave)" : "Keep notch open"
+            ) {
+                vm.isNotchPinnedOpen.toggle()
+            }
+
+            headerIconButton(
+                icon: "eye.slash",
+                tint: .white.opacity(0.80),
+                help: "Tuck notch for 25 seconds"
+            ) {
+                controller.tuckTemporarily(seconds: 25)
+            }
+
+            headerIconButton(
+                icon: "macwindow",
+                tint: .white.opacity(0.84),
+                help: "Open full ClipShare Dashboard"
+            ) {
+                vm.restoreFromNotchMode()
+            }
+
+            headerIconButton(
+                icon: "gearshape.fill",
+                tint: .white.opacity(0.84),
+                help: "ClipShare Settings"
+            ) {
+                controller.openSettingsWindow()
+            }
+        }
+    }
+
     private var segmentedTabBar: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 5) {
             ForEach(NotchTab.allCases, id: \.self) { tab in
                 notchTabPill(tab)
             }
@@ -418,49 +570,15 @@ struct HardwareNotchView: View {
                         .frame(width: 5, height: 5)
                     Text(alert.title)
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.86))
+                        .foregroundStyle(.white.opacity(0.88))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(glassPillFill, in: Capsule())
                 .overlay(Capsule().stroke(glassCardRim, lineWidth: 0.5))
-                .frame(maxWidth: 74, alignment: .trailing)
-            }
-
-            HStack(spacing: 4.5) {
-                headerIconButton(
-                    icon: vm.isNotchPinnedOpen ? "pin.fill" : "pin",
-                    tint: vm.isNotchPinnedOpen ? accentBlue : .white.opacity(0.76),
-                    help: vm.isNotchPinnedOpen ? "Unpin notch (auto-collapse on leave)" : "Keep notch open"
-                ) {
-                    vm.isNotchPinnedOpen.toggle()
-                }
-
-                headerIconButton(
-                    icon: "eye.slash",
-                    tint: .white.opacity(0.76),
-                    help: "Tuck notch for 25 seconds"
-                ) {
-                    controller.tuckTemporarily(seconds: 25)
-                }
-
-                headerIconButton(
-                    icon: "macwindow",
-                    tint: .white.opacity(0.80),
-                    help: "Open full ClipShare Dashboard"
-                ) {
-                    vm.restoreFromNotchMode()
-                }
-
-                headerIconButton(
-                    icon: "gearshape.fill",
-                    tint: .white.opacity(0.80),
-                    help: "ClipShare Settings"
-                ) {
-                    controller.openSettingsWindow()
-                }
+                .frame(maxWidth: 140, alignment: .trailing)
             }
         }
     }
@@ -471,7 +589,7 @@ struct HardwareNotchView: View {
             switch tab {
             case .notch: return 0
             case .tray: return vm.pendingScreenshots.count + (vm.notchDroppedURLs.isEmpty ? 0 : 1)
-            case .devices: return peers.count
+            case .devices: return nearbyPeers.count
             }
         }()
 
@@ -566,7 +684,240 @@ struct HardwareNotchView: View {
         )
     }
 
-    // MARK: - Priority Banners (Incoming Screenshots & Multi-Transfer Stack)
+    // MARK: - Priority Banners (Calls, Remote Control, Pairing, Screenshots & Transfers)
+
+    private func notchCallBannerView(_ call: ActiveCallBanner, compact: Bool) -> some View {
+        let callTint: Color = {
+            if call.ended { return accentRed }
+            if call.phase == "outgoing" || call.phase == "connecting" { return accentBlue }
+            return accentGreen
+        }()
+        let callIcon: String = {
+            if call.ended { return "phone.down.fill" }
+            if call.phase == "outgoing" { return "phone.arrow.up.right.fill" }
+            return "phone.fill"
+        }()
+
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                Image(systemName: callIcon)
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(callTint)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(call.title)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(call.subtitle)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                if call.phase == "active", call.startedAtMs > 0 {
+                    TimelineView(.periodic(from: .now, by: 1.0)) { ctx in
+                        let elapsed = max(0, Int(ctx.date.timeIntervalSince1970 - Double(call.startedAtMs) / 1000.0))
+                        Text(formatCallDuration(elapsed))
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(accentGreen)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(accentGreen.opacity(0.16), in: Capsule())
+                    }
+                } else {
+                    let badgeText: String = {
+                        if call.ended { return "Ended" }
+                        switch call.phase {
+                        case "incoming": return "Incoming"
+                        case "outgoing": return "Dialing…"
+                        case "active": return "Live"
+                        default: return "Connecting…"
+                        }
+                    }()
+                    Text(badgeText)
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .foregroundStyle(callTint)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(callTint.opacity(0.16), in: Capsule())
+                }
+            }
+
+            if !call.actions.isEmpty && !call.ended {
+                HStack(spacing: 5) {
+                    if call.phase == "incoming", let ans = call.actions.first(where: { $0.id == "answer" }) {
+                        callActionPill(ans.label.isEmpty ? "Answer" : ans.label, tint: accentGreen) {
+                            vm.performCallAction(sourceId: call.sourceId, notificationId: call.notificationId, action: "answer")
+                        }
+                    }
+                    if let mute = call.actions.first(where: { $0.id == "mute" || $0.id == "unmute" }) {
+                        callActionPill(mute.label.isEmpty ? mute.id.capitalized : mute.label, tint: Color.white.opacity(0.22)) {
+                            vm.performCallAction(sourceId: call.sourceId, notificationId: call.notificationId, action: mute.id)
+                        }
+                    }
+                    if let decline = call.actions.first(where: { $0.id == "decline" }) {
+                        callActionPill(decline.label.isEmpty ? "Decline" : decline.label, tint: accentRed) {
+                            vm.performCallAction(sourceId: call.sourceId, notificationId: call.notificationId, action: "decline")
+                        }
+                    }
+                    if let end = call.actions.first(where: { $0.id == "end" }) {
+                        callActionPill(end.label.isEmpty ? "End" : end.label, tint: accentRed) {
+                            vm.performCallAction(sourceId: call.sourceId, notificationId: call.notificationId, action: "end")
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(callTint.opacity(0.15), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(callTint.opacity(0.40), lineWidth: 0.7))
+    }
+
+    private func callActionPill(_ title: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 9.5, weight: .semibold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(tint, in: Capsule())
+                .foregroundStyle(.white)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func formatCallDuration(_ seconds: Int) -> String {
+        let h = seconds / 3600
+        let m = (seconds % 3600) / 60
+        let s = seconds % 60
+        return String(format: "%02d:%02d:%02d", h, m, s)
+    }
+
+    private func notchRemotePendingRow(_ req: RemoteControlPending) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: "cursorarrow.click.2")
+                .foregroundStyle(accentAmber)
+                .font(.system(size: 12, weight: .semibold))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Remote Control Request")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text("\(req.name) wants screen & input access")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button("Allow 5m") { vm.decideRemoteControl(requestId: req.id, accept: true) }
+                .font(.system(size: 9.5, weight: .semibold))
+                .padding(.horizontal, 8).padding(.vertical, 3.5)
+                .background(accentBlue, in: Capsule())
+                .foregroundStyle(.white)
+                .buttonStyle(.plain)
+            Button("Decline") { vm.decideRemoteControl(requestId: req.id, accept: false) }
+                .font(.system(size: 9.5, weight: .semibold))
+                .padding(.horizontal, 8).padding(.vertical, 3.5)
+                .background(Color.white.opacity(0.14), in: Capsule())
+                .foregroundStyle(.white)
+                .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(accentAmber.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(accentAmber.opacity(0.4), lineWidth: 0.7))
+    }
+
+    private func notchRemoteActiveRow(_ active: RemoteControlActive) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: "cursorarrow.click.2")
+                .foregroundStyle(accentAmber)
+                .font(.system(size: 11, weight: .semibold))
+            Text("REMOTE ACTIVE • \(active.name)")
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(accentAmber)
+                .lineLimit(1)
+            Spacer()
+            Button("Stop") { vm.revokeRemoteControl(peerId: active.peerId) }
+                .font(.system(size: 9.5, weight: .semibold))
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(accentRed, in: Capsule())
+                .foregroundStyle(.white)
+                .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(accentAmber.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(accentAmber.opacity(0.35), lineWidth: 0.6))
+    }
+
+    @ViewBuilder
+    private var notchPairingPromptRow: some View {
+        if vm.pairingState.role == "unpaired", let invite = vm.pairingState.incoming {
+            HStack(spacing: 7) {
+                Image(systemName: "lock.shield.fill")
+                    .foregroundStyle(accentBlue)
+                    .font(.system(size: 12))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(invite.code == nil ? "Trust Request from \(invite.name)" : "Pairing Code: \(invite.code ?? "")")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(invite.code == nil ? "Join private sync group?" : "Confirm on admin device")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                }
+                Spacer()
+                if invite.code == nil {
+                    Button("Trust") { vm.acceptInvite() }
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .padding(.horizontal, 8).padding(.vertical, 3.5)
+                        .background(accentBlue, in: Capsule())
+                        .foregroundStyle(.white)
+                        .buttonStyle(.plain)
+                    Button("Decline") { vm.declineInvite() }
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .padding(.horizontal, 7).padding(.vertical, 3.5)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                        .foregroundStyle(.white)
+                        .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(accentBlue.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(accentBlue.opacity(0.4), lineWidth: 0.7))
+        } else if vm.pairingState.role == "admin", let out = vm.pairingState.outgoing.first(where: { $0.code != nil }) {
+            HStack(spacing: 7) {
+                Image(systemName: "checkmark.shield.fill")
+                    .foregroundStyle(accentGreen)
+                    .font(.system(size: 12))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(out.name): \(out.code ?? "")")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text("Verify codes match to connect")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+                Spacer()
+                Button("Connect") { vm.confirmInvite(out.requestId) }
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .padding(.horizontal, 8).padding(.vertical, 3.5)
+                    .background(accentGreen, in: Capsule())
+                    .foregroundStyle(.black)
+                    .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(accentGreen.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(accentGreen.opacity(0.4), lineWidth: 0.7))
+        }
+    }
 
     private func pendingScreenshotBanner(_ pending: PendingScreenshot) -> some View {
         HStack(spacing: 7) {
@@ -637,9 +988,9 @@ struct HardwareNotchView: View {
     // MARK: - Tab 1: Compact Bento Media + CoreAudio Volume + ClipShare Hub
 
     private var mainNotchHubView: some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .center, spacing: 10) {
             mediaColumn
-                .frame(width: 152, alignment: .leading)
+                .frame(width: 192, alignment: .leading)
 
             Rectangle()
                 .fill(
@@ -773,30 +1124,12 @@ struct HardwareNotchView: View {
             }
 
             if vm.mediaState.hasMedia && vm.mediaState.duration > 0 {
-                let dur = max(vm.mediaState.duration, 1)
-                let cur = min(max(vm.mediaProgressSeconds, 0), dur)
-                VStack(spacing: 1.5) {
-                    NotchVolumeSlider(
-                        value: Binding(
-                            get: { cur / dur },
-                            set: { ratio in
-                                vm.seekMedia(toSeconds: ratio * dur)
-                            }
-                        ),
-                        enabled: vm.mediaState.canSeek,
-                        knobSize: 8,
-                        trackHeight: 3
-                    )
-                    .frame(height: 9)
-
-                    HStack {
-                        Text(formatMediaTime(cur))
-                        Spacer()
-                        Text(formatMediaTime(dur))
-                    }
-                    .font(.system(size: 8, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.54))
-                }
+                NotchMediaProgressSection(
+                    progressModel: vm.progressModel,
+                    duration: vm.mediaState.duration,
+                    canSeek: vm.mediaState.canSeek,
+                    onSeek: { vm.seekMedia(toSeconds: $0) }
+                )
             }
 
             let seekEnabled = !vm.mediaState.hasMedia || vm.mediaState.canSeek
@@ -1366,6 +1699,7 @@ struct HardwareNotchView: View {
 
                     Button {
                         vm.discoveryManager.triggerImmediateScan()
+                        vm.refreshGroupMembers()
                         vm.showToast("Scanning Wi-Fi...")
                     } label: {
                         Label("Scan", systemImage: "arrow.clockwise")
@@ -1379,7 +1713,7 @@ struct HardwareNotchView: View {
                 }
             }
 
-            if peers.isEmpty {
+            if nearbyPeers.isEmpty {
                 VStack(spacing: 4) {
                     Text("No ClipShare devices found on Wi-Fi")
                         .font(.system(size: 11, weight: .medium))
@@ -1389,9 +1723,9 @@ struct HardwareNotchView: View {
                         .foregroundStyle(.white.opacity(0.50))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if peers.count <= 3 {
+            } else if nearbyPeers.count <= 3 {
                 VStack(spacing: 5) {
-                    ForEach(peers) { peer in
+                    ForEach(nearbyPeers) { peer in
                         devicePeerRow(peer)
                     }
                 }
@@ -1399,7 +1733,7 @@ struct HardwareNotchView: View {
             } else {
                 ScrollView {
                     VStack(spacing: 5) {
-                        ForEach(peers) { peer in
+                        ForEach(nearbyPeers) { peer in
                             devicePeerRow(peer)
                         }
                     }
@@ -1410,10 +1744,17 @@ struct HardwareNotchView: View {
     }
 
     private func devicePeerRow(_ peer: DevicePeer) -> some View {
-        HStack(spacing: 7) {
+        let isTrusted = vm.pairingState.peers.contains(where: { $0.id == peer.id })
+        let groupMember = vm.groupMembers.first(where: { $0.id == peer.id })
+
+        let isDesktop = peer.os.localizedCaseInsensitiveContains("win")
+            || peer.os.localizedCaseInsensitiveContains("mac")
+            || peer.os.localizedCaseInsensitiveContains("linux")
+
+        return HStack(spacing: 7) {
             Image(systemName: peerSymbol(peer.os))
                 .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(accentBlue)
+                .foregroundStyle(isTrusted ? accentGreen : (groupMember != nil ? accentBlue : .white.opacity(0.65)))
                 .frame(width: 20)
 
             VStack(alignment: .leading, spacing: 1) {
@@ -1429,33 +1770,94 @@ struct HardwareNotchView: View {
 
             Spacer(minLength: 4)
 
-            Button("Clip") {
-                let clip = vm.readMacClipboard()
-                if clip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    vm.showToast("Mac clipboard is empty")
-                } else {
-                    vm.sendText(clip, to: peer)
+            if isTrusted {
+                Button("Clip") {
+                    let clip = vm.readMacClipboard()
+                    if clip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        vm.showToast("Mac clipboard is empty")
+                    } else {
+                        vm.sendText(clip, to: peer)
+                    }
                 }
-            }
-            .font(.system(size: 9.5, weight: .semibold))
-            .padding(.horizontal, 7).padding(.vertical, 3.5)
-            .background(Color.white.opacity(0.12), in: Capsule())
-            .foregroundStyle(.white)
-            .buttonStyle(.plain)
-
-            Button("Ping") { vm.pingPeer(peer) }
                 .font(.system(size: 9.5, weight: .semibold))
                 .padding(.horizontal, 7).padding(.vertical, 3.5)
                 .background(Color.white.opacity(0.12), in: Capsule())
                 .foregroundStyle(.white)
                 .buttonStyle(.plain)
 
-            Button("Send") { vm.pickAndSendFiles(to: peer, allowFolders: true) }
+                Button("Ping") { vm.pingPeer(peer) }
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .padding(.horizontal, 7).padding(.vertical, 3.5)
+                    .background(Color.white.opacity(0.12), in: Capsule())
+                    .foregroundStyle(.white)
+                    .buttonStyle(.plain)
+
+                if !isDesktop {
+                    Button("View") { vm.openPhoneMirrorViewer(for: peer) }
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .padding(.horizontal, 7).padding(.vertical, 3.5)
+                        .background(Color.white.opacity(0.12), in: Capsule())
+                        .foregroundStyle(.white)
+                        .buttonStyle(.plain)
+                }
+
+                Button("Send") { vm.pickAndSendFiles(to: peer, allowFolders: true) }
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .padding(.horizontal, 8).padding(.vertical, 3.5)
+                    .background(accentBlue, in: Capsule())
+                    .foregroundStyle(.white)
+                    .buttonStyle(.plain)
+            } else if let member = groupMember, member.online {
+                Button("Text") {
+                    let clip = vm.readMacClipboard()
+                    if !clip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        vm.sendTextToGroupMember(clip, target: member)
+                    } else {
+                        vm.showToast("Mac clipboard is empty")
+                    }
+                }
                 .font(.system(size: 9.5, weight: .semibold))
-                .padding(.horizontal, 8).padding(.vertical, 3.5)
-                .background(accentBlue, in: Capsule())
+                .padding(.horizontal, 7).padding(.vertical, 3.5)
+                .background(Color.white.opacity(0.12), in: Capsule())
                 .foregroundStyle(.white)
                 .buttonStyle(.plain)
+
+                if !isDesktop {
+                    Button("View") { vm.openPhoneMirrorViewer(forGroupMember: member) }
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .padding(.horizontal, 7).padding(.vertical, 3.5)
+                        .background(Color.white.opacity(0.12), in: Capsule())
+                        .foregroundStyle(.white)
+                        .buttonStyle(.plain)
+                }
+
+                Button("Send") { vm.pickAndSendFilesToGroupMember(member) }
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .padding(.horizontal, 8).padding(.vertical, 3.5)
+                    .background(accentBlue, in: Capsule())
+                    .foregroundStyle(.white)
+                    .buttonStyle(.plain)
+            } else if vm.pairingState.role == "admin" {
+                Button("Invite") { vm.invite(peer) }
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .padding(.horizontal, 8).padding(.vertical, 3.5)
+                    .background(accentBlue, in: Capsule())
+                    .foregroundStyle(.white)
+                    .buttonStyle(.plain)
+            } else if vm.pairingState.role == "unpaired" {
+                Button("Invite") { vm.becomeAdminAndInvite(peer) }
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .padding(.horizontal, 8).padding(.vertical, 3.5)
+                    .background(accentBlue, in: Capsule())
+                    .foregroundStyle(.white)
+                    .buttonStyle(.plain)
+            } else {
+                Text("Unpaired")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.62))
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(Color.white.opacity(0.10), in: Capsule())
+            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -1587,15 +1989,29 @@ struct MenuBarPopoverView: View {
 
         VStack(alignment: .leading, spacing: 12) {
             HStack {
+                let connColor: Color = {
+                    switch vm.groupConnectionState {
+                    case .connected: return Color(red: 0x30 / 255, green: 0xD1 / 255, blue: 0x58 / 255)
+                    case .connecting: return Color(red: 0xFF / 255, green: 0x9F / 255, blue: 0x0A / 255)
+                    case .disconnected: return Color.secondary
+                    }
+                }()
+                let connLabel: String = {
+                    switch vm.groupConnectionState {
+                    case .connected: return "\(uniquePeers.count) connected"
+                    case .connecting: return "Reconnecting"
+                    case .disconnected: return vm.pairingState.role == "unpaired" ? "Not paired" : "Offline"
+                    }
+                }()
                 Circle()
-                    .fill(Color(red: 0x30 / 255, green: 0xD1 / 255, blue: 0x58 / 255))
+                    .fill(connColor)
                     .frame(width: 8, height: 8)
                 Text("ClipShare")
                     .font(.headline)
                 Spacer()
-                Text("\(uniquePeers.count) connected")
+                Text(connLabel)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color(red: 0x30 / 255, green: 0xD1 / 255, blue: 0x58 / 255))
+                    .foregroundStyle(connColor)
             }
 
             Toggle("Show Top MacBook Notch", isOn: $vm.alwaysShowNotch)
@@ -1619,8 +2035,11 @@ struct MenuBarPopoverView: View {
                     .foregroundStyle(.secondary)
 
                 ForEach(uniquePeers) { peer in
+                    let isDesktop = peer.os.localizedCaseInsensitiveContains("win")
+                        || peer.os.localizedCaseInsensitiveContains("mac")
+                        || peer.os.localizedCaseInsensitiveContains("linux")
                     HStack {
-                        Image(systemName: peer.os.localizedCaseInsensitiveContains("win") ? "desktopcomputer" : "iphone")
+                        Image(systemName: isDesktop ? "desktopcomputer" : "iphone")
                             .foregroundStyle(Color(red: 0x0A / 255, green: 0x84 / 255, blue: 0xFF / 255))
                         VStack(alignment: .leading, spacing: 1) {
                             Text(peer.name).font(.subheadline.weight(.medium))
@@ -1691,5 +2110,48 @@ private final class NotchSendMenuCoordinator: NSObject {
 
     @objc func broadcastAll() {
         viewModel?.pickAndSendFilesToAll(allowFolders: true)
+    }
+}
+
+private struct NotchMediaProgressSection: View {
+    @ObservedObject var progressModel: MediaProgressModel
+    let duration: Double
+    let canSeek: Bool
+    let onSeek: (Double) -> Void
+
+    var body: some View {
+        let dur = max(duration, 1)
+        let cur = min(max(progressModel.seconds, 0), dur)
+        VStack(spacing: 1.5) {
+            NotchVolumeSlider(
+                value: Binding(
+                    get: { cur / dur },
+                    set: { ratio in onSeek(ratio * dur) }
+                ),
+                enabled: canSeek,
+                knobSize: 8,
+                trackHeight: 3
+            )
+            .frame(height: 9)
+
+            HStack {
+                Text(formatTime(cur))
+                Spacer()
+                Text(formatTime(dur))
+            }
+            .font(.system(size: 8, weight: .medium, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.54))
+        }
+    }
+
+    private func formatTime(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%d:%02d", m, s)
     }
 }

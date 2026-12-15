@@ -1,12 +1,24 @@
 import AppKit
 import Combine
 import Foundation
+import ServiceManagement
 import SwiftUI
+
+@MainActor
+final class MacPhoneMirrorObserver: ObservableObject {
+    @Published var status: MacPhoneMirrorStore.Status = MacPhoneMirrorStore.shared.currentStatus()
+}
 
 @MainActor
 final class ClipShareMacViewModel: ObservableObject {
     @Published var peers: [DevicePeer] = []
     @Published var pairingState = PairingManager.shared.snapshot()
+    @Published var groupConnectionState: GroupConnectionState = .disconnected
+    @Published var groupMembers: [GroupDeviceInfo] = []
+    @Published var remoteSessionSnapshot: RemoteControlSnapshot = MacRemoteSessionService.shared.snapshot()
+    @Published var mirroredNotifications: [MirroredNotificationItem] = MacNotificationSyncStore.shared.list()
+    @Published var activeCallBanner: ActiveCallBanner? = MacNotificationSyncStore.shared.currentActiveCall()
+    @Published var activePhoneMirrorPeer: DevicePeer?
     @Published var clipboardHistory: [ClipboardHistoryItem] = []
     @Published var transferHistory: [FileTransferRecord] = []
     @Published var activeTransfers: [ActiveTransferProgress] = []
@@ -17,11 +29,39 @@ final class ClipShareMacViewModel: ObservableObject {
     @Published var systemVolume: Float = MacMediaAndInputService.shared.getSystemVolume().volume
     @Published var volumeControlAvailable: Bool = MacMediaAndInputService.shared.getSystemVolume().available
     @Published var systemMuted: Bool = MacMediaAndInputService.shared.getSystemMute()
-    @Published var mediaProgressSeconds: Double = 0
+
+    let progressModel = MediaProgressModel()
+    let phoneMirrorModel = MacPhoneMirrorObserver()
+    private var lastAppliedArtworkKey: String = ""
+    private var lastGroupMembersFetchAt: Date = .distantPast
+    private var lastGroupAdminId: String?
+    private var distributedMediaPollTask: Task<Void, Never>?
     @Published var toastMessage: String?
     @Published var isNotchMode = false
     @Published var downloadFolderPath: String = ""
     @Published var activePort: UInt16 = 52520
+    @Published var hasScreenRecordingAccess: Bool = MacMediaAndInputService.shared.hasScreenRecordingPermission()
+    @Published var hasAccessibilityAccess: Bool = MacMediaAndInputService.shared.hasAccessibilityPermission(prompt: false)
+    @Published var launchAtLogin: Bool = {
+        if #available(macOS 13.0, *) {
+            return SMAppService.mainApp.status == .enabled
+        }
+        return false
+    }() {
+        didSet {
+            if #available(macOS 13.0, *) {
+                do {
+                    if launchAtLogin {
+                        try SMAppService.mainApp.register()
+                    } else {
+                        try SMAppService.mainApp.unregister()
+                    }
+                } catch {
+                    ActivityLogger.shared.log("Launch at login update failed: \(error.localizedDescription)", level: .warn)
+                }
+            }
+        }
+    }
 
     @Published var notchPresentation: NotchPresentationState = .hidden
     @Published var selectedNotchTab: NotchTab = .notch
@@ -87,16 +127,61 @@ final class ClipShareMacViewModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] updated in
                 self?.peers = updated
+                self?.refreshGroupConnectionState()
+                self?.refreshGroupMembers()
+            }
+            .store(in: &cancellables)
+
+        discoveryManager.$networkAvailable
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshGroupConnectionState()
             }
             .store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: PairingManager.changed)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.pairingState = PairingManager.shared.snapshot() }
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.pairingState = PairingManager.shared.snapshot()
+                self.refreshGroupConnectionState()
+                self.refreshGroupMembers()
+                if self.pairingState.incoming != nil || !self.pairingState.outgoing.isEmpty {
+                    self.presentNotchPeekIfResting()
+                }
+                self.recomputeNotchLayout()
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: MacRemoteSessionService.changedNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.remoteSessionSnapshot = MacRemoteSessionService.shared.snapshot()
+                if !self.remoteSessionSnapshot.pending.isEmpty {
+                    self.presentNotchPeekIfResting()
+                }
+                self.recomputeNotchLayout()
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: MacNotificationSyncStore.changedNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.mirroredNotifications = MacNotificationSyncStore.shared.list()
+                self.activeCallBanner = MacNotificationSyncStore.shared.currentActiveCall()
+                if let call = self.activeCallBanner, !call.ended {
+                    self.presentNotchPeekIfResting(wakeFromTuck: true)
+                }
+                self.recomputeNotchLayout()
+            }
             .store(in: &cancellables)
 
         wireCallbacks()
         startAllServices()
+        refreshGroupConnectionState()
+        refreshGroupMembers()
     }
 
     private func wireCallbacks() {
@@ -106,6 +191,39 @@ final class ClipShareMacViewModel: ObservableObject {
 
         syncEngine.onPortChanged = { [weak self] boundPort in
             self?.activePort = boundPort
+            self?.discoveryManager.updateLocalPort(Int(boundPort))
+        }
+
+        MacRemoteSessionService.shared.onNewPendingRequest = { [weak self] pending in
+            MacNotificationService.shared.notifyRemoteControlRequest(pending)
+            self?.showToast("🖥 Remote control requested by \(pending.name)")
+            self?.presentNotchPeekIfResting()
+            self?.recomputeNotchLayout()
+        }
+
+        MacPhoneMirrorStore.shared.onFrameUpdated = { [weak self] in
+            self?.phoneMirrorModel.status = MacPhoneMirrorStore.shared.currentStatus()
+        }
+
+        MacNotificationService.shared.onMirroredDismissAction = { [weak self] key in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let item = MacNotificationSyncStore.shared.item(forKey: key) {
+                    self.dismissMirroredNotification(item)
+                }
+            }
+        }
+
+        MacNotificationService.shared.onCallActionRequested = { [weak self] sourceId, notifId, action in
+            Task { @MainActor [weak self] in
+                self?.performCallAction(sourceId: sourceId, notificationId: notifId, action: action)
+            }
+        }
+
+        MacNotificationService.shared.onRemoteControlDecision = { [weak self] reqId, accept in
+            Task { @MainActor [weak self] in
+                self?.decideRemoteControl(requestId: reqId, accept: accept)
+            }
         }
 
         syncEngine.shouldIgnoreIncomingClipboard = { [weak self] payload in
@@ -265,6 +383,12 @@ final class ClipShareMacViewModel: ObservableObject {
                 await self.applyMediaStateUpdate(merged, allowAutoPeek: true)
             }
         }
+
+        MacMediaAndInputService.shared.onMediaStateUpdated = { [weak self] updated in
+            Task { @MainActor [weak self] in
+                await self?.applyMediaStateUpdate(updated, allowAutoPeek: true)
+            }
+        }
     }
 
     func startAllServices() {
@@ -360,12 +484,39 @@ final class ClipShareMacViewModel: ObservableObject {
         return peers.filter { $0.id != discoveryManager.deviceId && PairingManager.shared.isTrusted($0.id) && seen.insert($0.id).inserted }
     }
 
+    func discoveredPeers() -> [DevicePeer] {
+        var seen = Set<String>()
+        let unique = peers.filter { $0.id != discoveryManager.deviceId && seen.insert($0.id).inserted }
+        return unique.sorted { lhs, rhs in
+            let lTrusted = PairingManager.shared.isTrusted(lhs.id)
+            let rTrusted = PairingManager.shared.isTrusted(rhs.id)
+            if lTrusted != rTrusted { return lTrusted }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+    }
+
     func becomeAdmin() {
         do { try PairingManager.shared.becomeAdmin() } catch { showToast(error.localizedDescription) }
     }
 
+    func becomeAdminAndInvite(_ peer: DevicePeer) {
+        Task {
+            do {
+                if PairingManager.shared.snapshot().role == "unpaired" {
+                    try PairingManager.shared.becomeAdmin()
+                }
+                try await PairingManager.shared.invite(peer)
+                showToast("Sent group invite to \(peer.name)")
+            } catch {
+                showToast(error.localizedDescription)
+            }
+        }
+    }
+
     func relinquishAdmin() {
-        do { try PairingManager.shared.relinquishAdmin() } catch { showToast(error.localizedDescription) }
+        Task {
+            do { try await PairingManager.shared.relinquishAdmin() } catch { showToast(error.localizedDescription) }
+        }
     }
 
     func invite(_ peer: DevicePeer) {
@@ -382,7 +533,214 @@ final class ClipShareMacViewModel: ObservableObject {
         Task { do { try await PairingManager.shared.confirm(requestId) } catch { showToast(error.localizedDescription) } }
     }
 
-    func revokePair(_ id: String) { Task { await PairingManager.shared.revoke(id) } }
+    func revokePair(_ id: String) {
+        MacRemoteSessionService.shared.revoke(peerId: id)
+        Task { await PairingManager.shared.revoke(id) }
+    }
+
+    // MARK: - Group Connection State, Directory, Notifications, Calls & Remote Control
+
+    var unreadNotificationsCount: Int {
+        mirroredNotifications.filter { !$0.isRead }.count
+    }
+
+    var hasInteractivePairingPrompt: Bool {
+        if pairingState.role == "unpaired", pairingState.incoming != nil {
+            return true
+        }
+        if pairingState.role == "admin", pairingState.outgoing.contains(where: { $0.code != nil }) {
+            return true
+        }
+        return false
+    }
+
+    func refreshGroupConnectionState() {
+        let trustedOnline = deduplicatedPeers()
+        let nextState: GroupConnectionState
+        if !trustedOnline.isEmpty {
+            nextState = .connected
+        } else if (pairingState.role == "member" || (pairingState.role == "admin" && !pairingState.peers.isEmpty))
+                    && discoveryManager.networkAvailable {
+            nextState = .connecting
+        } else {
+            nextState = .disconnected
+        }
+        if groupConnectionState != nextState {
+            groupConnectionState = nextState
+        }
+    }
+
+    func refreshGroupMembers() {
+        let snap = pairingState
+        let liveMap = Dictionary(uniqueKeysWithValues: peers.map { ($0.id, $0) })
+        if snap.role == "admin" {
+            var list: [GroupDeviceInfo] = [
+                GroupDeviceInfo(id: discoveryManager.deviceId, name: discoveryManager.deviceName, os: "macos", online: true)
+            ]
+            for member in snap.peers {
+                let live = liveMap[member.id]
+                list.append(GroupDeviceInfo(
+                    id: member.id,
+                    name: live?.name ?? member.name,
+                    os: live?.os ?? "device",
+                    online: live != nil
+                ))
+            }
+            if groupMembers != list {
+                groupMembers = list
+            }
+            return
+        }
+        if snap.role == "member", let adminId = snap.adminId, let adminPeer = liveMap[adminId] {
+            let now = Date()
+            if lastGroupAdminId == adminId && !groupMembers.isEmpty && now.timeIntervalSince(lastGroupMembersFetchAt) < 4.0 {
+                return
+            }
+            lastGroupAdminId = adminId
+            lastGroupMembersFetchAt = now
+            Task { [weak self] in
+                guard let self else { return }
+                let fetched = await self.syncEngine.fetchGroupDevices(admin: adminPeer)
+                if !fetched.isEmpty && self.groupMembers != fetched {
+                    self.groupMembers = fetched
+                }
+            }
+            return
+        }
+        lastGroupAdminId = nil
+        if !groupMembers.isEmpty {
+            groupMembers = []
+        }
+    }
+
+    func sendTextToGroupMember(_ text: String, target: GroupDeviceInfo) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, target.id != discoveryManager.deviceId else { return }
+        if let direct = deduplicatedPeers().first(where: { $0.id == target.id }) {
+            sendText(text, to: direct)
+            return
+        }
+        guard pairingState.role == "member", let adminId = pairingState.adminId,
+              let adminPeer = deduplicatedPeers().first(where: { $0.id == adminId }) else {
+            showToast("Admin offline for group relay")
+            return
+        }
+        watchers.recordLocalOrigin(text)
+        Task {
+            let ok = await syncEngine.sendClipboardText(text, to: adminPeer, targetId: target.id)
+            if ok {
+                addClipboardEntry(text: text, senderName: "Sent -> \(target.name)")
+                showToast("Sent to \(target.name) via group!")
+                showNotchActivity(title: "Sent Text", subtitle: "To \(target.name)", kind: .clipboard)
+            } else {
+                showToast("Failed sending to \(target.name)")
+            }
+        }
+    }
+
+    func pickAndSendFilesToGroupMember(_ target: GroupDeviceInfo) {
+        if let direct = deduplicatedPeers().first(where: { $0.id == target.id }) {
+            pickAndSendFiles(to: direct, allowFolders: true)
+            return
+        }
+        guard pairingState.role == "member", let adminId = pairingState.adminId,
+              let adminPeer = deduplicatedPeers().first(where: { $0.id == adminId }) else {
+            showToast("Admin offline for group relay")
+            return
+        }
+        presentFilePicker(
+            prompt: "Send to \(target.name)",
+            message: "Select files to send to \(target.name) via group admin.",
+            allowFolders: true
+        ) { [weak self] urls in
+            self?.sendURLs(urls, to: adminPeer, targetId: target.id, displayName: target.name)
+        }
+    }
+
+    func decideRemoteControl(requestId: String, accept: Bool) {
+        if let result = MacRemoteSessionService.shared.decide(requestId: requestId, accept: accept) {
+            remoteSessionSnapshot = MacRemoteSessionService.shared.snapshot()
+            showToast(result.accepted ? "Allowed remote control for \(result.name) (5 min)" : "Declined remote control for \(result.name)")
+            ActivityLogger.shared.log("Remote control \(result.accepted ? "approved" : "declined") for \(result.name)", level: result.accepted ? .success : .warn)
+        }
+        recomputeNotchLayout()
+    }
+
+    func revokeRemoteControl(peerId: String? = nil) {
+        MacRemoteSessionService.shared.revoke(peerId: peerId)
+        remoteSessionSnapshot = MacRemoteSessionService.shared.snapshot()
+        showToast("Stopped remote control access")
+        ActivityLogger.shared.log("Remote control session revoked", level: .warn)
+        recomputeNotchLayout()
+    }
+
+    func refreshPermissionStates() {
+        hasScreenRecordingAccess = MacMediaAndInputService.shared.hasScreenRecordingPermission()
+        hasAccessibilityAccess = MacMediaAndInputService.shared.hasAccessibilityPermission(prompt: false)
+    }
+
+    func requestScreenRecordingAccess() {
+        _ = MacMediaAndInputService.shared.requestScreenRecordingPermission()
+        refreshPermissionStates()
+    }
+
+    func requestAccessibilityAccess() {
+        _ = MacMediaAndInputService.shared.hasAccessibilityPermission(prompt: true)
+        refreshPermissionStates()
+    }
+
+    func markMirroredNotificationRead(_ item: MirroredNotificationItem, read: Bool) {
+        MacNotificationSyncStore.shared.markRead(key: item.key, read: read)
+        mirroredNotifications = MacNotificationSyncStore.shared.list()
+    }
+
+    func dismissMirroredNotification(_ item: MirroredNotificationItem) {
+        MacNotificationSyncStore.shared.remove(key: item.key)
+        MacNotificationService.shared.removeMirroredNotification(key: item.key)
+        mirroredNotifications = MacNotificationSyncStore.shared.list()
+        Task {
+            await syncEngine.propagateNotificationDismiss(item: item)
+        }
+    }
+
+    func clearMirroredNotifications() {
+        let removed = MacNotificationSyncStore.shared.clearAll()
+        for item in removed {
+            MacNotificationService.shared.removeMirroredNotification(key: item.key)
+        }
+        mirroredNotifications = []
+        activeCallBanner = nil
+        showToast("Cleared synced notifications")
+    }
+
+    func performCallAction(sourceId: String, notificationId: String, action: String) {
+        Task {
+            let (ok, errText) = await syncEngine.sendCallAction(sourceId: sourceId, notificationId: notificationId, action: action)
+            if ok {
+                showToast("Sent call action: \(action.capitalized)")
+            } else {
+                showToast(errText ?? "Could not send call action")
+            }
+        }
+    }
+
+    func clearRecentPhotos() {
+        MacPhotoDismissalStore.shared.dismissAll(recentPhotos)
+        recentPhotos = []
+        showToast("Cleared recent photos")
+    }
+
+    func openPhoneMirrorViewer(for peer: DevicePeer) {
+        activePhoneMirrorPeer = peer
+    }
+
+    func openPhoneMirrorViewer(forGroupMember member: GroupDeviceInfo) {
+        if let direct = deduplicatedPeers().first(where: { $0.id == member.id }) {
+            activePhoneMirrorPeer = direct
+            return
+        }
+        activePhoneMirrorPeer = DevicePeer(id: member.id, name: member.name, os: member.os, host: "", port: 52520)
+    }
 
     private func autoBroadcastClipboard(_ text: String) {
         let targets = deduplicatedPeers()
@@ -503,9 +861,10 @@ final class ClipShareMacViewModel: ObservableObject {
         }
     }
 
-    func sendURLs(_ urls: [URL], to peer: DevicePeer) {
+    func sendURLs(_ urls: [URL], to peer: DevicePeer, targetId: String? = nil, displayName: String? = nil) {
         guard !urls.isEmpty else { return }
-        showToast("Preparing files for \(peer.name)...")
+        let labelName = displayName ?? peer.name
+        showToast("Preparing files for \(labelName)...")
         presentNotchPeekIfResting()
 
         Task {
@@ -525,21 +884,21 @@ final class ClipShareMacViewModel: ObservableObject {
                 return
             }
 
-            let sentCount = await transmitStaged(staged, to: peer)
+            let sentCount = await transmitStaged(staged, to: peer, targetId: targetId, displayName: labelName)
             if sentCount == staged.count {
-                let msg = sentCount == 1 ? "Sent \(staged[0].fileName) to \(peer.name)!" : "Sent \(sentCount) files to \(peer.name)!"
+                let msg = sentCount == 1 ? "Sent \(staged[0].fileName) to \(labelName)!" : "Sent \(sentCount) files to \(labelName)!"
                 showToast(msg)
                 showNotchActivity(
                     title: sentCount == 1 ? "Sent \(staged[0].fileName)" : "Sent \(sentCount) Files",
-                    subtitle: "To \(peer.name)",
+                    subtitle: "To \(labelName)",
                     kind: .success
                 )
             } else if sentCount > 0 {
-                showToast("Sent \(sentCount)/\(staged.count) files to \(peer.name)")
-                showNotchActivity(title: "Partial Send", subtitle: "\(sentCount)/\(staged.count) to \(peer.name)", kind: .error)
+                showToast("Sent \(sentCount)/\(staged.count) files to \(labelName)")
+                showNotchActivity(title: "Partial Send", subtitle: "\(sentCount)/\(staged.count) to \(labelName)", kind: .error)
             } else {
-                showToast("Failed sending to \(peer.name)")
-                showNotchActivity(title: "Send Failed", subtitle: "Could not reach \(peer.name)", kind: .error)
+                showToast("Failed sending to \(labelName)")
+                showNotchActivity(title: "Send Failed", subtitle: "Could not reach \(labelName)", kind: .error)
             }
         }
     }
@@ -594,14 +953,15 @@ final class ClipShareMacViewModel: ObservableObject {
         }
     }
 
-    private func transmitStaged(_ staged: [StagedMacUpload], to peer: DevicePeer) async -> Int {
+    private func transmitStaged(_ staged: [StagedMacUpload], to peer: DevicePeer, targetId: String? = nil, displayName: String? = nil) async -> Int {
+        let labelName = displayName ?? peer.name
         var sentCount = 0
         for item in staged {
             let progressId = UUID()
             let initialProgress = ActiveTransferProgress(
                 id: progressId,
                 fileName: item.fileName,
-                peerName: peer.name,
+                peerName: labelName,
                 direction: .sent,
                 progress: 0,
                 bytesTransferred: 0,
@@ -610,9 +970,9 @@ final class ClipShareMacViewModel: ObservableObject {
             activeTransfers.append(initialProgress)
 
             let transferId = UUID().uuidString
-            ActivityLogger.shared.log("Sending \"\(item.fileName)\" to \(peer.name) (\(peer.host):\(peer.port), transferId=\(transferId))...")
+            ActivityLogger.shared.log("Sending \"\(item.fileName)\" to \(labelName) (\(peer.host):\(peer.port), transferId=\(transferId))...")
 
-            let (ok, info) = await syncEngine.sendStagedFile(item, to: peer, transferId: transferId) { [weak self] sent, total in
+            let (ok, info) = await syncEngine.sendStagedFile(item, to: peer, transferId: transferId, targetId: targetId) { [weak self] sent, total in
                 Task { @MainActor [weak self] in
                     guard let self,
                           let idx = self.activeTransfers.firstIndex(where: { $0.id == progressId }) else { return }
@@ -628,22 +988,22 @@ final class ClipShareMacViewModel: ObservableObject {
                 id: UUID(),
                 fileName: item.fileName,
                 direction: .sent,
-                peerName: peer.name,
+                peerName: labelName,
                 localPath: nil,
                 kind: item.kind,
                 mimeType: item.mimeType,
                 byteCount: item.byteCount,
                 timestamp: Date(),
                 status: ok ? .completed : .failed,
-                statusMessage: ok ? "Sent to \(peer.name)" : info
+                statusMessage: ok ? "Sent to \(labelName)" : info
             )
             prependTransferRecord(record)
 
             if ok {
                 sentCount += 1
-                ActivityLogger.shared.log("Sent \"\(item.fileName)\" to \(peer.name)", level: .success)
+                ActivityLogger.shared.log("Sent \"\(item.fileName)\" to \(labelName)", level: .success)
             } else {
-                ActivityLogger.shared.log("Failed sending \"\(item.fileName)\" to \(peer.name): \(info)", level: .error)
+                ActivityLogger.shared.log("Failed sending \"\(item.fileName)\" to \(labelName): \(info)", level: .error)
             }
         }
         return sentCount
@@ -661,12 +1021,15 @@ final class ClipShareMacViewModel: ObservableObject {
             pendingScreenshotsCount: pendingScreenshots.count,
             transferHistoryCount: transferHistory.count,
             droppedURLsCount: notchDroppedURLs.count,
-            peersCount: deduplicatedPeers().count,
+            peersCount: selectedNotchTab == .devices ? discoveredPeers().count : deduplicatedPeers().count,
             activity: notchActivity,
             clipboardPreviewLength: notchClipboardPreviewLength,
             showQuickNoteInput: notchShowQuickNote,
             showManualIPInput: notchShowManualIP,
-            fullScreenStealthActive: isStealth
+            fullScreenStealthActive: isStealth,
+            hasActiveCall: activeCallBanner != nil,
+            hasRemoteControlBanner: !remoteSessionSnapshot.pending.isEmpty || !remoteSessionSnapshot.active.isEmpty,
+            hasPairingPrompt: hasInteractivePairingPrompt
         )
         guard next != notchLayout else { return }
         if animated {
@@ -743,6 +1106,9 @@ final class ClipShareMacViewModel: ObservableObject {
         localPath: String? = nil,
         duration: TimeInterval = 3.2
     ) {
+        if let call = activeCallBanner, !call.ended {
+            return
+        }
         notchActivityTask?.cancel()
         let alert = NotchActivityAlert(
             title: title,
@@ -774,13 +1140,19 @@ final class ClipShareMacViewModel: ObservableObject {
                 && !self.isNotchHovered
                 && !self.isNotchPinnedOpen
                 && self.activeTransfers.isEmpty
-                && self.pendingScreenshots.isEmpty {
+                && self.pendingScreenshots.isEmpty
+                && self.activeCallBanner == nil
+                && self.remoteSessionSnapshot.pending.isEmpty
+                && !self.hasInteractivePairingPrompt {
                 MacNotchWindowController.shared.collapseToRestingState()
             }
         }
     }
 
-    private func presentNotchPeekIfResting() {
+    private func presentNotchPeekIfResting(wakeFromTuck: Bool = false) {
+        if wakeFromTuck && isNotchTucked {
+            MacNotchWindowController.shared.wakeNotchIfNeeded()
+        }
         guard (alwaysShowNotch || isNotchMode),
               !isNotchHiddenByFullScreen,
               notchPresentation == .collapsed,
@@ -793,9 +1165,16 @@ final class ClipShareMacViewModel: ObservableObject {
 
     func refreshSystemVolume() {
         let vol = MacMediaAndInputService.shared.getSystemVolume()
-        systemVolume = vol.volume
-        volumeControlAvailable = vol.available
-        systemMuted = MacMediaAndInputService.shared.getSystemMute()
+        let muted = MacMediaAndInputService.shared.getSystemMute()
+        if abs(systemVolume - vol.volume) > 0.002 {
+            systemVolume = vol.volume
+        }
+        if volumeControlAvailable != vol.available {
+            volumeControlAvailable = vol.available
+        }
+        if systemMuted != muted {
+            systemMuted = muted
+        }
     }
 
     func setHardwareVolume(_ value: Float) {
@@ -844,7 +1223,7 @@ final class ClipShareMacViewModel: ObservableObject {
     }
 
     func seekMedia(toSeconds seconds: Double) {
-        mediaProgressSeconds = max(0, seconds)
+        progressModel.seconds = max(0, seconds)
         controlMedia("seek_to", position: max(0, seconds))
     }
 
@@ -858,13 +1237,19 @@ final class ClipShareMacViewModel: ObservableObject {
 
     func requestAndConnectBrowser() {
         let browserName = MacMediaAndInputService.shared.runningSupportedBrowserName() ?? "Browser"
-        let granted = MacMediaAndInputService.shared.requestBrowserAutomationPermissions()
-        pollMediaImmediate()
-        if granted {
-            showToast("Automation linked for \(browserName) — scanning tabs…")
-        } else {
-            openBrowserExtensionFolder()
-            showToast("Enable Automation in Privacy settings or load unpacked extension in \(browserName)")
+        Task {
+            let granted = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(returning: MacMediaAndInputService.shared.requestBrowserAutomationPermissions())
+                }
+            }
+            pollMediaImmediate()
+            if granted {
+                showToast("Automation linked for \(browserName) — scanning tabs…")
+            } else {
+                openBrowserExtensionFolder()
+                showToast("Enable Automation in Privacy settings or load unpacked extension in \(browserName)")
+            }
         }
     }
 
@@ -873,13 +1258,13 @@ final class ClipShareMacViewModel: ObservableObject {
         let candidates: [URL?] = [
             Bundle.main.resourceURL?.appendingPathComponent("browser-extension", isDirectory: true),
             Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("browser-extension", isDirectory: true),
-            URL(fileURLWithPath: "/Users/pratishthasaxena/Documents/xcode test proj/Clipshare/browser-extension", isDirectory: true)
+            URL(fileURLWithPath: "/Users/pratishthasaxena/Documents/xcode test proj/ClipShare/browser-extension", isDirectory: true)
         ]
         if let found = candidates.compactMap({ $0 }).first(where: { fm.fileExists(atPath: $0.path) }) {
             NSWorkspace.shared.open(found)
             showToast("Load unpacked in Chrome / Brave / Edge extensions")
         } else {
-            showToast("Extension folder: Clipshare/browser-extension")
+            showToast("Extension folder: ClipShare/browser-extension")
         }
     }
 
@@ -892,7 +1277,7 @@ final class ClipShareMacViewModel: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.pollMediaImmediate()
+                self?.scheduleDistributedMediaPoll()
             }
         }
         spotifyDistObserver = dc.addObserver(
@@ -901,12 +1286,23 @@ final class ClipShareMacViewModel: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.pollMediaImmediate()
+                self?.scheduleDistributedMediaPoll()
             }
         }
     }
 
+    private func scheduleDistributedMediaPoll() {
+        distributedMediaPollTask?.cancel()
+        distributedMediaPollTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            self?.pollMediaImmediate()
+        }
+    }
+
     private func unregisterMediaDistributedObservers() {
+        distributedMediaPollTask?.cancel()
+        distributedMediaPollTask = nil
         let dc = DistributedNotificationCenter.default()
         if let obs = musicDistObserver {
             dc.removeObserver(obs)
@@ -969,10 +1365,11 @@ final class ClipShareMacViewModel: ObservableObject {
     }
 
     private func broadcastMacScreenshot(url: URL, fileName: String, contentHash: String) {
-        guard !peers.isEmpty else { return }
-        ActivityLogger.shared.log("Detected Mac screenshot \(fileName), broadcasting to \(peers.count) peer(s)...")
+        let trusted = deduplicatedPeers()
+        guard !trusted.isEmpty else { return }
+        ActivityLogger.shared.log("Detected Mac screenshot \(fileName), broadcasting to \(trusted.count) peer(s)...")
         Task {
-            await syncEngine.broadcastScreenshotFile(url, fileName: fileName, contentHash: contentHash, to: peers)
+            await syncEngine.broadcastScreenshotFile(url, fileName: fileName, contentHash: contentHash, to: trusted)
         }
     }
 
@@ -993,7 +1390,9 @@ final class ClipShareMacViewModel: ObservableObject {
             }.value
             guard let self else { return }
             self.isScanningRecentPhotos = false
-            self.recentPhotos = scanned
+            if self.recentPhotos != scanned {
+                self.recentPhotos = scanned
+            }
         }
     }
 
@@ -1046,19 +1445,36 @@ final class ClipShareMacViewModel: ObservableObject {
         let oldPlaying = mediaState.playing
         let oldTrackKey = "\(mediaState.sessionId)|\(mediaState.title)"
 
-        mediaState = state
-        mediaProgressSeconds = state.currentTime
+        if !mediaState.isSemanticallyEqual(to: state) {
+            mediaState = state
+        }
+        if !state.playing || abs(progressModel.seconds - state.currentTime) > 1.8 {
+            progressModel.seconds = state.currentTime
+        }
 
         if state.hasMedia {
-            mediaArtwork = await MacMediaAndInputService.shared.fetchArtworkIfNeeded(for: state)
-        } else if mediaArtwork != nil {
-            mediaArtwork = nil
+            let artKey = "\(state.app)|\(state.sessionId)|\(state.title)|\(state.artworkUrl)"
+            if artKey != lastAppliedArtworkKey {
+                lastAppliedArtworkKey = artKey
+                let fetched = await MacMediaAndInputService.shared.fetchArtworkIfNeeded(for: state)
+                if fetched !== mediaArtwork {
+                    mediaArtwork = fetched
+                }
+            }
+        } else {
+            if !lastAppliedArtworkKey.isEmpty {
+                lastAppliedArtworkKey = ""
+            }
+            if mediaArtwork != nil {
+                mediaArtwork = nil
+            }
         }
 
         syncMediaProgressTicker()
 
         let newTrackKey = "\(state.sessionId)|\(state.title)"
-        if allowAutoPeek && state.hasMedia && state.playing && !state.title.isEmpty
+        let isActivePlaying = state.playing || state.status == "Playing" || state.status == "Active"
+        if allowAutoPeek && state.hasMedia && isActivePlaying && !state.title.isEmpty
             && (!oldHasMedia || !oldPlaying || oldTrackKey != newTrackKey)
             && newTrackKey != lastAutoPeekTrackKey {
             lastAutoPeekTrackKey = newTrackKey
@@ -1085,9 +1501,9 @@ final class ClipShareMacViewModel: ObservableObject {
                           !self.mediaState.buffering else { return }
                     let dur = self.mediaState.duration
                     if dur > 0 {
-                        self.mediaProgressSeconds = min(dur, self.mediaProgressSeconds + 1.0)
+                        self.progressModel.seconds = min(dur, self.progressModel.seconds + 1.0)
                     } else {
-                        self.mediaProgressSeconds += 1.0
+                        self.progressModel.seconds += 1.0
                     }
                 }
             }

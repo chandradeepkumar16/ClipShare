@@ -1,0 +1,115 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --bg-canvas: #f4f6fa;
+    --bg-surface: #ffffff;
+    --bg-elevated: #e9eff8;
+    --text-primary: #0b1120;
+    --text-secondary: #475569;
+    --border-hairline: rgba(15, 23, 42, 0.1);
+    --accent-blue: #355cf0;
+    --accent-cyan: #087f98;
+    --accent-violet: #7548d8;
+    --accent-coral: #d45f79;
+    --shadow-glass: 0 22px 54px -18px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    --grid-line: rgba(15, 23, 42, 0.04);
+  }
+
+  .dark {
+    color-scheme: dark;
+    --bg-canvas: #080a12;
+    --bg-surface: #11172a;
+    --bg-elevated: #0d1424;
+    --text-primary: #f7f9fc;
+    --text-secondary: #a5aec0;
+    --border-hairline: rgba(255, 255, 255, 0.09);
+    --accent-blue: #728dff;
+    --accent-cyan: #53d9d2;
+    --accent-violet: #aa88ff;
+    --accent-coral: #ff8d9d;
+    --shadow-glass: 0 24px 64px -16px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    --grid-line: rgba(255, 255, 255, 0.03);
+  }
+
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    overflow-x: hidden;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    transition: background-color 280ms ease, color 280ms ease;
+    overflow-x: hidden;
+  }
+
+  html { scroll-behavior: smooth; }
+  ::selection { background: var(--accent-violet); color: #fff; }
+}
+
+.signal-section { background: radial-gradient(ellipse at 18% 30%, color-mix(in srgb, var(--accent-blue) 11%, transparent), transparent 42%), radial-gradient(ellipse at 90% 80%, color-mix(in srgb, var(--accent-coral) 10%, transparent), transparent 42%), var(--bg-canvas); }
+.signal-grid { background-image: linear-gradient(var(--grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--grid-line) 1px, transparent 1px); background-size: 46px 46px; mask-image: radial-gradient(ellipse at center, #000 15%, transparent 78%); }
+.signal-kicker { display: inline-flex; align-items: center; gap: 9px; color: var(--accent-cyan); font-size: 11px; font-weight: 750; letter-spacing: .22em; }
+.signal-kicker-dot, .signal-live-dot { width: 7px; height: 7px; display: inline-block; border-radius: 50%; background: var(--accent-cyan); box-shadow: 0 0 16px var(--accent-cyan); }
+.signal-live-dot { animation: signal-pulse 2.8s ease-in-out infinite; }
+.signal-gradient-text { background: linear-gradient(105deg, var(--accent-blue), var(--accent-cyan) 50%, var(--accent-coral)); background-clip: text; -webkit-background-clip: text; color: transparent; }
+.signal-panel { border: 1px solid var(--border-hairline); background: color-mix(in srgb, var(--bg-surface) 88%, transparent); box-shadow: var(--shadow-glass); backdrop-filter: blur(24px); }
+.signal-panel-glow { inset: 12% 12% 8%; position: absolute; background: radial-gradient(circle at center, color-mix(in srgb, var(--accent-cyan) 12%, transparent), transparent 60%); }
+.signal-orbit { animation: signal-spin 40s linear infinite; }
+.signal-orbit-reverse { animation-direction: reverse; animation-duration: 55s; }
+.signal-device { color: var(--text-secondary); background: color-mix(in srgb, var(--bg-elevated) 86%, transparent); border: 1px solid var(--border-hairline); }
+.signal-device:hover, .signal-device-active { color: var(--device-color); border-color: color-mix(in srgb, var(--device-color) 55%, transparent); background: color-mix(in srgb, var(--device-color) 10%, var(--bg-surface)); box-shadow: 0 10px 30px -18px var(--device-color); }
+.signal-phase { border: 1px solid var(--border-hairline); background: color-mix(in srgb, var(--bg-surface) 90%, transparent); transition: transform .35s ease, border-color .35s ease, background .35s ease; }
+.signal-phase:hover { transform: translateX(5px); border-color: color-mix(in srgb, var(--accent-cyan) 45%, transparent); }
+.signal-phase-current { border-color: color-mix(in srgb, var(--accent-cyan) 42%, transparent); background: linear-gradient(125deg, color-mix(in srgb, var(--accent-cyan) 10%, var(--bg-surface)), var(--bg-surface)); }
+.hero-prism { background-size: 200% 100%; animation: signal-gradient 9s ease-in-out infinite alternate; }
+.signal-primary-cta { position: relative; overflow: hidden; background: linear-gradient(110deg, var(--accent-blue), var(--accent-violet)); }
+.signal-primary-cta::after { content: ''; position: absolute; inset: -60% auto -60% -40%; width: 30%; transform: rotate(20deg); background: linear-gradient(90deg, transparent, rgba(255,255,255,.3), transparent); transition: left .65s cubic-bezier(.2,.7,.2,1); }
+.signal-primary-cta:hover::after { left: 120%; }
+.signal-feature-card { position: relative; overflow: hidden; }
+.signal-feature-card::after { content: ''; pointer-events: none; position: absolute; inset: 0; opacity: 0; background: radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--accent-cyan) 14%, transparent), transparent 52%); transition: opacity .45s ease; }
+.signal-feature-card:hover::after { opacity: 1; }
+.signal-nav-link { position: relative; }
+.signal-nav-link::after { content: ''; position: absolute; left: 0; bottom: -7px; width: 100%; height: 2px; border-radius: 2px; background: var(--accent-cyan); transform: scaleX(0); transform-origin: left; transition: transform .3s cubic-bezier(.2,.7,.2,1); }
+.signal-nav-link:hover::after, .signal-nav-link:focus-visible::after { transform: scaleX(1); }
+.hero-device-gallery { scrollbar-width: thin; scrollbar-color: var(--accent-blue) transparent; overscroll-behavior-inline: contain; }
+@keyframes signal-spin { to { transform: rotate(360deg); } }
+@keyframes signal-pulse { 50% { opacity: .35; transform: scale(.72); } }
+@keyframes signal-gradient { to { background-position: 100% 0; } }
+
+.bg-grid-subtle {
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 64px 64px;
+}
+
+.surface-glass {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-glass);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  transition: background-color 260ms ease, border-color 260ms ease, box-shadow 260ms ease;
+}
+
+.dark .surface-glass {
+  background: linear-gradient(180deg, rgba(16, 24, 43, 0.78) 0%, rgba(11, 15, 28, 0.9) 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

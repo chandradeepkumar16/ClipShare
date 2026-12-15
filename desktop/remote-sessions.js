@@ -23,6 +23,10 @@ class RemoteSessions {
     this.prune();
     if (this.active.has(peerId)) return { allowed: true };
     if (this.denied.has(peerId)) return { allowed: false, denied: true };
+    const owner = [...this.active.values()][0];
+    if (owner && owner.peerId !== peerId) return { allowed: false, busy: true, owner };
+    const waiting = [...this.pending.values()][0];
+    if (waiting && waiting.peerId !== peerId) return { allowed: false, busy: true, owner: waiting };
     let pending = this.pending.get(peerId);
     if (!pending) {
       pending = { id: crypto.randomUUID(), peerId, name: String(name || 'Trusted device'), expires: this.now() + this.pendingMs };
@@ -37,7 +41,11 @@ class RemoteSessions {
     const entry = [...this.pending.values()].find(item => item.id === requestId);
     if (!entry) return null;
     this.pending.delete(entry.peerId);
-    if (accept) this.active.set(entry.peerId, { peerId: entry.peerId, name: entry.name, expires: this.now() + this.activeMs });
+    if (accept) {
+      const owner = [...this.active.values()][0];
+      if (owner && owner.peerId !== entry.peerId) return { ...entry, accepted: false, busy: true, owner };
+      this.active.set(entry.peerId, { peerId: entry.peerId, name: entry.name, expires: this.now() + this.activeMs });
+    }
     else this.denied.set(entry.peerId, this.now() + this.deniedMs);
     return { ...entry, accepted: !!accept };
   }
@@ -48,6 +56,9 @@ class RemoteSessions {
       this.pending.delete(peerId);
       this.denied.set(peerId, this.now() + this.deniedMs);
     } else {
+      const until = this.now() + this.deniedMs;
+      for (const id of this.active.keys()) this.denied.set(id, until);
+      for (const id of this.pending.keys()) this.denied.set(id, until);
       this.active.clear();
       this.pending.clear();
     }

@@ -254,38 +254,41 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
         discoveryListener = null
     }
 
-    private fun getSubnetPrefix(): String? {
+    private fun getAllSubnetPrefixes(): List<String> {
+        val prefixes = LinkedHashSet<String>()
         try {
             @Suppress("DEPRECATION")
             val wifiIp = wifiManager.connectionInfo.ipAddress
             if (wifiIp != 0) {
-                return "${wifiIp and 0xFF}.${(wifiIp shr 8) and 0xFF}.${(wifiIp shr 16) and 0xFF}"
+                prefixes.add("${wifiIp and 0xFF}.${(wifiIp shr 8) and 0xFF}.${(wifiIp shr 16) and 0xFF}")
             }
             val interfaces = NetworkInterface.getNetworkInterfaces()
             while (interfaces.hasMoreElements()) {
                 val intf = interfaces.nextElement()
                 if (intf.isLoopback || !intf.isUp) continue
+                val intfName = intf.name.lowercase()
+                if (intfName.startsWith("rmnet") || intfName.startsWith("ccmni") || intfName.startsWith("pdp")) continue
                 for (addr in intf.inetAddresses) {
                     if (!addr.isLoopbackAddress && addr is Inet4Address) {
                         val host = addr.hostAddress ?: continue
-                        if (!host.startsWith("127.")) {
+                        if (!host.startsWith("127.") && !host.startsWith("169.254.")) {
                             val parts = host.split(".")
                             if (parts.size == 4) {
-                                return "${parts[0]}.${parts[1]}.${parts[2]}"
+                                prefixes.add("${parts[0]}.${parts[1]}.${parts[2]}")
                             }
                         }
                     }
                 }
             }
-        } catch (e: Exception) {}
-        return null
+        } catch (_: Exception) {}
+        return prefixes.toList()
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun startPeriodicSweep() {
         sweepJob = sweepScope.launch {
             while (isScanning) {
-                val prefix = getSubnetPrefix()
+                val prefixes = getAllSubnetPrefixes()
                 val dispatcher = Dispatchers.IO.limitedParallelism(48)
 
                 for (entry in _manualEndpoints) {
@@ -301,10 +304,12 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
                     }
                 }
 
-                // Bonjour resolves non-default ports. The fallback probes one port.
-                if (prefix != null) {
-                    val jobs = (1..254).map { i ->
-                        launch(dispatcher) { probeDevice("$prefix.$i", 52520) }
+                // Bonjour resolves non-default ports. The fallback probes one port across active LAN subnets.
+                if (prefixes.isNotEmpty()) {
+                    val jobs = prefixes.flatMap { prefix ->
+                        (1..254).map { i ->
+                            launch(dispatcher) { probeDevice("$prefix.$i", 52520) }
+                        }
                     }
                     jobs.joinAll()
                 }
@@ -338,12 +343,24 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
             return
         }
         refreshWifiDiscovery()
-        val prefix = getSubnetPrefix() ?: return
+        val prefixes = getAllSubnetPrefixes()
         val dispatcher = Dispatchers.IO.limitedParallelism(48)
         sweepScope.launch {
-            (1..254).map { host ->
-                launch(dispatcher) { probeDevice("$prefix.$host", 52520) }
-            }.joinAll()
+            PairingManager.state.value.peers.forEach { peer ->
+                if (peer.host.isNotBlank()) {
+                    launch(dispatcher) {
+                        probeDevice(peer.host, peer.port)
+                        candidatePorts.filter { it != peer.port }.forEach { p -> probeDevice(peer.host, p) }
+                    }
+                }
+            }
+            if (prefixes.isNotEmpty()) {
+                prefixes.flatMap { prefix ->
+                    (1..254).map { host ->
+                        launch(dispatcher) { probeDevice("$prefix.$host", 52520) }
+                    }
+                }.joinAll()
+            }
         }
     }
 
@@ -381,6 +398,9 @@ class NetworkDiscoveryManager(private val context: Context, private val localPor
                 val existing = _peersMap[id]
                 if (existing != null && !existing.host.startsWith("127.") && ip.startsWith("127.") && existing.port == peerPort) {
                     return
+                }
+                if (!ip.startsWith("127.")) {
+                    PairingManager.refreshPeerEndpoint(id, name, ip, peerPort)
                 }
                 _failCounts["$ip:$peerPort"] = 0
                 _failCounts["$ip:$port"] = 0

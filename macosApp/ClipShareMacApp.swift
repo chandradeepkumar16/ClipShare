@@ -3,6 +3,14 @@ import SwiftUI
 
 final class ClipShareAppDelegate: NSObject, NSApplicationDelegate {
     weak var vm: ClipShareMacViewModel?
+    private var backgroundActivity: NSObjectProtocol?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        backgroundActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiatedAllowingIdleSystemSleep],
+            reason: "ClipShare LAN sync, dynamic notch & background media monitor"
+        )
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         !(vm?.keepRunningInMenuBar ?? true) && !(vm?.isNotchMode ?? false)
@@ -16,6 +24,10 @@ final class ClipShareAppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         MacNotchWindowController.shared.hidePanel()
         vm?.stopAllServices()
+        if let backgroundActivity {
+            ProcessInfo.processInfo.endActivity(backgroundActivity)
+            self.backgroundActivity = nil
+        }
     }
 }
 

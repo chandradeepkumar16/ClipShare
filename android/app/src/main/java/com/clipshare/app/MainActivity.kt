@@ -31,6 +31,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -42,6 +43,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
@@ -50,12 +54,15 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.core.content.FileProvider
 import java.io.File
 import androidx.compose.material3.*
@@ -155,13 +162,22 @@ class MainActivity : ComponentActivity() {
     }
 
     private val _livePeers = MutableStateFlow<List<DevicePeer>>(emptyList())
+    private val _groupMembers = MutableStateFlow<List<GroupDeviceInfo>>(emptyList())
+    private val _selfDeviceId = MutableStateFlow("")
     private val _connectionState = MutableStateFlow(GroupConnectionState.DISCONNECTED)
     private val _mediaState = MutableStateFlow(MediaState())
+    private var selectedMediaDesktopId: String? = null
     private var syncService: ClipSyncService? = null
     private var isBound = false
     private val clipboardManager by lazy { getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
     private val clipboardChangeListener = ClipboardManager.OnPrimaryClipChangedListener {
         syncService?.triggerClipboardBroadcast()
+        SimCallMonitor.start(this)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        SimCallMonitor.start(this)
     }
 
     private val connection = object : ServiceConnection {
@@ -170,22 +186,18 @@ class MainActivity : ComponentActivity() {
             val s = binder.getService()
             syncService = s
             isBound = true
+            _selfDeviceId.value = s.discoveryManager.deviceId
             lifecycleScope.launch {
                 s.groupConnectionState.collect { _connectionState.value = it }
+            }
+            lifecycleScope.launch {
+                s.groupMembers.collect { _groupMembers.value = it }
             }
             if (hasWindowFocus()) s.triggerClipboardBroadcast()
 
             runOnUiThread {
                 s.discoveryManager.peersList.observe(this@MainActivity) { peerList ->
                     _livePeers.value = peerList
-                }
-            }
-
-            lifecycleScope.launch {
-                s.syncEngine.incomingFiles.collect { fileName ->
-                    runOnUiThread {
-                        ClipSyncService.publishNotchEvent(this@MainActivity, "File received", "$fileName · Downloads")
-                    }
                 }
             }
         }
@@ -202,18 +214,19 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(quitReceiver, quitFilter, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(quitReceiver, quitFilter)
 
-        // Poll media state from Windows peer every 2.5s
+        // Poll media state from selected/available desktop (direct or Admin-relayed) every 2.5s
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             while (true) {
                 try {
-                    val trusted = PairingManager.trustedPeers(_livePeers.value)
-                    val peer = trusted.firstOrNull { it.os.contains("win", true) } ?: trusted.firstOrNull()
-                    if (peer != null) {
-                        val url = java.net.URL("http://${peer.host}:${peer.port}/api/media")
+                    val endpoint = resolvedDesktopEndpoint(selectedMediaDesktopId)
+                    if (endpoint != null) {
+                        val (peer, targetId) = endpoint
+                        val url = java.net.URL("http://${PairingManager.formatUrlHost(peer.host)}:${peer.port}/api/media")
                         val conn = url.openConnection() as java.net.HttpURLConnection
                         conn.connectTimeout = 1500
                         conn.readTimeout = 1500
                         PairingManager.sign(peer.id, "GET", "/api/media").forEach { (key, value) -> conn.setRequestProperty(key, value) }
+                        if (targetId.isNotEmpty()) conn.setRequestProperty("X-ClipShare-Target-Id", targetId)
                         if (conn.responseCode == 200) {
                             val stream = conn.inputStream.bufferedReader().use { it.readText() }
                             val json = org.json.JSONObject(stream)
@@ -228,7 +241,7 @@ class MainActivity : ComponentActivity() {
                         }
                         conn.disconnect()
                     }
-                } catch (e: Exception) {}
+                } catch (_: Exception) {}
                 kotlinx.coroutines.delay(2500)
             }
         }
@@ -245,6 +258,9 @@ class MainActivity : ComponentActivity() {
             if (checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 permissionsToRequest.add(android.Manifest.permission.READ_EXTERNAL_STORAGE)
             }
+        }
+        if (checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            permissionsToRequest.add(android.Manifest.permission.READ_PHONE_STATE)
         }
         if (permissionsToRequest.isNotEmpty()) {
             requestPermissions(permissionsToRequest.toTypedArray(), 101)
@@ -281,16 +297,35 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     val peersState by _livePeers.collectAsState()
+                    val groupMembersState by _groupMembers.collectAsState()
+                    val selfIdState by _selfDeviceId.collectAsState()
                     val pairingState by PairingManager.state.collectAsState()
                     val connectionState by _connectionState.collectAsState()
                     val mediaState by _mediaState.collectAsState()
+                    val mirroredNotifs by MirroredNotificationStore.items.collectAsState()
+                    val activeCall by MirroredNotificationStore.activeCall.collectAsState()
                     val fileHistoryState by FileHistoryStore.getInstance(this@MainActivity).records.collectAsState()
+                    val trustStore = remember { TrustStore(this@MainActivity) }
+                    var dynamicNotchEnabled by remember { mutableStateOf(trustStore.isDynamicNotchEnabled()) }
 
                     ModernClipScreen(
                         initialText = initialText,
+                        selfDeviceId = selfIdState,
                         peers = peersState,
+                        groupMembers = groupMembersState,
                         pairing = pairingState,
                         connectionState = connectionState,
+                        activeCall = activeCall,
+                        mirroredNotifications = mirroredNotifs,
+                        dynamicNotchEnabled = dynamicNotchEnabled,
+                        onToggleDynamicNotch = { enabled ->
+                            dynamicNotchEnabled = enabled
+                            trustStore.setDynamicNotchEnabled(enabled)
+                            syncService?.refreshDynamicNotch()
+                        },
+                        onCallAction = { callItem, action -> sendCallAction(callItem, action) },
+                        onDismissMirroredNotification = { item -> dismissMirroredNotification(item) },
+                        onClearMirroredNotifications = { MirroredNotificationStore.clearAll(this@MainActivity) },
                         onBecomeAdmin = { pairingAction { PairingManager.becomeAdmin() } },
                         onRelinquishAdmin = { pairingAction { PairingManager.relinquishAdmin() } },
                         onInvite = { peer -> pairingAction { PairingManager.invite(peer) } },
@@ -302,6 +337,10 @@ class MainActivity : ComponentActivity() {
                         fileHistory = fileHistoryState,
                         onSendToPeer = { peer, text -> sendText(peer, text) },
                         onSendFileToPeer = { peer, uri -> sendFile(peer, uri) },
+                        onSendToGroupMember = { member, text -> sendTextToGroupMember(member, text) },
+                        onSendFileToGroupMember = { member, uri -> sendFileToGroupMember(member, uri) },
+                        onPingPeer = { peer -> pingPeer(peer) },
+                        onPingGroupMember = { member -> pingGroupMember(member) },
                         onBroadcast = { text -> broadcastText(text) },
                         onAddManualIp = { ip -> syncService?.discoveryManager?.addManualPeer(ip) },
                         onReadClipboard = {
@@ -310,9 +349,11 @@ class MainActivity : ComponentActivity() {
                                 clip.getItemAt(0).text?.toString() ?: ""
                             } else ""
                         },
-                        onOpenTouchpad = { openTouchpad() },
-                        onOpenMirror = { openScreenMirror() },
-                        onSharePhoneScreen = { peer -> openPhoneShare(peer) },
+                        onOpenTouchpad = { targetId -> openTouchpad(targetId) },
+                        onOpenMirror = { targetId -> openScreenMirror(targetId) },
+                        onSharePhoneScreen = { peer, targetId, targetName -> openPhoneShare(peer, targetId, targetName) },
+                        onSharePhoneScreenToMember = { member -> sharePhoneToGroupMember(member) },
+                        onSelectMediaDesktop = { id -> selectedMediaDesktopId = id },
                         onMediaControl = { act -> controlMedia(act) },
                         onOpenHistoryFile = { record -> openHistoryFile(record) },
                         onDeleteHistoryFile = { record -> FileHistoryStore.getInstance(this@MainActivity).removeRecord(record.id) },
@@ -337,6 +378,7 @@ class MainActivity : ComponentActivity() {
             startService(serviceIntent)
         }
         syncService?.triggerClipboardBroadcast()
+        SimCallMonitor.start(this)
     }
 
     override fun onPause() {
@@ -349,94 +391,252 @@ class MainActivity : ComponentActivity() {
         if (hasFocus) syncService?.triggerClipboardBroadcast()
     }
 
-    private fun sendText(peer: DevicePeer, text: String) {
-        val s = syncService ?: return
-        s.syncEngine.sendTextToPeer(text, peer, s.discoveryManager.deviceId, s.discoveryManager.deviceName, onComplete = { ok ->
-            runOnUiThread {
-                ClipSyncService.publishNotchEvent(this, if (ok) "Clipboard sent" else "Clipboard not sent", peer.name)
+    private fun resolvedAdminPeer(): DevicePeer? {
+        val state = PairingManager.state.value
+        val adminId = state.adminId ?: return null
+        val live = _livePeers.value.firstOrNull { it.id == adminId && PairingManager.isTrusted(it.id) }
+        if (live != null) return live
+        val stored = state.peers.firstOrNull { it.id == adminId } ?: return null
+        return DevicePeer(stored.id, stored.name, "device", stored.host, stored.port)
+    }
+
+    private fun resolvedDesktopEndpoint(preferredId: String? = null): Pair<DevicePeer, String>? {
+        val directDesktops = PairingManager.trustedPeers(_livePeers.value.distinctBy { it.id })
+            .filter { isDesktopOs(it.os) }
+        if (!preferredId.isNullOrBlank()) {
+            val directMatch = directDesktops.firstOrNull { it.id == preferredId }
+            if (directMatch != null) return directMatch to ""
+            val siblingMember = _groupMembers.value.firstOrNull {
+                it.id == preferredId && it.id != _selfDeviceId.value && it.online && isDesktopOs(it.os)
             }
-        })
+            if (siblingMember != null) {
+                resolvedAdminPeer()?.let { admin -> return admin to siblingMember.id }
+            }
+        }
+        directDesktops.firstOrNull()?.let { return it to "" }
+        val anySiblingDesktop = _groupMembers.value.firstOrNull {
+            it.id != _selfDeviceId.value && it.online && isDesktopOs(it.os)
+        }
+        if (anySiblingDesktop != null) {
+            resolvedAdminPeer()?.let { admin -> return admin to anySiblingDesktop.id }
+        }
+        PairingManager.trustedPeers(_livePeers.value).firstOrNull()?.let { return it to "" }
+        return null
+    }
+
+    private fun sendText(peer: DevicePeer, text: String, targetId: String = "", targetLabel: String = peer.name) {
+        val s = syncService ?: return
+        val preview = text.trim().replace('\n', ' ').take(40)
+        s.syncEngine.sendTextToPeer(
+            text = text,
+            peer = peer,
+            deviceId = s.discoveryManager.deviceId,
+            deviceName = s.discoveryManager.deviceName,
+            onComplete = { ok ->
+                runOnUiThread {
+                    ClipSyncService.publishNotchEvent(
+                        this,
+                        if (ok) "Clipboard · $targetLabel" else "Clipboard not sent",
+                        if (ok && preview.isNotBlank()) preview else targetLabel,
+                        badge = if (ok) "SENT" else "ERR"
+                    )
+                }
+            },
+            groupTargetId = targetId
+        )
+    }
+
+    private fun sendTextToGroupMember(member: GroupDeviceInfo, text: String) {
+        val direct = PairingManager.trustedPeers(_livePeers.value).firstOrNull { it.id == member.id }
+        if (direct != null) {
+            sendText(direct, text)
+            return
+        }
+        val admin = resolvedAdminPeer() ?: run {
+            ClipSyncService.publishNotchEvent(this, "Admin offline", "Cannot reach ${member.name}", badge = "ERR")
+            return
+        }
+        sendText(admin, text, targetId = member.id, targetLabel = member.name)
     }
 
     private fun pairingAction(action: suspend () -> Unit) {
         lifecycleScope.launch {
             try { action() }
             catch (error: Exception) {
-                ClipSyncService.publishNotchEvent(this@MainActivity, "Pairing failed", error.message ?: "Try again")
+                ClipSyncService.publishNotchEvent(this@MainActivity, "Pairing failed", error.message ?: "Try again", badge = "ERR")
             }
         }
     }
 
-    private fun openTouchpad() {
-        val peers = PairingManager.trustedPeers(_livePeers.value)
-        val target = peers.firstOrNull { it.os.equals("windows", ignoreCase = true) } ?: peers.firstOrNull()
-        if (target != null) {
+    private fun isDesktopOs(os: String): Boolean {
+        val lower = os.lowercase()
+        return lower.contains("win") || lower.contains("mac") || lower.contains("darwin") || lower.contains("linux")
+    }
+
+    private fun openTouchpad(preferredId: String? = null) {
+        selectedMediaDesktopId = preferredId ?: selectedMediaDesktopId
+        val resolved = resolvedDesktopEndpoint(preferredId)
+        if (resolved != null) {
+            val (target, relayTargetId) = resolved
             val intent = Intent(this, TouchpadActivity::class.java).apply {
+                putExtra("peerId", target.id)
+                putExtra("targetId", relayTargetId)
                 putExtra("peerHost", target.host)
                 putExtra("peerPort", target.port)
             }
             startActivity(intent)
         } else {
-            ClipSyncService.publishNotchEvent(this, "No device connected", "Join a trusted group first")
+            ClipSyncService.publishNotchEvent(this, "No desktop connected", "Pair a Mac or Windows PC first", badge = "ERR")
         }
     }
 
-    private fun openScreenMirror() {
-        val peers = PairingManager.trustedPeers(_livePeers.value)
-        val target = peers.firstOrNull { it.os.equals("windows", ignoreCase = true) } ?: peers.firstOrNull()
-        if (target != null) {
+    private fun openScreenMirror(preferredId: String? = null) {
+        selectedMediaDesktopId = preferredId ?: selectedMediaDesktopId
+        val resolved = resolvedDesktopEndpoint(preferredId)
+        if (resolved != null) {
+            val (target, relayTargetId) = resolved
+            val displayName = if (relayTargetId.isNotEmpty()) {
+                _groupMembers.value.firstOrNull { it.id == relayTargetId }?.name ?: target.name
+            } else target.name
             val intent = Intent(this, ScreenMirrorActivity::class.java).apply {
+                putExtra("peerId", target.id)
+                putExtra("targetId", relayTargetId)
+                putExtra("peerName", displayName)
                 putExtra("peerHost", target.host)
                 putExtra("peerPort", target.port)
             }
             startActivity(intent)
         } else {
-            ClipSyncService.publishNotchEvent(this, "No device connected", "Join a trusted group first")
+            ClipSyncService.publishNotchEvent(this, "No desktop connected", "Pair a Mac or Windows PC first", badge = "ERR")
         }
     }
 
-    private fun openPhoneShare(peer: DevicePeer) {
+    private fun openPhoneShare(peer: DevicePeer, targetId: String = "", targetName: String = peer.name) {
         if (!PairingManager.isTrusted(peer.id)) {
-            ClipSyncService.publishNotchEvent(this, "Device not trusted", "Trust it before sharing")
+            ClipSyncService.publishNotchEvent(this, "Device not trusted", "Trust it before sharing", badge = "ERR")
             return
         }
         startActivity(Intent(this, PhoneShareActivity::class.java).apply {
             putExtra("peerId", peer.id)
-            putExtra("peerName", peer.name)
+            putExtra("targetId", targetId)
+            putExtra("peerName", targetName)
             putExtra("peerHost", peer.host)
             putExtra("peerPort", peer.port)
         })
     }
 
-    private fun sendFile(peer: DevicePeer, uri: Uri) {
+    private fun sharePhoneToGroupMember(member: GroupDeviceInfo) {
+        val direct = PairingManager.trustedPeers(_livePeers.value).firstOrNull { it.id == member.id }
+        if (direct != null) {
+            openPhoneShare(direct)
+            return
+        }
+        val admin = resolvedAdminPeer() ?: run {
+            ClipSyncService.publishNotchEvent(this, "Admin offline", "Cannot share screen with ${member.name}", badge = "ERR")
+            return
+        }
+        openPhoneShare(admin, targetId = member.id, targetName = member.name)
+    }
+
+    private fun sendFile(peer: DevicePeer, uri: Uri, targetId: String = "", targetLabel: String = peer.name) {
         val s = syncService ?: return
+        s.markManuallySharedImage(uri)
         s.syncEngine.sendFileToPeer(uri, peer, onComplete = { ok, name ->
             runOnUiThread {
-                ClipSyncService.publishNotchEvent(this, if (ok) "File sent" else "File not sent", "$name · ${peer.name}")
+                val badge = if (!ok) "ERR" else when (name.substringAfterLast('.', "").lowercase()) {
+                    "jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "bmp" -> "IMG"
+                    "pdf" -> "PDF"
+                    else -> "FILE"
+                }
+                ClipSyncService.publishNotchEvent(this, if (ok) "File sent · $targetLabel" else "File not sent", name, badge = badge)
             }
-        })
+        }, groupTargetId = targetId)
+    }
+
+    private fun sendFileToGroupMember(member: GroupDeviceInfo, uri: Uri) {
+        val direct = PairingManager.trustedPeers(_livePeers.value).firstOrNull { it.id == member.id }
+        if (direct != null) {
+            sendFile(direct, uri)
+            return
+        }
+        val admin = resolvedAdminPeer() ?: run {
+            ClipSyncService.publishNotchEvent(this, "Admin offline", "Cannot reach ${member.name}", badge = "ERR")
+            return
+        }
+        sendFile(admin, uri, targetId = member.id, targetLabel = member.name)
+    }
+
+    private fun pingPeer(peer: DevicePeer, targetId: String = "", targetLabel: String = peer.name) {
+        val s = syncService ?: return
+        lifecycleScope.launch {
+            val ok = s.syncEngine.pingPeer(peer, targetId)
+            ClipSyncService.publishNotchEvent(
+                this@MainActivity,
+                if (ok) "Pinged $targetLabel" else "Ping failed",
+                if (ok) "Ring alert sent to $targetLabel" else "$targetLabel did not respond",
+                badge = if (ok) "RING" else "ERR"
+            )
+        }
+    }
+
+    private fun pingGroupMember(member: GroupDeviceInfo) {
+        val direct = PairingManager.trustedPeers(_livePeers.value).firstOrNull { it.id == member.id }
+        if (direct != null) {
+            pingPeer(direct)
+            return
+        }
+        val admin = resolvedAdminPeer() ?: return
+        pingPeer(admin, targetId = member.id, targetLabel = member.name)
+    }
+
+    private fun sendCallAction(item: MirroredNotificationItem, action: String) {
+        val s = syncService ?: return
+        val via = s.resolvedRelayPeer(item.sourceId) ?: return
+        lifecycleScope.launch {
+            val (ok, err) = s.syncEngine.sendCallAction(item.sourceId, item.notificationId, action, via)
+            if (!ok) {
+                ClipSyncService.publishNotchEvent(this@MainActivity, "Call control failed", err ?: "Unavailable", badge = "ERR")
+            } else if (action == "decline" || action == "end") {
+                MirroredNotificationStore.dismissFromRemote(this@MainActivity, key = item.key, sourceId = item.sourceId, notificationId = item.notificationId)
+            }
+        }
+    }
+
+    private fun dismissMirroredNotification(item: MirroredNotificationItem) {
+        MirroredNotificationStore.dismissFromRemote(this, key = item.key, sourceId = item.sourceId, notificationId = item.notificationId, revision = item.revision)
+        val s = syncService ?: return
+        val via = s.resolvedRelayPeer(item.sourceId) ?: return
+        lifecycleScope.launch {
+            s.syncEngine.propagateNotificationDismiss(item, via)
+        }
     }
 
     private fun broadcastText(text: String) {
-        val selfId = syncService?.discoveryManager?.deviceId
+        val s = syncService ?: return
+        val selfId = s.discoveryManager.deviceId
         val peers = PairingManager.trustedPeers(_livePeers.value.distinctBy { it.id }).filter { it.id != selfId }
-        if (peers.isEmpty()) {
-            ClipSyncService.publishNotchEvent(this, "No trusted devices online", "Check Wi-Fi and rescan")
+        val siblings = if (PairingManager.state.value.role == "member") {
+            _groupMembers.value.filter { it.id != selfId && it.id != PairingManager.state.value.adminId && it.online }
+        } else emptyList()
+        val effectivePeers = if (peers.isNotEmpty()) peers else if (siblings.isNotEmpty()) listOfNotNull(resolvedAdminPeer()) else emptyList()
+        if (effectivePeers.isEmpty()) {
+            ClipSyncService.publishNotchEvent(this, "No trusted devices online", "Check Wi-Fi and rescan", badge = "ERR")
             return
         }
-        for (peer in peers) sendText(peer, text)
+        for (peer in effectivePeers) sendText(peer, text)
     }
 
     private fun controlMedia(action: String) {
-        val trusted = PairingManager.trustedPeers(_livePeers.value)
-        val peer = trusted.firstOrNull { it.os.contains("win", true) } ?: trusted.firstOrNull() ?: return
+        val endpoint = resolvedDesktopEndpoint(selectedMediaDesktopId) ?: return
+        val (peer, targetId) = endpoint
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
-                val url = java.net.URL("http://${peer.host}:${peer.port}/api/media/control")
+                val url = java.net.URL("http://${PairingManager.formatUrlHost(peer.host)}:${peer.port}/api/media/control")
                 val conn = url.openConnection() as java.net.HttpURLConnection
                 conn.requestMethod = "POST"
                 conn.setRequestProperty("Content-Type", "application/json")
                 PairingManager.sign(peer.id, "POST", "/api/media/control").forEach { (key, value) -> conn.setRequestProperty(key, value) }
+                if (targetId.isNotEmpty()) conn.setRequestProperty("X-ClipShare-Target-Id", targetId)
                 conn.doOutput = true
                 conn.connectTimeout = 1500
                 conn.outputStream.use { os ->
@@ -458,7 +658,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 conn.disconnect()
-            } catch (e: Exception) {}
+            } catch (_: Exception) {}
         }
     }
 
@@ -502,13 +702,31 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+data class DesktopTargetOption(
+    val id: String,
+    val name: String,
+    val os: String,
+    val subtitle: String,
+    val directPeer: DevicePeer?,
+    val groupMember: GroupDeviceInfo?
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModernClipScreen(
     initialText: String,
+    selfDeviceId: String,
     peers: List<DevicePeer>,
+    groupMembers: List<GroupDeviceInfo>,
     pairing: PairingState,
     connectionState: GroupConnectionState,
+    activeCall: MirroredNotificationItem?,
+    mirroredNotifications: List<MirroredNotificationItem>,
+    dynamicNotchEnabled: Boolean,
+    onToggleDynamicNotch: (Boolean) -> Unit,
+    onCallAction: (MirroredNotificationItem, String) -> Unit,
+    onDismissMirroredNotification: (MirroredNotificationItem) -> Unit,
+    onClearMirroredNotifications: () -> Unit,
     onBecomeAdmin: () -> Unit,
     onRelinquishAdmin: () -> Unit,
     onInvite: (DevicePeer) -> Unit,
@@ -520,12 +738,18 @@ fun ModernClipScreen(
     fileHistory: List<FileTransferRecord>,
     onSendToPeer: (DevicePeer, String) -> Unit,
     onSendFileToPeer: (DevicePeer, Uri) -> Unit,
+    onSendToGroupMember: (GroupDeviceInfo, String) -> Unit,
+    onSendFileToGroupMember: (GroupDeviceInfo, Uri) -> Unit,
+    onPingPeer: (DevicePeer) -> Unit,
+    onPingGroupMember: (GroupDeviceInfo) -> Unit,
     onBroadcast: (String) -> Unit,
     onAddManualIp: (String) -> Unit,
     onReadClipboard: () -> String,
-    onOpenTouchpad: () -> Unit,
-    onOpenMirror: () -> Unit,
-    onSharePhoneScreen: (DevicePeer) -> Unit,
+    onOpenTouchpad: (String?) -> Unit,
+    onOpenMirror: (String?) -> Unit,
+    onSharePhoneScreen: (DevicePeer, String, String) -> Unit,
+    onSharePhoneScreenToMember: (GroupDeviceInfo) -> Unit,
+    onSelectMediaDesktop: (String?) -> Unit,
     onMediaControl: (String) -> Unit,
     onOpenHistoryFile: (FileTransferRecord) -> Unit,
     onDeleteHistoryFile: (FileTransferRecord) -> Unit,
@@ -539,15 +763,54 @@ fun ModernClipScreen(
     var showIpDialog by remember { mutableStateOf(false) }
     var manualIpText by remember { mutableStateOf("") }
     var selectedPeerForFile by remember { mutableStateOf<DevicePeer?>(null) }
+    var selectedMemberForFile by remember { mutableStateOf<GroupDeviceInfo?>(null) }
+    var selectedDesktopId by remember { mutableStateOf<String?>(null) }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents()
     ) { uris: List<Uri> ->
-        if (uris.isNotEmpty() && selectedPeerForFile != null) {
-            uris.forEach { uri ->
-                onSendFileToPeer(selectedPeerForFile!!, uri)
+        if (uris.isNotEmpty()) {
+            selectedPeerForFile?.let { peer ->
+                uris.forEach { uri -> onSendFileToPeer(peer, uri) }
+            } ?: selectedMemberForFile?.let { member ->
+                uris.forEach { uri -> onSendFileToGroupMember(member, uri) }
             }
         }
+    }
+
+    val trustedDirectIds = pairing.peers.mapTo(HashSet()) { it.id }
+    val desktopOptions = remember(peers, groupMembers, pairing.peers, pairing.role, selfDeviceId) {
+        val seenIds = HashSet<String>()
+        val list = mutableListOf<DesktopTargetOption>()
+        peers.distinctBy { it.id }.forEach { p ->
+            val osLower = p.os.lowercase()
+            val isDesk = osLower.contains("win") || osLower.contains("mac") || osLower.contains("darwin") || osLower.contains("linux")
+            if (isDesk && p.id in trustedDirectIds && seenIds.add(p.id)) {
+                list.add(DesktopTargetOption(p.id, p.name, p.os, "${p.os.uppercase()} · Direct", p, null))
+            }
+        }
+        if (pairing.role == "member") {
+            groupMembers.forEach { m ->
+                val osLower = m.os.lowercase()
+                val isDesk = osLower.contains("win") || osLower.contains("mac") || osLower.contains("darwin") || osLower.contains("linux")
+                if (isDesk && m.id != selfDeviceId && m.online && seenIds.add(m.id)) {
+                    list.add(DesktopTargetOption(m.id, m.name, m.os, "${m.os.uppercase()} · via Admin", null, m))
+                }
+            }
+        }
+        list
+    }
+    val effectiveDesktop = desktopOptions.firstOrNull { it.id == selectedDesktopId } ?: desktopOptions.firstOrNull()
+    val siblingMembers = remember(groupMembers, peers, pairing.role, selfDeviceId) {
+        val directIds = peers.mapTo(HashSet()) { it.id }
+        if (pairing.role == "member") {
+            groupMembers.filter { it.id != selfDeviceId && it.id != pairing.adminId && it.id !in directIds }
+        } else emptyList()
+    }
+    val totalOnlineCount = remember(peers, groupMembers, pairing.peers, pairing.role, selfDeviceId) {
+        val directCount = peers.distinctBy { it.id }.count { it.id in trustedDirectIds }
+        val siblingOnline = if (pairing.role == "member") groupMembers.count { it.id != selfDeviceId && it.online } else 0
+        maxOf(directCount, siblingOnline)
     }
 
     if (showIpDialog) {
@@ -609,14 +872,14 @@ fun ModernClipScreen(
                     Spacer(Modifier.width(8.dp))
                     ConnectionSignalPill(
                         state = connectionState,
-                        onlineCount = peers.distinctBy { it.id }.count { peer -> pairing.peers.any { it.id == peer.id } }
+                        onlineCount = totalOnlineCount
                     )
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = onOpenMirror, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { onOpenMirror(effectiveDesktop?.id) }, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Default.Computer, contentDescription = "Mirror", tint = Color(0xFF0A84FF), modifier = Modifier.size(20.dp))
                     }
-                    IconButton(onClick = onOpenTouchpad, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.PhoneAndroid, contentDescription = "Trackpad", tint = Color(0xFF86868B), modifier = Modifier.size(19.dp))
+                    IconButton(onClick = { onOpenTouchpad(effectiveDesktop?.id) }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.TouchApp, contentDescription = "Trackpad", tint = Color(0xFF86868B), modifier = Modifier.size(19.dp))
                     }
                     IconButton(onClick = { showIpDialog = true }, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Default.Add, contentDescription = "Add IP", tint = Color(0xFF86868B), modifier = Modifier.size(20.dp))
@@ -633,6 +896,78 @@ fun ModernClipScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
+            // Live Active Call Banner (Matches iOS Dynamic Island Call Banner)
+            AnimatedVisibility(visible = activeCall != null) {
+                activeCall?.let { call ->
+                    val phaseLabel = when (call.callPhase) {
+                        "incoming" -> "Incoming ${call.appName} call"
+                        "outgoing", "connecting" -> "Outgoing call"
+                        "active" -> "Call in progress"
+                        else -> call.appName
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFF10241A))
+                            .border(1.dp, Color(0x6630D158), RoundedCornerShape(20.dp))
+                            .padding(14.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF30D158)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Call, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    call.callDisplayName.ifBlank { call.title.ifBlank { call.appName } },
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    "$phaseLabel · ${call.sourceName}",
+                                    fontSize = 11.5.sp,
+                                    color = Color(0xFF9AE6B4),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        if (call.callActions.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                call.callActions.forEach { act ->
+                                    val isDecline = act.id == "decline" || act.id == "end"
+                                    val isAnswer = act.id == "answer"
+                                    Button(
+                                        onClick = { onCallAction(call, act.id) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = when {
+                                                isAnswer -> Color(0xFF30D158)
+                                                isDecline -> Color(0xFFFF453A)
+                                                else -> Color(0xFF252A38)
+                                            }
+                                        ),
+                                        shape = RoundedCornerShape(999.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(act.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Live Media Island Card (ONLY when audio/video is actively playing or paused)
             AnimatedVisibility(visible = media.hasMedia && media.title.isNotEmpty() && (media.playing || media.status == "Playing" || media.status == "Paused")) {
                 Box(
@@ -774,6 +1109,15 @@ fun ModernClipScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
+                        Text("Live Dynamic Notch", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text("Show clipboard, files, calls & alerts in top capsule like iOS Dynamic Island",
+                            color = Color(0xFF9699A3), fontSize = 11.sp)
+                    }
+                    Switch(checked = dynamicNotchEnabled, onCheckedChange = onToggleDynamicNotch)
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
                         Text("Notification sync", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                         Text(if (!notificationSyncEnabled) "Off · choose what to share" else if (notificationAccessGranted) "On · private notifications are filtered" else "Setup required · grant notification access",
                             color = Color(0xFF9699A3), fontSize = 11.sp)
@@ -784,9 +1128,6 @@ fun ModernClipScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            val trustedWindows = peers.firstOrNull { peer ->
-                peer.os.equals("windows", true) && pairing.peers.any { it.id == peer.id }
-            }
             Column(
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
                     .background(Color(0xFF14141C))
@@ -794,21 +1135,56 @@ fun ModernClipScreen(
                     .padding(14.dp)
             ) {
                 Text("Screen mirroring", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                Text("Choose which screen to show", color = Color(0xFF86868B), fontSize = 12.sp)
+                Text("Share with or view any Mac or Windows PC in your group", color = Color(0xFF86868B), fontSize = 12.sp)
+                if (desktopOptions.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        desktopOptions.forEach { option ->
+                            val selected = option.id == effectiveDesktop?.id
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    selectedDesktopId = option.id
+                                    onSelectMediaDesktop(option.id)
+                                },
+                                label = {
+                                    Text("${option.name} (${if (option.os.contains("mac", true) || option.os.contains("darwin", true)) "Mac" else "PC"})",
+                                        fontSize = 11.5.sp, maxLines = 1)
+                                }
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(onClick = onOpenMirror, enabled = trustedWindows != null,
+                    OutlinedButton(onClick = { onOpenMirror(effectiveDesktop?.id) }, enabled = effectiveDesktop != null,
                         modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) {
-                        Text("View PC", fontSize = 12.sp, maxLines = 1)
+                        Text("View desktop", fontSize = 12.sp, maxLines = 1)
                     }
-                    Button(onClick = { trustedWindows?.let(onSharePhoneScreen) }, enabled = trustedWindows != null,
-                        modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF))) {
+                    OutlinedButton(onClick = { onOpenTouchpad(effectiveDesktop?.id) }, enabled = effectiveDesktop != null,
+                        modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) {
+                        Text("Trackpad", fontSize = 12.sp, maxLines = 1)
+                    }
+                    Button(
+                        onClick = {
+                            effectiveDesktop?.let { dest ->
+                                dest.directPeer?.let { onSharePhoneScreen(it, "", it.name) }
+                                    ?: dest.groupMember?.let { onSharePhoneScreenToMember(it) }
+                            }
+                        },
+                        enabled = effectiveDesktop != null,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF))
+                    ) {
                         Text("Share phone", fontSize = 12.sp, maxLines = 1)
                     }
                 }
-                if (trustedWindows == null) Text("Connect a trusted Windows PC to mirror screens.",
-                    color = Color(0xFF86868B), fontSize = 11.sp)
+                if (desktopOptions.isEmpty()) Text("Connect a trusted Windows PC or Mac to mirror screens.",
+                    color = Color(0xFF86868B), fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -899,11 +1275,127 @@ fun ModernClipScreen(
                                 onRevoke = { onRevoke(peer.id) },
                                 onSend = { onSendToPeer(peer, textInput) },
                                 onSendFile = {
+                                    selectedMemberForFile = null
                                     selectedPeerForFile = peer
                                     filePicker.launch("*/*")
                                 },
-                                onSharePhoneScreen = { onSharePhoneScreen(peer) }
+                                onPing = { onPingPeer(peer) },
+                                onViewDesktop = { onOpenMirror(peer.id) },
+                                onSharePhoneScreen = { onSharePhoneScreen(peer, "", peer.name) }
                             )
+                        }
+                    }
+                }
+
+                if (siblingMembers.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        "Group Members (via Admin)",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = Color(0xFF86868B)
+                    )
+                    siblingMembers.forEach { member ->
+                        val isDesk = member.os.contains("win", true) || member.os.contains("mac", true) ||
+                            member.os.contains("darwin", true) || member.os.contains("linux", true)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xE60E0E14))
+                                .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(18.dp))
+                                .padding(14.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x1A30D158)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isDesk) Icons.Default.Computer else Icons.Default.PhoneAndroid,
+                                        contentDescription = null,
+                                        tint = Color(0xFF30D158),
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(member.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color.White, maxLines = 1)
+                                    Text(
+                                        "${member.os.uppercase()} · ${if (member.online) "Online via Admin" else "Offline"}",
+                                        fontSize = 11.5.sp,
+                                        color = if (member.online) Color(0xFF30D158) else Color(0xFF86868B)
+                                    )
+                                }
+                            }
+                            if (member.online) {
+                                Spacer(Modifier.height(10.dp))
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = { onSendToGroupMember(member, textInput) },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(999.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF)),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) { Text("Send", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                                    if (isDesk) {
+                                        Button(
+                                            onClick = { onSharePhoneScreenToMember(member) },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(999.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF252A38)),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                        ) { Text("Share screen", fontSize = 12.sp, maxLines = 1) }
+                                    }
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    if (isDesk) {
+                                        TextButton(onClick = { onOpenMirror(member.id) }) { Text("View", fontSize = 12.sp) }
+                                    }
+                                    TextButton(onClick = {
+                                        selectedPeerForFile = null
+                                        selectedMemberForFile = member
+                                        filePicker.launch("*/*")
+                                    }) { Text("Send file", fontSize = 12.sp) }
+                                    TextButton(onClick = { onPingGroupMember(member) }) { Text("Ping", fontSize = 12.sp) }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (mirroredNotifications.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Notifications, contentDescription = null, tint = Color(0xFF0A84FF), modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Notifications (${mirroredNotifications.size})", fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp, color = Color(0xFFF5F5F7), modifier = Modifier.weight(1f))
+                        TextButton(onClick = onClearMirroredNotifications) { Text("Clear", color = Color(0xFF0A84FF), fontSize = 12.sp) }
+                    }
+                    mirroredNotifications.forEach { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xE60E0E14))
+                                .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(16.dp))
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${item.appName} · ${item.title}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color.White, maxLines = 1)
+                                Text("${item.sourceName}${if (item.message.isNotBlank()) ": ${item.message}" else ""}",
+                                    fontSize = 11.5.sp, color = Color(0xFF9699A3), maxLines = 2)
+                            }
+                            if (item.clearable) {
+                                IconButton(onClick = { onDismissMirroredNotification(item) }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = Color(0xFF86868B), modifier = Modifier.size(16.dp))
+                                }
+                            }
                         }
                     }
                 }
@@ -936,9 +1428,18 @@ fun ModernClipScreen(
 }
 
 @Composable
-fun DeviceTile(peer: DevicePeer, trusted: Boolean, canInvite: Boolean, onInvite: () -> Unit,
-               onRevoke: () -> Unit, onSend: () -> Unit, onSendFile: () -> Unit,
-               onSharePhoneScreen: () -> Unit) {
+fun DeviceTile(
+    peer: DevicePeer,
+    trusted: Boolean,
+    canInvite: Boolean,
+    onInvite: () -> Unit,
+    onRevoke: () -> Unit,
+    onSend: () -> Unit,
+    onSendFile: () -> Unit,
+    onPing: () -> Unit,
+    onViewDesktop: () -> Unit,
+    onSharePhoneScreen: () -> Unit
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -994,7 +1495,9 @@ fun DeviceTile(peer: DevicePeer, trusted: Boolean, canInvite: Boolean, onInvite:
             ) {
                 Text(if (trusted) "Send" else if (canInvite) "Invite" else "Unpaired", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
-            if (trusted && peer.os.equals("windows", true)) Button(
+            val peerOsLower = peer.os.lowercase()
+            val peerIsDesktop = peerOsLower.contains("win") || peerOsLower.contains("mac") || peerOsLower.contains("darwin") || peerOsLower.contains("linux")
+            if (trusted && peerIsDesktop) Button(
                 onClick = onSharePhoneScreen, modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(999.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF252A38)),
@@ -1002,7 +1505,11 @@ fun DeviceTile(peer: DevicePeer, trusted: Boolean, canInvite: Boolean, onInvite:
             ) { Text("Share screen", fontSize = 12.sp, maxLines = 1) }
         }
         if (trusted) Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            val peerOsLower = peer.os.lowercase()
+            val peerIsDesktop = peerOsLower.contains("win") || peerOsLower.contains("mac") || peerOsLower.contains("darwin") || peerOsLower.contains("linux")
+            if (peerIsDesktop) TextButton(onClick = onViewDesktop) { Text("View", fontSize = 12.sp) }
             TextButton(onClick = onSendFile) { Text("Send file", fontSize = 12.sp) }
+            TextButton(onClick = onPing) { Text("Ping", fontSize = 12.sp) }
             TextButton(onClick = onRevoke) { Text("Remove", fontSize = 12.sp) }
         }
     }

@@ -48,9 +48,13 @@ final class MacMediaAndInputService {
 
     private var appleScriptJSBlockedCache: [String: Date] = [:]
     private var appleEventDeniedCache: [String: Date] = [:]
+    private var browserTabCache: [String: (at: Date, hadMedia: Bool, sessions: [MediaSessionItem])] = [:]
     private var cachedLocalSessions: [MediaSessionItem] = []
     private var isLocalPollInFlight = false
+    private var pendingForceRefresh = false
     private var lastCommandSentAt: [String: Date] = [:]
+
+    var onMediaStateUpdated: ((MediaState) -> Void)?
 
     private var lastArtworkKey = ""
     private var cachedArtwork: NSImage?
@@ -175,6 +179,8 @@ final class MacMediaAndInputService {
             ("com.microsoft.edgemac", "Edge"),
             ("com.apple.Safari", "Safari"),
             ("company.thebrowser.Browser", "Arc"),
+            ("com.vivaldi.Vivaldi", "Vivaldi"),
+            ("com.operasoftware.Opera", "Opera"),
             ("org.mozilla.firefox", "Firefox")
         ]
         for c in candidates where running.contains(c.bundleId) {
@@ -183,14 +189,27 @@ final class MacMediaAndInputService {
         return nil
     }
 
-    /// Triggers Apple's standard Automation permission prompt for currently running Chromium/Safari browsers.
+    /// Triggers Apple's standard Automation permission prompt for currently running browsers & players.
     func requestBrowserAutomationPermissions() -> Bool {
         mediaLock.lock()
         appleEventDeniedCache.removeAll()
         mediaLock.unlock()
 
         let running = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier })
-        let targets = ["com.brave.Browser", "com.google.Chrome", "com.microsoft.edgemac", "com.apple.Safari", "company.thebrowser.Browser"]
+        let targets = [
+            "com.brave.Browser",
+            "com.google.Chrome",
+            "com.microsoft.edgemac",
+            "com.apple.Safari",
+            "company.thebrowser.Browser",
+            "com.vivaldi.Vivaldi",
+            "com.operasoftware.Opera",
+            "com.apple.Music",
+            "com.spotify.client",
+            "org.videolan.vlc",
+            "com.colliderli.iina",
+            "com.apple.QuickTimePlayerX"
+        ]
         var anyGranted = false
         for bundleId in targets where running.contains(bundleId) {
             let desc = NSAppleEventDescriptor(bundleIdentifier: bundleId)
@@ -349,10 +368,12 @@ final class MacMediaAndInputService {
 
     func getMediaState(forceRefresh: Bool = false) async -> MediaState {
         mediaLock.lock()
-        let tooRecent = !forceRefresh && Date().timeIntervalSince(lastMediaPoll) < 1.5
+        let tooRecent = !forceRefresh && Date().timeIntervalSince(lastMediaPoll) < 1.2
         let busy = isLocalPollInFlight
         if !tooRecent && !busy {
             isLocalPollInFlight = true
+        } else if busy && forceRefresh {
+            pendingForceRefresh = true
         }
         let snapshot = rebuildMergedMediaStateLocked()
         mediaLock.unlock()
@@ -361,7 +382,7 @@ final class MacMediaAndInputService {
             return snapshot
         }
 
-        // Wait up to 900ms cleanly so slow browser IPC never stalls /api/media callers
+        // Wait up to 900ms cleanly so slow browser IPC never stalls /api/media callers, while still updating UI when poll completes
         return await withCheckedContinuation { continuation in
             let doneLock = NSLock()
             var resumed = false
@@ -374,18 +395,31 @@ final class MacMediaAndInputService {
             }
 
             mediaQueue.async {
-                let localSessions = self.pollNativeAndBrowserFallbackSessions()
+                let localSessions = self.pollNativeAndBrowserFallbackSessions(forceRefresh: forceRefresh)
                 self.mediaLock.lock()
                 self.cachedLocalSessions = localSessions
                 self.isLocalPollInFlight = false
+                let shouldRerun = self.pendingForceRefresh
+                self.pendingForceRefresh = false
                 let merged = self.rebuildMergedMediaStateLocked()
                 self.cachedMedia = merged
                 self.lastMediaPoll = Date()
+                let callback = self.onMediaStateUpdated
                 self.mediaLock.unlock()
+
+                callback?(merged)
                 finish(merged)
+
+                if shouldRerun {
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35) {
+                        Task {
+                            _ = await self.getMediaState(forceRefresh: true)
+                        }
+                    }
+                }
             }
 
-            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.9) {
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.45) {
                 finish(self.currentCachedMediaState())
             }
         }
@@ -441,7 +475,7 @@ final class MacMediaAndInputService {
                     value: value,
                     position: position
                 )
-                let localSessions = self.pollNativeAndBrowserFallbackSessions()
+                let localSessions = self.pollNativeAndBrowserFallbackSessions(forceRefresh: true)
                 self.mediaLock.lock()
                 self.cachedLocalSessions = localSessions
                 let updated = self.rebuildMergedMediaStateLocked()
@@ -521,9 +555,180 @@ final class MacMediaAndInputService {
 
     // MARK: - Native Apple Music / Spotify + Zero-Install Chromium & Safari Tab Discovery
 
-    private func pollNativeAndBrowserFallbackSessions() -> [MediaSessionItem] {
+    // MARK: - CoreAudio Background Output Detection & Media Discovery
+
+    private struct ActiveAudioProcess {
+        let bundleId: String
+        let displayName: String
+        let pid: pid_t
+    }
+
+    private func canonicalAppBundleId(for rawBundleId: String) -> String {
+        let lower = rawBundleId.lowercased()
+        let mappings: [(prefix: String, canonical: String)] = [
+            ("com.brave.browser", "com.brave.Browser"),
+            ("com.google.chrome", "com.google.Chrome"),
+            ("com.microsoft.edgemac", "com.microsoft.edgemac"),
+            ("company.thebrowser.browser", "company.thebrowser.Browser"),
+            ("com.vivaldi.vivaldi", "com.vivaldi.Vivaldi"),
+            ("com.operasoftware.opera", "com.operasoftware.Opera"),
+            ("org.mozilla.firefox", "org.mozilla.firefox"),
+            ("org.mozilla.plugincontainer", "org.mozilla.firefox"),
+            ("com.apple.webkit", "com.apple.Safari"),
+            ("com.apple.safari", "com.apple.Safari"),
+            ("com.apple.music", "com.apple.Music"),
+            ("com.spotify.client", "com.spotify.client"),
+            ("org.videolan.vlc", "org.videolan.vlc"),
+            ("com.colliderli.iina", "com.colliderli.iina"),
+            ("com.apple.quicktimeplayerx", "com.apple.QuickTimePlayerX"),
+            ("com.apple.tv", "com.apple.TV")
+        ]
+        for m in mappings where lower.hasPrefix(m.prefix) {
+            return m.canonical
+        }
+        return rawBundleId
+    }
+
+    private func displayNameForBundleId(_ bundleId: String, pid: pid_t) -> String {
+        switch bundleId {
+        case "com.brave.Browser": return "Brave"
+        case "com.google.Chrome": return "Chrome"
+        case "com.microsoft.edgemac": return "Edge"
+        case "company.thebrowser.Browser": return "Arc"
+        case "com.vivaldi.Vivaldi": return "Vivaldi"
+        case "com.operasoftware.Opera": return "Opera"
+        case "org.mozilla.firefox": return "Firefox"
+        case "com.apple.Safari": return "Safari"
+        case "com.apple.Music": return "Apple Music"
+        case "com.spotify.client": return "Spotify"
+        case "org.videolan.vlc": return "VLC"
+        case "com.colliderli.iina": return "IINA"
+        case "com.apple.QuickTimePlayerX": return "QuickTime Player"
+        case "com.apple.TV": return "Apple TV"
+        default:
+            if let app = NSRunningApplication(processIdentifier: pid),
+               let loc = app.localizedName, !loc.isEmpty {
+                return loc
+            }
+            if let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleId }),
+               let loc = app.localizedName, !loc.isEmpty {
+                return loc
+            }
+            return bundleId.split(separator: ".").last.map(String.init) ?? "Audio"
+        }
+    }
+
+    private func detectActiveOutputAudio() -> (bundleIds: Set<String>, processes: [ActiveAudioProcess]) {
+        guard #available(macOS 14.2, *) else {
+            return ([], [])
+        }
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyProcessObjectList,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size) == noErr,
+              size >= UInt32(MemoryLayout<AudioObjectID>.size) else {
+            return ([], [])
+        }
+        let count = Int(size) / MemoryLayout<AudioObjectID>.size
+        var objects = [AudioObjectID](repeating: 0, count: count)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &objects) == noErr else {
+            return ([], [])
+        }
+
+        let ignoredBundlePrefixes = [
+            "com.clipshare.",
+            "com.apple.audio.",
+            "com.apple.coreaudio",
+            "com.apple.airplay",
+            "com.apple.rapportd",
+            "com.apple.avconferenced",
+            "com.apple.soundanalysis"
+        ]
+
+        var bundleIds = Set<String>()
+        var processes: [ActiveAudioProcess] = []
+        var seenCanonical = Set<String>()
+
+        for obj in objects {
+            var runAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioProcessPropertyIsRunningOutput,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            var isRunning: UInt32 = 0
+            var runSize = UInt32(MemoryLayout<UInt32>.size)
+            guard AudioObjectGetPropertyData(obj, &runAddr, 0, nil, &runSize, &isRunning) == noErr,
+                  isRunning != 0 else {
+                continue
+            }
+
+            var pidAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioProcessPropertyPID,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            var pid: pid_t = 0
+            var pidSize = UInt32(MemoryLayout<pid_t>.size)
+            _ = AudioObjectGetPropertyData(obj, &pidAddr, 0, nil, &pidSize, &pid)
+
+            var bidAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioProcessPropertyBundleID,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            var bidRef: Unmanaged<CFString>?
+            var bidSize = UInt32(MemoryLayout<CFString?>.size)
+            let bidStatus = AudioObjectGetPropertyData(obj, &bidAddr, 0, nil, &bidSize, &bidRef)
+            let rawBundle = (bidStatus == noErr ? bidRef?.takeRetainedValue() as String? : nil)
+                ?? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+                ?? ""
+            guard !rawBundle.isEmpty else { continue }
+            let lowerRaw = rawBundle.lowercased()
+            if ignoredBundlePrefixes.contains(where: { lowerRaw.hasPrefix($0) }) { continue }
+
+            let canonical = canonicalAppBundleId(for: rawBundle)
+            bundleIds.insert(canonical)
+            if seenCanonical.insert(canonical).inserted {
+                let targetPid = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == canonical })?.processIdentifier ?? pid
+                processes.append(ActiveAudioProcess(
+                    bundleId: canonical,
+                    displayName: displayNameForBundleId(canonical, pid: targetPid),
+                    pid: targetPid
+                ))
+            }
+        }
+        return (bundleIds, processes)
+    }
+
+    private func collectWindowTitlesByPID() -> [pid_t: [String]] {
+        var result: [pid_t: [String]] = [:]
+        guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return result
+        }
+        for entry in list {
+            guard let pidNum = entry[kCGWindowOwnerPID as String] as? NSNumber,
+                  let name = entry[kCGWindowName as String] as? String else { continue }
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed.count >= 2 else { continue }
+            let pid = pid_t(pidNum.int32Value)
+            var arr = result[pid] ?? []
+            if !arr.contains(trimmed) {
+                arr.append(trimmed)
+                result[pid] = arr
+            }
+        }
+        return result
+    }
+
+    private func pollNativeAndBrowserFallbackSessions(forceRefresh: Bool = false) -> [MediaSessionItem] {
         var found: [MediaSessionItem] = []
         let running = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier })
+        let activeAudio = detectActiveOutputAudio()
+        let sysVol = Double(getSystemVolume().volume)
+        let sysMute = getSystemMute()
 
         if running.contains("com.apple.Music"), let music = queryAppleMusic() {
             found.append(music)
@@ -531,11 +736,24 @@ final class MacMediaAndInputService {
         if running.contains("com.spotify.client"), let spotify = querySpotify() {
             found.append(spotify)
         }
+        if running.contains("org.videolan.vlc"), let vlc = queryVLC(sysVol: sysVol, sysMute: sysMute) {
+            found.append(vlc)
+        }
+        if running.contains("com.colliderli.iina"), let iina = queryIINA(sysVol: sysVol, sysMute: sysMute) {
+            found.append(iina)
+        }
+        if running.contains("com.apple.QuickTimePlayerX"), let qt = queryQuickTime(sysVol: sysVol, sysMute: sysMute) {
+            found.append(qt)
+        }
 
-        let extBrowsers: Set<String> = {
+        let extSessionBrowsers: Set<String> = {
             mediaLock.lock()
             defer { mediaLock.unlock() }
-            return Set(extensionBuckets.values.filter { Date().timeIntervalSince($0.lastSeen) <= 14.0 }.map { $0.browserName.lowercased() })
+            return Set(
+                extensionBuckets.values
+                    .filter { Date().timeIntervalSince($0.lastSeen) <= 14.0 && !$0.sessions.isEmpty }
+                    .map { $0.browserName.lowercased() }
+            )
         }()
 
         let chromiumBrowsers: [(bundleId: String, appName: String, displayName: String)] = [
@@ -547,13 +765,103 @@ final class MacMediaAndInputService {
             ("com.operasoftware.Opera", "Opera", "Opera")
         ]
 
+        let now = Date()
         for browser in chromiumBrowsers where running.contains(browser.bundleId) {
-            if extBrowsers.contains(browser.displayName.lowercased()) { continue }
-            found.append(contentsOf: queryChromiumBrowserTabs(appName: browser.appName, displayName: browser.displayName, bundleId: browser.bundleId))
+            if extSessionBrowsers.contains(browser.displayName.lowercased()) { continue }
+            let hasAudio = activeAudio.bundleIds.contains(browser.bundleId)
+            mediaLock.lock()
+            let cached = browserTabCache[browser.bundleId]
+            mediaLock.unlock()
+            let shouldScan = forceRefresh
+                || hasAudio
+                || (cached?.hadMedia == true && now.timeIntervalSince(cached?.at ?? .distantPast) >= 4.0)
+                || cached == nil
+                || now.timeIntervalSince(cached?.at ?? .distantPast) >= 12.0
+
+            let sessions: [MediaSessionItem]
+            if shouldScan {
+                sessions = queryChromiumBrowserTabs(
+                    appName: browser.appName,
+                    displayName: browser.displayName,
+                    bundleId: browser.bundleId,
+                    browserHasActiveAudio: hasAudio,
+                    sysVol: sysVol,
+                    sysMute: sysMute
+                )
+                mediaLock.lock()
+                browserTabCache[browser.bundleId] = (now, !sessions.isEmpty, sessions)
+                mediaLock.unlock()
+            } else {
+                sessions = cached?.sessions ?? []
+            }
+            found.append(contentsOf: sessions)
         }
 
-        if running.contains("com.apple.Safari") && !extBrowsers.contains("safari") {
-            found.append(contentsOf: querySafariTabs())
+        if running.contains("com.apple.Safari") && !extSessionBrowsers.contains("safari") {
+            let safariAudio = activeAudio.bundleIds.contains("com.apple.Safari")
+            mediaLock.lock()
+            let cached = browserTabCache["com.apple.Safari"]
+            mediaLock.unlock()
+            let shouldScan = forceRefresh
+                || safariAudio
+                || (cached?.hadMedia == true && now.timeIntervalSince(cached?.at ?? .distantPast) >= 4.0)
+                || cached == nil
+                || now.timeIntervalSince(cached?.at ?? .distantPast) >= 12.0
+            let sessions: [MediaSessionItem]
+            if shouldScan {
+                sessions = querySafariTabs(browserHasActiveAudio: safariAudio, sysVol: sysVol, sysMute: sysMute)
+                mediaLock.lock()
+                browserTabCache["com.apple.Safari"] = (now, !sessions.isEmpty, sessions)
+                mediaLock.unlock()
+            } else {
+                sessions = cached?.sessions ?? []
+            }
+            found.append(contentsOf: sessions)
+        }
+
+        // Universal CoreAudio fallback for Firefox, unknown streaming sites, or browsers without Automation permission
+        if !activeAudio.processes.isEmpty {
+            let extAllSessions: [MediaSessionItem] = {
+                mediaLock.lock()
+                defer { mediaLock.unlock() }
+                return extensionBuckets.values
+                    .filter { Date().timeIntervalSince($0.lastSeen) <= 14.0 }
+                    .flatMap(\.sessions)
+            }()
+            let playingApps = Set((found + extAllSessions).filter { $0.playing }.map { $0.browserOrApp.lowercased() })
+            let unmatched = activeAudio.processes.filter { proc in
+                if playingApps.contains(proc.displayName.lowercased()) { return false }
+                if proc.bundleId == "com.apple.Music" && found.contains(where: { $0.sessionId == "native:applemusic" }) { return false }
+                if proc.bundleId == "com.spotify.client" && found.contains(where: { $0.sessionId == "native:spotify" }) { return false }
+                return true
+            }
+            if !unmatched.isEmpty {
+                let windowTitles = collectWindowTitlesByPID()
+                for proc in unmatched {
+                    let titles = windowTitles[proc.pid] ?? []
+                    let candidateTitle = titles.first(where: { title in
+                        let l = title.lowercased()
+                        return l != proc.displayName.lowercased() && l != "window" && l != "main window"
+                    }) ?? "\(proc.displayName) Media"
+
+                    found.append(MediaSessionItem(
+                        sessionId: "audio:\(proc.bundleId)",
+                        sourceType: "native",
+                        browserOrApp: proc.displayName,
+                        siteName: proc.displayName,
+                        title: candidateTitle,
+                        artist: "Playing in Background",
+                        status: "Playing",
+                        playing: true,
+                        volume: sysVol,
+                        muted: sysMute,
+                        isActiveTab: false,
+                        canSeek: false,
+                        canControlVolume: true,
+                        canNextPrev: true
+                    ))
+                }
+            }
         }
 
         return found
@@ -563,12 +871,27 @@ final class MacMediaAndInputService {
         let script = """
         tell application "Music"
             if player state is playing or player state is paused then
-                set t to name of current track
-                set a to artist of current track
+                set t to "Apple Music"
+                set a to ""
+                set pos to 0
+                set dur to 0
+                set vol to 100
+                try
+                    set t to name of current track
+                end try
+                try
+                    set a to artist of current track
+                end try
                 set s to (player state as string)
-                set pos to (player position as real)
-                set dur to (duration of current track as real)
-                set vol to (sound volume as integer)
+                try
+                    set pos to (player position as real)
+                end try
+                try
+                    set dur to (duration of current track as real)
+                end try
+                try
+                    set vol to (sound volume as integer)
+                end try
                 return s & "||" & t & "||" & a & "||" & (pos as string) & "||" & (dur as string) & "||" & (vol as string)
             end if
         end tell
@@ -604,12 +927,27 @@ final class MacMediaAndInputService {
         let script = """
         tell application "Spotify"
             if player state is playing or player state is paused then
-                set t to name of current track
-                set a to artist of current track
+                set t to "Spotify"
+                set a to ""
+                set pos to 0
+                set durMs to 0
+                set vol to 100
+                try
+                    set t to name of current track
+                end try
+                try
+                    set a to artist of current track
+                end try
                 set s to (player state as string)
-                set pos to (player position as real)
-                set durMs to (duration of current track as real)
-                set vol to (sound volume as integer)
+                try
+                    set pos to (player position as real)
+                end try
+                try
+                    set durMs to (duration of current track as real)
+                end try
+                try
+                    set vol to (sound volume as integer)
+                end try
                 return s & "||" & t & "||" & a & "||" & (pos as string) & "||" & (durMs as string) & "||" & (vol as string)
             end if
         end tell
@@ -642,22 +980,168 @@ final class MacMediaAndInputService {
         )
     }
 
-    private func queryChromiumBrowserTabs(appName: String, displayName: String, bundleId: String) -> [MediaSessionItem] {
+    private func queryVLC(sysVol: Double, sysMute: Bool) -> MediaSessionItem? {
+        let script = """
+        tell application "VLC"
+            if (count of windows) > 0 then
+                set t to ""
+                try
+                    set t to name of current item
+                end try
+                if t is "" then
+                    try
+                        set t to name of window 1
+                    end try
+                end if
+                set isPlay to false
+                try
+                    set isPlay to playing
+                end try
+                set pos to 0
+                set dur to 0
+                try
+                    set pos to (current time as real)
+                end try
+                try
+                    set dur to (duration of current item as real)
+                end try
+                if t is not "" then
+                    return (isPlay as string) & "||" & t & "||" & (pos as string) & "||" & (dur as string)
+                end if
+            end if
+        end tell
+        """
+        guard let raw = runAppleScript(script) else { return nil }
+        let parts = raw.components(separatedBy: "||")
+        guard parts.count >= 2 else { return nil }
+        let playing = parts[0].lowercased() == "true"
+        let pos = parts.count > 2 ? (Double(parts[2].replacingOccurrences(of: ",", with: ".")) ?? 0) : 0
+        let dur = parts.count > 3 ? (Double(parts[3].replacingOccurrences(of: ",", with: ".")) ?? 0) : 0
+        return MediaSessionItem(
+            sessionId: "native:vlc",
+            sourceType: "native",
+            browserOrApp: "VLC",
+            siteName: "VLC Media Player",
+            title: parts[1],
+            artist: "VLC",
+            status: playing ? "Playing" : "Paused",
+            playing: playing,
+            currentTime: pos,
+            duration: dur,
+            volume: sysVol,
+            muted: sysMute,
+            isActiveTab: true,
+            canSeek: dur > 0,
+            canControlVolume: true,
+            canNextPrev: true
+        )
+    }
+
+    private func queryIINA(sysVol: Double, sysMute: Bool) -> MediaSessionItem? {
+        let script = """
+        tell application "IINA"
+            if (count of windows) > 0 then
+                set t to ""
+                try
+                    set t to name of window 1
+                end try
+                if t is not "" then return t
+            end if
+        end tell
+        """
+        guard let title = runAppleScript(script), !title.isEmpty else { return nil }
+        return MediaSessionItem(
+            sessionId: "native:iina",
+            sourceType: "native",
+            browserOrApp: "IINA",
+            siteName: "IINA",
+            title: title,
+            artist: "IINA Media Player",
+            status: "Playing",
+            playing: true,
+            volume: sysVol,
+            muted: sysMute,
+            isActiveTab: true,
+            canSeek: false,
+            canControlVolume: true,
+            canNextPrev: true
+        )
+    }
+
+    private func queryQuickTime(sysVol: Double, sysMute: Bool) -> MediaSessionItem? {
+        let script = """
+        tell application "QuickTime Player"
+            if (count of documents) > 0 then
+                set d to document 1
+                set t to name of d
+                set isPlay to false
+                try
+                    set isPlay to playing of d
+                end try
+                set pos to 0
+                set dur to 0
+                try
+                    set pos to (current time of d as real)
+                end try
+                try
+                    set dur to (duration of d as real)
+                end try
+                return (isPlay as string) & "||" & t & "||" & (pos as string) & "||" & (dur as string)
+            end if
+        end tell
+        """
+        guard let raw = runAppleScript(script) else { return nil }
+        let parts = raw.components(separatedBy: "||")
+        guard parts.count >= 2 else { return nil }
+        let playing = parts[0].lowercased() == "true"
+        let pos = parts.count > 2 ? (Double(parts[2].replacingOccurrences(of: ",", with: ".")) ?? 0) : 0
+        let dur = parts.count > 3 ? (Double(parts[3].replacingOccurrences(of: ",", with: ".")) ?? 0) : 0
+        return MediaSessionItem(
+            sessionId: "native:quicktime",
+            sourceType: "native",
+            browserOrApp: "QuickTime Player",
+            siteName: "QuickTime",
+            title: parts[1],
+            artist: "QuickTime Player",
+            status: playing ? "Playing" : "Paused",
+            playing: playing,
+            currentTime: pos,
+            duration: dur,
+            volume: sysVol,
+            muted: sysMute,
+            isActiveTab: true,
+            canSeek: dur > 0,
+            canControlVolume: true,
+            canNextPrev: true
+        )
+    }
+
+    private func queryChromiumBrowserTabs(appName: String, displayName: String, bundleId: String, browserHasActiveAudio: Bool, sysVol: Double, sysMute: Bool) -> [MediaSessionItem] {
         // Bulk property fetch executes ~10x faster than per-tab loops when users have 20+ open tabs
         let script = """
         tell application "\(appName)"
             if (count of windows) is 0 then return ""
             set outStr to ""
             set wLimit to count of windows
-            if wLimit > 3 then set wLimit to 3
+            if wLimit > 4 then set wLimit to 4
             repeat with wi from 1 to wLimit
                 set w to window wi
-                set actIdx to active tab index of w
-                set wId to id of w as string
-                set urlList to URL of tabs of w
-                set titleList to title of tabs of w
+                set actIdx to 0
+                try
+                    set actIdx to active tab index of w
+                end try
+                set wId to ""
+                try
+                    set wId to id of w as string
+                end try
+                set urlList to {}
+                set titleList to {}
+                try
+                    set urlList to URL of tabs of w
+                    set titleList to title of tabs of w
+                end try
                 set n to count of urlList
-                if n > 20 then set n to 20
+                if n > 25 then set n to 25
                 repeat with ti from 1 to n
                     set isAct to "0"
                     if wi is 1 and ti is actIdx then set isAct to "1"
@@ -670,6 +1154,9 @@ final class MacMediaAndInputService {
         guard let raw = runAppleScript(script), !raw.isEmpty else { return [] }
 
         var sessions: [MediaSessionItem] = []
+        var jsProbeCount = 0
+        var hasDomPlaying = false
+
         for line in raw.split(separator: "\n") {
             let parts = String(line).components(separatedBy: "|")
             guard parts.count >= 5 else { continue }
@@ -683,19 +1170,23 @@ final class MacMediaAndInputService {
             let sid = "browser:\(displayName.lowercased()):\(winId):\(tabIdx)"
             let frontBrowser = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleId
 
-            var isPlaying = isActive
+            var isPlaying = isActive && browserHasActiveAudio
             var curTime: Double = 0
             var duration: Double = 0
-            var domVolume: Double = Double(getSystemVolume().volume)
-            var domMuted = getSystemMute()
+            var domVolume: Double = sysVol
+            var domMuted = sysMute
 
-            if isActive && shouldAttemptAppleScriptJS(bundleId: bundleId),
+            if (isActive || (browserHasActiveAudio && jsProbeCount < 2)) && shouldAttemptAppleScriptJS(bundleId: bundleId),
                let domInfo = probeChromiumDOMViaAppleScript(appName: appName, windowId: winId, tabIndex: tabIdx, bundleId: bundleId) {
+                jsProbeCount += 1
                 isPlaying = domInfo.playing
                 curTime = domInfo.currentTime
                 duration = domInfo.duration
                 domVolume = domInfo.volume
                 domMuted = domInfo.muted
+                if domInfo.playing { hasDomPlaying = true }
+            } else if isActive && frontBrowser {
+                isPlaying = browserHasActiveAudio || isActive
             }
 
             sessions.append(MediaSessionItem(
@@ -705,7 +1196,7 @@ final class MacMediaAndInputService {
                 siteName: siteInfo.siteName,
                 title: siteInfo.cleanTitle,
                 artist: "\(siteInfo.siteName) • \(displayName)",
-                status: isPlaying ? "Active" : "Paused",
+                status: isPlaying ? "Playing" : "Paused",
                 playing: isPlaying,
                 currentTime: curTime,
                 duration: duration,
@@ -719,24 +1210,61 @@ final class MacMediaAndInputService {
                 canNextPrev: true
             ))
         }
+
+        // CoreAudio confirmed this browser is actively playing audio in background, but AppleScript JS is disabled/unprobed
+        if browserHasActiveAudio && !hasDomPlaying, !sessions.isEmpty {
+            if let promoteIdx = sessions.firstIndex(where: { $0.playing }) ?? sessions.indices.first {
+                let s = sessions[promoteIdx]
+                sessions[promoteIdx] = MediaSessionItem(
+                    sessionId: s.sessionId,
+                    sourceType: s.sourceType,
+                    browserOrApp: s.browserOrApp,
+                    siteName: s.siteName,
+                    title: s.title,
+                    artist: s.artist,
+                    status: "Playing",
+                    playing: true,
+                    currentTime: s.currentTime,
+                    duration: s.duration,
+                    volume: s.volume,
+                    muted: s.muted,
+                    artworkUrl: s.artworkUrl,
+                    tabUrl: s.tabUrl,
+                    isActiveTab: s.isActiveTab,
+                    canSeek: s.canSeek,
+                    canControlVolume: s.canControlVolume,
+                    canNextPrev: s.canNextPrev
+                )
+            }
+        }
         return sessions
     }
 
-    private func querySafariTabs() -> [MediaSessionItem] {
+    private func querySafariTabs(browserHasActiveAudio: Bool, sysVol: Double, sysMute: Bool) -> [MediaSessionItem] {
         let script = """
         tell application "Safari"
             if (count of windows) is 0 then return ""
             set outStr to ""
             set wLimit to count of windows
-            if wLimit > 3 then set wLimit to 3
+            if wLimit > 4 then set wLimit to 4
             repeat with wi from 1 to wLimit
                 set w to window wi
-                set actIdx to index of current tab of w
-                set wId to id of w as string
-                set urlList to URL of tabs of w
-                set titleList to name of tabs of w
+                set actIdx to 0
+                try
+                    set actIdx to index of current tab of w
+                end try
+                set wId to ""
+                try
+                    set wId to id of w as string
+                end try
+                set urlList to {}
+                set titleList to {}
+                try
+                    set urlList to URL of tabs of w
+                    set titleList to name of tabs of w
+                end try
                 set n to count of urlList
-                if n > 20 then set n to 20
+                if n > 25 then set n to 25
                 repeat with ti from 1 to n
                     set isAct to "0"
                     if wi is 1 and ti is actIdx then set isAct to "1"
@@ -758,6 +1286,7 @@ final class MacMediaAndInputService {
             let urlStr = parts[4...].joined(separator: "|").trimmingCharacters(in: .whitespacesAndNewlines)
             guard let siteInfo = detectKnownMediaSite(urlString: urlStr, rawTitle: rawTitle) else { continue }
 
+            let isPlaying = isActive || (browserHasActiveAudio && sessions.isEmpty)
             sessions.append(MediaSessionItem(
                 sessionId: "browser:safari:\(winId):\(tabIdx)",
                 sourceType: "browserTab",
@@ -765,10 +1294,10 @@ final class MacMediaAndInputService {
                 siteName: siteInfo.siteName,
                 title: siteInfo.cleanTitle,
                 artist: "\(siteInfo.siteName) • Safari",
-                status: isActive ? "Active" : "Tab",
-                playing: isActive,
-                volume: Double(getSystemVolume().volume),
-                muted: getSystemMute(),
+                status: isPlaying ? "Playing" : "Tab",
+                playing: isPlaying,
+                volume: sysVol,
+                muted: sysMute,
                 artworkUrl: siteInfo.artworkUrl,
                 tabUrl: urlStr,
                 isActiveTab: isActive,
@@ -792,7 +1321,7 @@ final class MacMediaAndInputService {
             let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
             let videoId = comps?.queryItems?.first(where: { $0.name == "v" })?.value
                 ?? (cleanHost == "youtu.be" ? String(url.path.dropFirst()) : nil)
-            if path.hasPrefix("/watch") || path.hasPrefix("/shorts/") || cleanHost.hasPrefix("music.youtube") || (videoId?.isEmpty == false) {
+            if path.hasPrefix("/watch") || path.hasPrefix("/shorts/") || path.hasPrefix("/live/") || cleanHost.hasPrefix("music.youtube") || (videoId?.isEmpty == false) {
                 siteName = cleanHost.hasPrefix("music.") ? "YouTube Music" : "YouTube"
                 if let vid = videoId, !vid.isEmpty {
                     artworkUrl = "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg"
@@ -802,16 +1331,20 @@ final class MacMediaAndInputService {
             siteName = "Netflix"
         } else if cleanHost.contains("open.spotify.com") {
             siteName = "Spotify Web"
+        } else if cleanHost.contains("music.apple.com") {
+            siteName = "Apple Music Web"
         } else if cleanHost.contains("soundcloud.com") && path.count > 2 {
             siteName = "SoundCloud"
-        } else if cleanHost.contains("twitch.tv") && path.count > 2 {
-            siteName = "Twitch"
+        } else if (cleanHost.contains("twitch.tv") || cleanHost.contains("kick.com")) && path.count > 2 {
+            siteName = cleanHost.contains("kick.com") ? "Kick" : "Twitch"
         } else if cleanHost.contains("vimeo.com") && path.range(of: #"/\d+"#, options: .regularExpression) != nil {
             siteName = "Vimeo"
         } else if cleanHost.contains("primevideo.com") && (path.contains("detail") || path.contains("watch")) {
             siteName = "Prime Video"
-        } else if cleanHost.contains("hotstar.com") && path.contains("watch") {
-            siteName = "JioHotstar"
+        } else if cleanHost.contains("hotstar.com") || cleanHost.contains("jiocinema.com") || cleanHost.contains("sonyliv.com") || cleanHost.contains("zee5.com") {
+            siteName = cleanHost.contains("hotstar.com") ? "JioHotstar" : (cleanHost.contains("jiocinema.com") ? "JioCinema" : (cleanHost.contains("zee5.com") ? "ZEE5" : "SonyLIV"))
+        } else if cleanHost.contains("disneyplus.com") || cleanHost.contains("hulu.com") || cleanHost.contains("max.com") || cleanHost.contains("dailymotion.com") || cleanHost.contains("bilibili.com") || cleanHost.contains("udemy.com") || cleanHost.contains("coursera.org") || cleanHost.contains("bandcamp.com") || cleanHost.contains("mixcloud.com") {
+            siteName = cleanHost.split(separator: ".").first.map { String($0).capitalized } ?? "Web Media"
         }
 
         guard let siteName else { return nil }
@@ -871,49 +1404,55 @@ final class MacMediaAndInputService {
     }
 
     private func executeNativeOrFallbackAction(action: String, target: MediaSessionItem?, value: Double?, position: Double?) {
-        if let target, target.sourceType == "native" {
-            let app = target.browserOrApp == "Apple Music" ? "Music" : "Spotify"
-            let source: String?
-            switch action {
-            case "playpause":
-                source = "tell application \"\(app)\" to playpause"
-            case "play":
-                source = "tell application \"\(app)\" to play"
-            case "pause":
-                source = "tell application \"\(app)\" to pause"
-            case "next":
-                source = "tell application \"\(app)\" to next track"
-            case "prev":
-                source = "tell application \"\(app)\" to previous track"
-            case "seek_-10":
-                source = """
-                tell application "\(app)"
-                    set newPos to (player position) - 10
-                    if newPos < 0 then set newPos to 0
-                    set player position to newPos
-                end tell
-                """
-            case "seek_10":
-                source = """
-                tell application "\(app)"
-                    set player position to ((player position) + 10)
-                end tell
-                """
-            case "seek_to":
-                let pos = max(0, position ?? 0)
-                source = "tell application \"\(app)\" to set player position to \(pos)"
-            case "setvol", "set_media_volume":
-                let volInt = Int(round(min(max((value ?? 0.5) * 100.0, 0), 100)))
-                source = "tell application \"\(app)\" to set sound volume to \(volInt)"
-            case "toggle_mute":
-                let cur = target.muted
-                source = "tell application \"\(app)\" to set sound volume to \(cur ? 75 : 0)"
-            default:
-                source = nil
+        if let target, target.sourceType == "native",
+           ["native:applemusic", "native:spotify", "native:vlc", "native:iina", "native:quicktime"].contains(target.sessionId) {
+            let app: String
+            switch target.sessionId {
+            case "native:applemusic": app = "Music"
+            case "native:spotify": app = "Spotify"
+            case "native:vlc": app = "VLC"
+            case "native:iina": app = "IINA"
+            default: app = "QuickTime Player"
             }
-            if let source {
-                _ = runAppleScript(source)
-                return
+            if target.sessionId == "native:applemusic" || target.sessionId == "native:spotify" {
+                let source: String?
+                switch action {
+                case "playpause": source = "tell application \"\(app)\" to playpause"
+                case "play": source = "tell application \"\(app)\" to play"
+                case "pause": source = "tell application \"\(app)\" to pause"
+                case "next": source = "tell application \"\(app)\" to next track"
+                case "prev": source = "tell application \"\(app)\" to previous track"
+                case "seek_-10":
+                    source = "tell application \"\(app)\"\nset newPos to (player position) - 10\nif newPos < 0 then set newPos to 0\nset player position to newPos\nend tell"
+                case "seek_10":
+                    source = "tell application \"\(app)\" to set player position to ((player position) + 10)"
+                case "seek_to":
+                    source = "tell application \"\(app)\" to set player position to \(max(0, position ?? 0))"
+                case "setvol", "set_media_volume":
+                    let volInt = Int(round(min(max((value ?? 0.5) * 100.0, 0), 100)))
+                    source = "tell application \"\(app)\" to set sound volume to \(volInt)"
+                case "toggle_mute":
+                    source = "tell application \"\(app)\" to set sound volume to \(target.muted ? 75 : 0)"
+                default:
+                    source = nil
+                }
+                if let source {
+                    _ = runAppleScript(source)
+                    return
+                }
+            } else if target.sessionId == "native:vlc" {
+                let source: String? = switch action {
+                case "playpause", "play", "pause": "tell application \"VLC\" to play"
+                case "next": "tell application \"VLC\" to next"
+                case "prev": "tell application \"VLC\" to previous"
+                case "seek_-10": "tell application \"VLC\" to step backward"
+                case "seek_10": "tell application \"VLC\" to step forward"
+                default: nil
+                }
+                if let source {
+                    _ = runAppleScript(source)
+                    return
+                }
             }
         }
 
@@ -1059,7 +1598,7 @@ final class MacMediaAndInputService {
         mediaLock.lock()
         let deniedAt = appleEventDeniedCache[targetTag]
         mediaLock.unlock()
-        if let deniedAt, Date().timeIntervalSince(deniedAt) < 45 {
+        if let deniedAt, Date().timeIntervalSince(deniedAt) < 120 {
             return nil
         }
 
@@ -1087,10 +1626,30 @@ final class MacMediaAndInputService {
         return res.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    // MARK: - Permissions (Screen Recording & Accessibility)
+
+    func hasScreenRecordingPermission() -> Bool {
+        CGPreflightScreenCaptureAccess()
+    }
+
+    @discardableResult
+    func requestScreenRecordingPermission() -> Bool {
+        CGRequestScreenCaptureAccess()
+    }
+
+    func hasAccessibilityPermission(prompt: Bool = false) -> Bool {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt] as CFDictionary
+        return AXIsProcessTrustedWithOptions(options)
+    }
+
     // MARK: - Screen Frame Capture (ScreenCaptureKit)
 
     func captureScreenJPEG() async -> Data? {
-        if let cached = lastScreenJPEG, Date().timeIntervalSince(lastScreenCapture) < 0.25 {
+        mediaLock.lock()
+        let cached = lastScreenJPEG
+        let cachedAt = lastScreenCapture
+        mediaLock.unlock()
+        if let cached, Date().timeIntervalSince(cachedAt) < 0.05 {
             return cached
         }
 
@@ -1106,20 +1665,38 @@ final class MacMediaAndInputService {
             let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
             let rep = NSBitmapImageRep(cgImage: cgImage)
             if let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.55]) {
+                mediaLock.lock()
                 lastScreenJPEG = jpeg
                 lastScreenCapture = Date()
+                mediaLock.unlock()
                 return jpeg
             }
         } catch {
             // Screen Recording permission not granted or headless
         }
-        return lastScreenJPEG
+        mediaLock.lock()
+        let fallback = lastScreenJPEG
+        mediaLock.unlock()
+        return fallback
     }
 
-    func screenInfo() -> (width: Int, height: Int, cursorX: Int, cursorY: Int) {
-        let bounds = CGDisplayBounds(CGMainDisplayID())
+    func virtualDisplayBounds() -> CGRect {
+        var displayCount: UInt32 = 0
+        CGGetActiveDisplayList(0, nil, &displayCount)
+        guard displayCount > 0 else { return CGDisplayBounds(CGMainDisplayID()) }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
+        CGGetActiveDisplayList(displayCount, &displays, &displayCount)
+        var union = CGRect.null
+        for d in displays.prefix(Int(displayCount)) {
+            union = union.union(CGDisplayBounds(d))
+        }
+        return union.isNull ? CGDisplayBounds(CGMainDisplayID()) : union
+    }
+
+    func screenInfo() -> (originX: Int, originY: Int, width: Int, height: Int, cursorX: Int, cursorY: Int) {
+        let bounds = virtualDisplayBounds()
         let loc = CGEvent(source: nil)?.location ?? .zero
-        return (Int(bounds.width), Int(bounds.height), Int(loc.x), Int(loc.y))
+        return (Int(bounds.origin.x), Int(bounds.origin.y), Int(bounds.width), Int(bounds.height), Int(loc.x), Int(loc.y))
     }
 
     // MARK: - Remote Mouse & Keyboard Input (UDP & HTTP /api/input)
@@ -1130,7 +1707,7 @@ final class MacMediaAndInputService {
         let parts = trimmed.split(separator: " ", maxSplits: 2).map(String.init)
         guard let op = parts.first else { return }
 
-        let bounds = CGDisplayBounds(CGMainDisplayID())
+        let bounds = virtualDisplayBounds()
         let currentPos = CGEvent(source: nil)?.location ?? .zero
 
         switch op {
@@ -1138,8 +1715,8 @@ final class MacMediaAndInputService {
             let dx = Double(parts.count > 1 ? parts[1] : "0") ?? 0
             let dy = Double(parts.count > 2 ? parts[2] : "0") ?? 0
             let target = CGPoint(
-                x: min(max(currentPos.x + dx, 0), bounds.width - 1),
-                y: min(max(currentPos.y + dy, 0), bounds.height - 1)
+                x: min(max(currentPos.x + dx, bounds.minX), bounds.maxX - 1),
+                y: min(max(currentPos.y + dy, bounds.minY), bounds.maxY - 1)
             )
             postMouseEvent(type: .mouseMoved, point: target, button: .left)
 
@@ -1149,11 +1726,11 @@ final class MacMediaAndInputService {
             postMouseEvent(type: .mouseMoved, point: CGPoint(x: x, y: y), button: .left)
 
         case "setpos_norm":
-            let nx = Double(parts.count > 1 ? parts[1] : "0") ?? 0
-            let ny = Double(parts.count > 2 ? parts[2] : "0") ?? 0
+            let nx = min(max(Double(parts.count > 1 ? parts[1] : "0") ?? 0, 0), 65535)
+            let ny = min(max(Double(parts.count > 2 ? parts[2] : "0") ?? 0, 0), 65535)
             let target = CGPoint(
-                x: (nx / 65535.0) * bounds.width,
-                y: (ny / 65535.0) * bounds.height
+                x: bounds.origin.x + (nx / 65535.0) * bounds.width,
+                y: bounds.origin.y + (ny / 65535.0) * bounds.height
             )
             postMouseEvent(type: .mouseMoved, point: target, button: .left)
 
@@ -1206,17 +1783,44 @@ final class MacMediaAndInputService {
     private func injectKeySequence(_ sequence: String) {
         var seq = sequence
         var flags: CGEventFlags = []
-        if seq.contains("^") { flags.insert(.maskControl); seq = seq.replacingOccurrences(of: "^", with: "") }
-        if seq.contains("%") { flags.insert(.maskAlternate); seq = seq.replacingOccurrences(of: "%", with: "") }
-        if seq.contains("+") && seq != "{+}" { flags.insert(.maskShift); seq = seq.replacingOccurrences(of: "+", with: "") }
+
+        if seq == "^{ESC}" || seq == "{CMD}" || seq == "{SUPER}" {
+            // Command+Space opens Spotlight on macOS when the phone sends the Win/Cmd launcher shortcut
+            if let down = CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: true),
+               let up = CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: false) {
+                down.flags = .maskCommand
+                up.flags = .maskCommand
+                down.post(tap: .cghidEventTap)
+                up.post(tap: .cghidEventTap)
+            }
+            return
+        }
+
+        let unescapedSpecials: [String: String] = [
+            "{+}": "+", "{^}": "^", "{%}": "%", "{~}": "~",
+            "{(}": "(", "{)}": ")", "{{}": "{", "{}}": "}"
+        ]
+        if let literal = unescapedSpecials[seq] {
+            seq = literal
+        } else {
+            if seq.hasPrefix("@") { flags.insert(.maskCommand); seq.removeFirst() }
+            while let first = seq.first, ["^", "%", "+", "@"].contains(first) {
+                if first == "^" { flags.insert(.maskControl) }
+                else if first == "%" { flags.insert(.maskAlternate) }
+                else if first == "+" { flags.insert(.maskShift) }
+                else if first == "@" { flags.insert(.maskCommand) }
+                seq.removeFirst()
+            }
+        }
 
         let specialKeyCodes: [String: CGKeyCode] = [
-            "{ESC}": 53, "{BACKSPACE}": 51, "{TAB}": 48, "{ENTER}": 36,
+            "{ESC}": 53, "{BACKSPACE}": 51, "{BS}": 51, "{TAB}": 48, "{ENTER}": 36,
             "{SPACE}": 49, "SPACE": 49, "{LEFT}": 123, "{RIGHT}": 124,
-            "{DOWN}": 125, "{UP}": 126
+            "{DOWN}": 125, "{UP}": 126, "{DEL}": 117, "{DELETE}": 117,
+            "{HOME}": 115, "{END}": 119, "{PGUP}": 116, "{PGDN}": 121
         ]
 
-        if let code = specialKeyCodes[seq] {
+        if let code = specialKeyCodes[seq.uppercased()] {
             let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)
             let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
             down?.flags = flags
@@ -1227,16 +1831,39 @@ final class MacMediaAndInputService {
         }
 
         let clean = seq.replacingOccurrences(of: "{", with: "").replacingOccurrences(of: "}", with: "")
-        guard let scalar = clean.utf16.first else { return }
-        if let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
-           let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) {
-            var c = scalar
-            down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &c)
-            up.keyboardSetUnicodeString(stringLength: 1, unicodeString: &c)
-            down.flags = flags
-            up.flags = flags
-            down.post(tap: .cghidEventTap)
-            up.post(tap: .cghidEventTap)
+        let utf16Units = Array(clean.utf16)
+        guard !utf16Units.isEmpty else { return }
+
+        let letterKeyCodes: [Character: CGKeyCode] = [
+            "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
+            "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19,
+            "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28,
+            "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "l": 37, "j": 38,
+            "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47,
+            "`": 50
+        ]
+
+        if !flags.isEmpty, clean.count == 1, let ch = clean.lowercased().first, let code = letterKeyCodes[ch] {
+            let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)
+            let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
+            down?.flags = flags
+            up?.flags = flags
+            down?.post(tap: .cghidEventTap)
+            up?.post(tap: .cghidEventTap)
+            return
+        }
+
+        for unit in utf16Units {
+            if let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
+               let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) {
+                var c = unit
+                down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &c)
+                up.keyboardSetUnicodeString(stringLength: 1, unicodeString: &c)
+                down.flags = flags
+                up.flags = flags
+                down.post(tap: .cghidEventTap)
+                up.post(tap: .cghidEventTap)
+            }
         }
     }
 }
