@@ -10,10 +10,10 @@ const devices = [
 ] as const;
 
 const phases = [
-  { number: '01', title: 'Connect everything', status: 'Introducing now', copy: 'Find your Windows, macOS, Android, and iOS devices on the same network. Pair once, then move copied text, photos, PDFs, and files between them in a moment.' },
-  { number: '02', title: 'Stay in flow', status: 'Next', copy: 'The desktop notch brings nearby devices, incoming transfers, quick sends, and music controls into reach without pulling you away from your work.' },
-  { number: '03', title: 'Feel every moment', status: 'Then', copy: 'See phone calls and notifications come alive in the notch. Spot who is calling, respond to call controls, and act on alerts while your phone stays beside you.' },
-  { number: '04', title: 'Go beyond the screen', status: 'Later', copy: 'Bring a trusted phone screen to your desktop, show your computer on a phone, and take remote control when a task needs more than a glance.' },
+  { number: '01', title: 'Pair nearby devices', status: 'Phase 1', copy: 'Find Windows and Android devices on the same Wi-Fi, confirm a six-digit code, and keep trusted devices ready for direct sharing.' },
+  { number: '02', title: 'Move text instantly', status: 'Phase 1', copy: 'Send clipboard text and links between your paired devices without accounts, cloud storage, or extra setup.' },
+  { number: '03', title: 'Share what you see', status: 'Phase 1', copy: 'Send Windows screenshots and images in either direction with clear progress, completion, and failure feedback.' },
+  { number: '04', title: 'More is coming', status: 'Phase 2+', copy: 'Desktop Notch, remote control, media sync, macOS, and iOS are planned for later NearBind releases.' },
 ] as const;
 
 export function SignalCanvas() {

@@ -62,7 +62,7 @@ object PairingManager {
     @Synchronized fun configure(ctx: Context, id: String, name: String, port: Int) {
         context = ctx.applicationContext; deviceId = id; deviceName = name; devicePort = port
         try {
-            val stored = context.getSharedPreferences("clipshare_pairing", Context.MODE_PRIVATE).getString("state", null)
+            val stored = context.getSharedPreferences("nearbind_phase1_pairing_v2", Context.MODE_PRIVATE).getString("state", null)
             if (stored != null) {
                 val json = JSONObject(stored)
                 role = json.optString("role", "unpaired")
@@ -78,6 +78,8 @@ object PairingManager {
                 }
             }
         } catch (error: Exception) { android.util.Log.e("ClipShare_Pairing", "Unable to read pairing state", error) }
+        role = "admin"
+        adminId = null
         publish()
     }
     @Synchronized private fun publish() {
@@ -95,11 +97,12 @@ object PairingManager {
         peers.values.forEach { array.put(JSONObject().put("id", it.id).put("name", it.name)
             .put("host", it.host).put("port", it.port).put("key", encode(it.key))) }
         json.put("peers", array)
-        check(context.getSharedPreferences("clipshare_pairing", Context.MODE_PRIVATE).edit()
+        check(context.getSharedPreferences("nearbind_phase1_pairing_v2", Context.MODE_PRIVATE).edit()
             .putString("state", json.toString()).commit()) { "Unable to persist pairing state" }
         publish()
     }
     @Synchronized fun becomeAdmin() {
+        if (role == "admin") return
         check(role == "unpaired") { "Leave the current group first" }
         NotificationSyncOutbox.clear(context)
         role = "admin"; persist()
@@ -127,7 +130,7 @@ object PairingManager {
         return if (clean.contains(":")) "[$clean]" else clean
     }
 
-    @Synchronized fun isTrusted(id: String) = peers.containsKey(id) && (role == "admin" || id == adminId)
+    @Synchronized fun isTrusted(id: String) = peers.containsKey(id)
     @Synchronized fun trustedPeers(candidates: List<DevicePeer>) = candidates.filter { isTrusted(it.id) }
     @Synchronized fun peerFor(id: String): PairingPeer? = peers[id]
     @Synchronized fun peerForHost(host: String): PairingPeer? {
@@ -210,8 +213,8 @@ object PairingManager {
         } catch (error: Exception) { synchronized(this) { outgoing.remove(entry.requestId); publish() }; throw error }
     }
     @Synchronized fun receiveRequest(json: JSONObject, host: String) {
-        check(role == "unpaired" && (incoming == null || incoming!!.expires < System.currentTimeMillis())) {
-            "This device already has a group or invitation"
+        check(incoming == null || incoming!!.expires < System.currentTimeMillis()) {
+            "Another pairing request is pending"
         }
         val requestId = json.getString("requestId"); UUID.fromString(requestId)
         val port = json.getInt("adminPort"); require(port in 1..65535)
@@ -254,14 +257,14 @@ object PairingManager {
         }
     }
     @Synchronized fun finalize(requestId: String, headers: Map<String, String>) {
-        if (role == "member" && lastFinalizedRequestId == requestId &&
+        if (lastFinalizedRequestId == requestId &&
             verify(headers, "POST", "/api/pair/finalize")) return
         val item = incoming ?: error("No pending pairing")
         val candidate = provisional ?: error("Waiting for acceptance")
         check(item.requestId == requestId && item.expires > System.currentTimeMillis() &&
               verify(headers, "POST", "/api/pair/finalize", candidate)) { "Invalid pairing proof" }
         NotificationSyncOutbox.clear(context)
-        role = "member"; adminId = candidate.id; peers[candidate.id] = candidate
+        role = "admin"; adminId = null; peers[candidate.id] = candidate
         lastFinalizedRequestId = requestId
         incoming = null; provisional = null; persist()
     }

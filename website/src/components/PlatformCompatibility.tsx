@@ -67,11 +67,11 @@ export const PlatformCompatibility: React.FC<Props> = ({ onDownloadNotify }) => 
             Platform Matrix
           </p>
           <h2 className="mt-3 text-3xl font-bold tracking-tight text-ink sm:text-4xl">
-            One ecosystem. All your devices.
+            Phase 1, ready on Windows and Android.
           </h2>
           <p className="mt-4 text-base text-mutedInk">
-            Verified feature support and centralized package readiness across all four NearBind
-            applications.
+            Verified feature support for the Windows and Android release; macOS and iOS remain on
+            their existing coming-soon track.
           </p>
         </div>
 
@@ -143,7 +143,7 @@ export const PlatformCompatibility: React.FC<Props> = ({ onDownloadNotify }) => 
                 Verified Feature Compatibility Matrix
               </h3>
               <p className="text-xs text-mutedInk">
-                Confirmed across desktop and mobile apps on macOS, Windows, Android, and iOS.
+                Phase 1 verification for the Windows and Android apps.
               </p>
             </div>
             <span className="text-[11px] font-mono text-electric dark:text-cyanAccent font-semibold">

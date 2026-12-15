@@ -452,7 +452,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                             Log.w(TAG, "Incoming clipboard event queue is full; source=$effectiveSenderName bytes=$utf8Bytes")
                         }
                         call.respond(ClipboardResponse("received", utf8Bytes))
-                        val others = if (!groupRelay && targetId.isEmpty() && PairingManager.state.value.role == "admin") PairingManager.trustedPeers(
+                        val others = if (false && !groupRelay && targetId.isEmpty() && PairingManager.state.value.role == "admin") PairingManager.trustedPeers(
                             ClipSyncService.instance?.discoveryManager?.peersList?.value ?: emptyList()
                         ).filter { it.id != payload.senderId } else emptyList()
                         others.forEach { peer -> sendTextToPeer(payload.text, peer, deviceId, effectiveSenderName, {}, groupRelay = true) }
@@ -531,7 +531,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                                     statusMessage = if (displaySender.isNotEmpty()) "From $displaySender" else "Saved in Downloads"
                                 )
                                 _incomingFiles.tryEmit(savedFileName)
-                                if (!isRelay && targetId.isEmpty() && PairingManager.state.value.role == "admin" && sourceId.isNotBlank()) {
+                                if (false && !isRelay && targetId.isEmpty() && PairingManager.state.value.role == "admin" && sourceId.isNotBlank()) {
                                     relayGroupFile(savedDestFile!!, savedFileName, displaySender, sourceId, deviceId, null, transferId.orEmpty(), false)
                                 }
                                 val ext = savedFileName.substringAfterLast('.', "").lowercase()
@@ -611,7 +611,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                                 else call.respond(HttpStatusCode.BadGateway, ApiStatusResponse(status = "failed"))
                                 return@post
                             }
-                            if (!isRelay && targetId.isEmpty() && PairingManager.state.value.role == "admin" && sourceId.isNotBlank()) {
+                            if (false && !isRelay && targetId.isEmpty() && PairingManager.state.value.role == "admin" && sourceId.isNotBlank()) {
                                 relayGroupFile(tempFile!!, fileName, senderName, sourceId, deviceId, null, transferId, true)
                             }
                             if (transferId.isNotBlank()) transferStates[transferId] = "COMPLETED:$fileName"

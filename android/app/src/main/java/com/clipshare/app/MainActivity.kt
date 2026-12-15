@@ -93,7 +93,7 @@ enum class GroupConnectionState(val color: Color, val signalLevel: Float) {
 }
 
 @Composable
-private fun ConnectionSignalPill(state: GroupConnectionState, onlineCount: Int) {
+private fun ConnectionSignalPill(state: GroupConnectionState, onlineCount: Int, hasTrustedDevices: Boolean) {
     val amplitudeDp by animateFloatAsState(
         targetValue = 4.8f * state.signalLevel,
         animationSpec = tween(420),
@@ -120,7 +120,7 @@ private fun ConnectionSignalPill(state: GroupConnectionState, onlineCount: Int) 
             text = when (state) {
                 GroupConnectionState.CONNECTED -> "$onlineCount online"
                 GroupConnectionState.RECONNECTING -> "Reconnecting"
-                GroupConnectionState.DISCONNECTED -> "Offline"
+                GroupConnectionState.DISCONNECTED -> if (hasTrustedDevices) "Offline" else "Ready to pair"
             },
             fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
@@ -221,7 +221,7 @@ class MainActivity : ComponentActivity() {
         else registerReceiver(quitReceiver, quitFilter)
 
         // Poll media state from selected/available desktop (direct or Admin-relayed) every 2.5s
-        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        if (false) lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             while (true) {
                 try {
                     val endpoint = resolvedDesktopEndpoint(selectedMediaDesktopId)
@@ -769,6 +769,7 @@ fun ModernClipScreen(
 ) {
     var textInput by remember { mutableStateOf(initialText) }
     var showIpDialog by remember { mutableStateOf(false) }
+    var showSendTargetPicker by remember { mutableStateOf(false) }
     var manualIpText by remember { mutableStateOf("") }
     var selectedPeerForFile by remember { mutableStateOf<DevicePeer?>(null) }
     var selectedMemberForFile by remember { mutableStateOf<GroupDeviceInfo?>(null) }
@@ -822,6 +823,26 @@ fun ModernClipScreen(
         val directCount = peers.distinctBy { it.id }.count { it.id in trustedDirectIds }
         val siblingOnline = if (pairing.role == "member") groupMembers.count { it.id != selfDeviceId && it.online } else 0
         maxOf(directCount, siblingOnline)
+    }
+    val availableSendTargets = peers.distinctBy { it.id }.filter { it.id in trustedDirectIds }
+
+    if (showSendTargetPicker) {
+        AlertDialog(
+            onDismissRequest = { showSendTargetPicker = false },
+            containerColor = Color(0xFF0E0E14),
+            title = { Text("Send to device", color = Color.White) },
+            text = {
+                Column {
+                    availableSendTargets.forEach { peer ->
+                        TextButton(onClick = {
+                            showSendTargetPicker = false
+                            onSendToPeer(peer, textInput)
+                        }) { Text(peer.name, color = Color(0xFFF5F5F7)) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSendTargetPicker = false }) { Text("Cancel") } }
+        )
     }
 
     if (showIpDialog) {
@@ -878,12 +899,13 @@ fun ModernClipScreen(
                 ) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(connectionState.color))
                     Spacer(Modifier.width(10.dp))
-                    Text("NearBind", fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                    Text("Nearbind", fontWeight = FontWeight.Bold, fontSize = 15.sp,
                         color = Color.White, letterSpacing = (-0.3).sp)
                     Spacer(Modifier.width(8.dp))
                     ConnectionSignalPill(
                         state = connectionState,
-                        onlineCount = totalOnlineCount
+                        onlineCount = totalOnlineCount,
+                        hasTrustedDevices = pairing.peers.isNotEmpty()
                     )
                     Spacer(Modifier.weight(1f))
                 }
@@ -899,7 +921,7 @@ fun ModernClipScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             // Live Active Call Banner (Matches iOS Dynamic Island Call Banner)
-            AnimatedVisibility(visible = activeCall != null) {
+            AnimatedVisibility(visible = false) {
                 activeCall?.let { call ->
                     val phaseLabel = when (call.callPhase) {
                         "incoming" -> "Incoming ${call.appName} call"
@@ -971,7 +993,7 @@ fun ModernClipScreen(
             }
 
             // Live Media Island Card (ONLY when audio/video is actively playing or paused)
-            AnimatedVisibility(visible = media.hasMedia && media.title.isNotEmpty() && (media.playing || media.status == "Playing" || media.status == "Paused")) {
+            AnimatedVisibility(visible = false) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1039,7 +1061,7 @@ fun ModernClipScreen(
                 }
             }
 
-            // Dynamic Island Input Card
+            // Keep text ready on the starting screen; sending requires a paired device.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1052,7 +1074,7 @@ fun ModernClipScreen(
                     OutlinedTextField(
                         value = textInput,
                         onValueChange = { textInput = it },
-                        placeholder = { Text("Share text, links, or prompts instantly...", color = Color(0xFF636366), fontSize = 14.sp) },
+                        placeholder = { Text("Type text, then choose a device below", color = Color(0xFF636366), fontSize = 14.sp) },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = Color.Transparent,
                             unfocusedBorderColor = Color.Transparent,
@@ -1061,7 +1083,7 @@ fun ModernClipScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(100.dp)
+                            .height(72.dp)
                     )
 
                     Row(
@@ -1086,33 +1108,20 @@ fun ModernClipScreen(
                             Text("Paste", fontSize = 12.sp)
                         }
 
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        Button(
-                            onClick = { onBroadcast(textInput) },
-                            enabled = textInput.isNotBlank(),
-                            shape = RoundedCornerShape(999.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF)),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Send to All", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            HomeSectionHeader(
+            if (false) HomeSectionHeader(
                 title = "Screens & input",
                 subtitle = if (effectiveDesktop == null) "Connect a computer to mirror or control it" else "${effectiveDesktop.name} · mirroring and trackpad",
                 icon = Icons.Default.Computer,
                 expanded = showScreenControls,
                 onClick = { showScreenControls = !showScreenControls }
             )
-            AnimatedVisibility(visible = showScreenControls) {
+            AnimatedVisibility(visible = false) {
                 Column {
                     Spacer(Modifier.height(8.dp))
 
@@ -1178,14 +1187,14 @@ fun ModernClipScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            HomeSectionHeader(
+            if (false) HomeSectionHeader(
                 title = "Notch & notifications",
                 subtitle = if (notificationSyncEnabled && notificationAccessGranted) "Notch and notification sync controls" else "Customize alerts and the top capsule",
                 icon = Icons.Default.Notifications,
                 expanded = showPreferences,
                 onClick = { showPreferences = !showPreferences }
             )
-            AnimatedVisibility(visible = showPreferences) {
+            AnimatedVisibility(visible = false) {
                 Column {
                     Spacer(Modifier.height(8.dp))
                     Column(
@@ -1217,56 +1226,25 @@ fun ModernClipScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            HomeSectionHeader(
-                title = "Private group",
-                subtitle = when (pairing.role) {
-                    "admin" -> "This device is the admin"
-                    "member" -> "Connected to admin"
-                    else -> "Set up a private group"
-                },
-                icon = Icons.Default.Devices,
-                expanded = showGroupControls,
-                onClick = { showGroupControls = !showGroupControls }
-            )
-            AnimatedVisibility(visible = showGroupControls || pairing.incoming != null || pairing.outgoing.isNotEmpty()) {
-                Column {
-                    Spacer(Modifier.height(8.dp))
-
-            Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                .background(Color(0xFF14141C)).padding(12.dp)) {
-                Text(when (pairing.role) {
-                    "admin" -> "Admin device · private sync"
-                    "member" -> "Connected to admin · private sync"
-                    else -> "Private sync is off"
-                }, color = Color.White, fontWeight = FontWeight.SemiBold)
-                if (pairing.role == "unpaired") {
-                    TextButton(onClick = onBecomeAdmin) { Text("Make this device admin") }
+            AnimatedVisibility(visible = pairing.incoming != null || pairing.outgoing.isNotEmpty()) {
+                Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xFF14141C)).padding(12.dp)) {
                     pairing.incoming?.let { invite ->
-                        Text(if (invite.code == null) "${invite.name} wants to connect. Trust this device?"
-                            else "Compare code ${invite.code} on both devices. Waiting for admin confirmation.",
-                            color = Color.White)
+                        Text(if (invite.code == null) "${invite.name} wants to pair. Trust this device?"
+                            else "Pairing code ${invite.code} · compare it on both devices", color = Color.White)
                         if (invite.code == null) Row {
-                            TextButton(onClick = onAcceptInvite) { Text("Trust") }
+                            TextButton(onClick = onAcceptInvite) { Text("Accept pairing") }
                             TextButton(onClick = onDeclineInvite) { Text("Decline") }
                         }
                     }
-                } else if (pairing.role == "member") {
-                    TextButton(onClick = { pairing.adminId?.let(onRevoke) }) { Text("Leave group") }
-                } else {
-                    TextButton(onClick = onRelinquishAdmin) { Text("Remove admin role") }
                     pairing.outgoing.forEach { pending ->
                         Text("${pending.name}: ${pending.code ?: "waiting for approval"}", color = Color.White)
                         if (pending.code != null) TextButton(onClick = { onConfirmInvite(pending.requestId) }) {
-                            Text("Codes match · connect")
+                            Text("Confirm pairing")
                         }
                     }
                 }
             }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
             // Nearby devices header
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1277,7 +1255,7 @@ fun ModernClipScreen(
                     Icon(Icons.Default.Devices, contentDescription = null, tint = Color(0xFF0A84FF), modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        "Connected Devices",
+                        "Nearby devices",
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp,
                         color = Color(0xFFF5F5F7)
@@ -1322,7 +1300,7 @@ fun ModernClipScreen(
                                 onSendFile = {
                                     selectedMemberForFile = null
                                     selectedPeerForFile = peer
-                                    filePicker.launch("*/*")
+                                    filePicker.launch("image/*")
                                 },
                                 onPing = { onPingPeer(peer) },
                                 onViewDesktop = { onOpenMirror(peer.id) },
@@ -1332,84 +1310,7 @@ fun ModernClipScreen(
                     }
                 }
 
-                if (siblingMembers.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        "Group Members (via Admin)",
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        color = Color(0xFF86868B)
-                    )
-                    siblingMembers.forEach { member ->
-                        val isDesk = member.os.contains("win", true) || member.os.contains("mac", true) ||
-                            member.os.contains("darwin", true) || member.os.contains("linux", true)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Color(0xE60E0E14))
-                                .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(18.dp))
-                                .padding(14.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier.size(38.dp).clip(CircleShape).background(Color(0x1A30D158)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (isDesk) Icons.Default.Computer else Icons.Default.PhoneAndroid,
-                                        contentDescription = null,
-                                        tint = Color(0xFF30D158),
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(member.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color.White, maxLines = 1)
-                                    Text(
-                                        "${member.os.uppercase()} · ${if (member.online) "Online via Admin" else "Offline"}",
-                                        fontSize = 11.5.sp,
-                                        color = if (member.online) Color(0xFF30D158) else Color(0xFF86868B)
-                                    )
-                                }
-                            }
-                            if (member.online) {
-                                Spacer(Modifier.height(10.dp))
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = { onSendToGroupMember(member, textInput) },
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(999.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF)),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                                    ) { Text("Send", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
-                                    if (isDesk) {
-                                        Button(
-                                            onClick = { onSharePhoneScreenToMember(member) },
-                                            modifier = Modifier.weight(1f),
-                                            shape = RoundedCornerShape(999.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF252A38)),
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                                        ) { Text("Share screen", fontSize = 12.sp, maxLines = 1) }
-                                    }
-                                }
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                    if (isDesk) {
-                                        TextButton(onClick = { onOpenMirror(member.id) }) { Text("View", fontSize = 12.sp) }
-                                    }
-                                    TextButton(onClick = {
-                                        selectedPeerForFile = null
-                                        selectedMemberForFile = member
-                                        filePicker.launch("*/*")
-                                    }) { Text("Send file", fontSize = 12.sp) }
-                                    TextButton(onClick = { onPingGroupMember(member) }) { Text("Ping", fontSize = 12.sp) }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (mirroredNotifications.isNotEmpty()) {
+                if (false && mirroredNotifications.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1571,11 +1472,11 @@ fun DeviceTile(
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF)),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
             ) {
-                Text(if (trusted) "Send" else if (canInvite) "Invite" else "Unpaired", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (trusted) "Send" else if (canInvite) "Pair device" else "Pair device", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
             val peerOsLower = peer.os.lowercase()
             val peerIsDesktop = peerOsLower.contains("win") || peerOsLower.contains("mac") || peerOsLower.contains("darwin") || peerOsLower.contains("linux")
-            if (trusted && peerIsDesktop) Button(
+            if (false && trusted && peerIsDesktop) Button(
                 onClick = onSharePhoneScreen, modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(999.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF252A38)),
@@ -1585,8 +1486,8 @@ fun DeviceTile(
         if (trusted) Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             val peerOsLower = peer.os.lowercase()
             val peerIsDesktop = peerOsLower.contains("win") || peerOsLower.contains("mac") || peerOsLower.contains("darwin") || peerOsLower.contains("linux")
-            if (peerIsDesktop) TextButton(onClick = onViewDesktop) { Text("View", fontSize = 12.sp) }
-            TextButton(onClick = onSendFile) { Text("Send file", fontSize = 12.sp) }
+            if (false && peerIsDesktop) TextButton(onClick = onViewDesktop) { Text("View", fontSize = 12.sp) }
+            TextButton(onClick = onSendFile) { Text("Send image", fontSize = 12.sp) }
             TextButton(onClick = onPing) { Text("Ping", fontSize = 12.sp) }
             TextButton(onClick = onRevoke) { Text("Remove", fontSize = 12.sp) }
         }

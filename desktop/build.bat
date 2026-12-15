@@ -29,7 +29,7 @@ if not defined MAKENSIS (
 )
 
 echo Building NSIS installer...
-"%MAKENSIS%" installer\clipshare.nsi
+"%MAKENSIS%" installer\nearbind-phase1.nsi
 if errorlevel 1 exit /b 1
-echo Build complete: NearBind.exe and NearBind-Setup-1.0.0.exe
+echo Build complete: NearBind.exe and Nearbind-Setup-1.0.0.exe
 exit /b 0

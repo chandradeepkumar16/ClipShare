@@ -226,7 +226,7 @@ class ClipSyncService : Service() {
                     val notification = NotificationCompat.Builder(this@ClipSyncService, "clipshare_pairing")
                         .setSmallIcon(android.R.drawable.stat_sys_warning)
                         .setContentTitle("NearBind trust request")
-                        .setContentText("${invite.name} wants to join your private sync group")
+                        .setContentText("${invite.name} wants to pair with this device")
                         .setContentIntent(open).setAutoCancel(true)
                         .setPriority(NotificationCompat.PRIORITY_HIGH).build()
                     getSystemService(NotificationManager::class.java)?.notify(103, notification)
@@ -795,7 +795,7 @@ class ClipSyncService : Service() {
         badge: String = idleNotchBadge,
         actionKind: String = activeActionKind
     ): Notification {
-        val notchEnabled = !::trustStore.isInitialized || trustStore.isDynamicNotchEnabled()
+        val notchEnabled = false // Phase 1 uses a standard background status notification.
         val openIntent = PendingIntent.getActivity(this, 1,
             Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP

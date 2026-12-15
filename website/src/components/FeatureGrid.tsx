@@ -38,12 +38,12 @@ export const FeatureGrid: React.FC = () => {
             Start with the connection that matters.
           </h2>
           <p className="mt-4 text-base text-mutedInk leading-relaxed">
-            One seamless first chapter across Windows, macOS, Android, and iOS. Every connection starts a new way to move.
+            A focused first release for private sharing between Windows and Android. Every connection starts with a trusted pair.
           </p>
         </div>
 
         <div className="mt-14 grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-5">
-          {CORE_FEATURES.filter(feat => ['universal-clipboard', 'instant-files', 'nearby-discovery', 'cross-platform', 'privacy-first'].includes(feat.id)).map((feat, index) => (
+          {CORE_FEATURES.filter(feat => ['universal-clipboard', 'instant-files', 'nearby-discovery', 'trusted-pairing', 'cross-platform', 'transfer-feedback', 'privacy-first'].includes(feat.id)).map((feat, index) => (
             <motion.article
               key={feat.id}
               initial={{ opacity: 0, y: 18 }}

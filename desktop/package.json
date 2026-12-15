@@ -1,5 +1,5 @@
 {
-  "name": "nearbind-desktop",
+  "name": "nearbind-phase1-desktop",
   "version": "1.0.0",
   "description": "NearBind desktop companion for local Wi-Fi clipboard and file sharing",
   "main": "server.js",
@@ -9,21 +9,18 @@
     "assets": [
       "public/**/*",
       "icon.ico",
-      "browser-extension/**/*",
       "node_modules/clipboardy/fallbacks/**/*",
       "node_modules/screenshot-desktop/lib/win32/*.bat",
       "node_modules/screenshot-desktop/lib/win32/*.manifest",
       "toast.ps1",
       "native-notification.ps1",
       "clipboard_monitor.ps1",
-      "notch.ps1",
-      "media_control.ps1",
       "uninstall.ps1"
     ]
   },
   "scripts": {
     "start": "node server.js",
-    "build:exe": "node sync-browser-extension.js && pkg server.js --targets node18-win-x64 --output NearBind.exe && node finalize-pkg-exe.js NearBind.exe && node set-gui-subsystem.js NearBind.exe",
+    "build:exe": "pkg server.js --targets node18-win-x64 --output NearBind.exe && node finalize-pkg-exe.js NearBind.exe && node set-gui-subsystem.js NearBind.exe",
     "build:installer": "build.bat"
   },
   "dependencies": {

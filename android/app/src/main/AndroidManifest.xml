@@ -13,23 +13,17 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
-    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="NearBind"
+        android:label="Nearbind"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
@@ -51,12 +45,13 @@
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="*/*" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="*/*" />
+                <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
 
@@ -73,40 +68,12 @@
             android:launchMode="singleInstance"
             android:exported="false" />
 
-        <activity
-            android:name=".TouchpadActivity"
-            android:theme="@android:style/Theme.Material.Light.NoActionBar"
-            android:screenOrientation="landscape"
-            android:exported="false" />
-
-        <activity
-            android:name=".ScreenMirrorActivity"
-            android:theme="@android:style/Theme.Material.Light.NoActionBar"
-            android:screenOrientation="landscape"
-            android:exported="false" />
-
-        <activity android:name=".PhoneShareActivity" android:exported="false" />
-        <service android:name=".PhoneShareService"
-            android:foregroundServiceType="mediaProjection" android:exported="false" />
 
         <service
             android:name=".ClipSyncService"
             android:foregroundServiceType="connectedDevice"
             android:exported="false" />
 
-        <service
-            android:name=".ClipShareNotificationListener"
-            android:label="NearBind notification sync"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
-        <activity android:name=".NotificationSyncSettingsActivity"
-            android:exported="false"
-            android:label="Notification sync"
-            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
 
         <!-- Play Store Compliant Quick Settings Tile for 1-tap clipboard broadcast -->
         <service

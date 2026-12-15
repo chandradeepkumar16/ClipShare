@@ -59,6 +59,9 @@ class PairingManager {
         if (peer.id && /^[A-Za-z0-9+/]{43}=$/.test(peer.key || '')) this.peers.set(peer.id, peer);
       }
     } catch (error) { if (error.code !== 'ENOENT') console.warn(`[pairing] store load failed: ${error.message}`); }
+    // Phase 1 trusts peers independently; migrate saved group membership.
+    this.role = 'admin';
+    this.adminId = null;
   }
 
   save() {
@@ -69,6 +72,7 @@ class PairingManager {
   }
 
   becomeAdmin() {
+    if (this.role === 'admin') return;
     if (this.role !== 'unpaired') throw new Error('Leave the existing group before becoming admin');
     this.role = 'admin';
     this.save();
@@ -97,7 +101,7 @@ class PairingManager {
   }
 
   isTrusted(id) {
-    return this.peers.has(id) && (this.role === 'admin' || id === this.adminId);
+    return this.peers.has(id);
   }
 
   snapshot() {
@@ -130,7 +134,7 @@ class PairingManager {
   }
 
   receiveRequest(body, remoteAddress) {
-    if (this.role !== 'unpaired') throw new Error('This device already belongs to a group');
+    if (this.role !== 'admin') throw new Error('Pairing is unavailable');
     if (this.incoming && this.incoming.expires > Date.now()) throw new Error('Another invitation is pending');
     const { requestId, adminId, adminName, adminPort, publicKey } = body || {};
     if (!/^[0-9a-f-]{36}$/i.test(String(requestId)) || !adminId || !adminName || !publicKey ||
@@ -187,12 +191,12 @@ class PairingManager {
 
   finalize(requestId, headers) {
     const entry = this.provisional;
-    if (!entry && this.role === 'member' && this.lastFinalizedRequestId === requestId &&
+    if (!entry && this.lastFinalizedRequestId === requestId &&
       this.verify(headers, 'POST', '/api/pair/finalize')) return;
     if (!entry || entry.requestId !== requestId || !this.incoming || this.incoming.expires < Date.now()) throw new Error('No pending pairing');
     if (!this.verify(headers, 'POST', '/api/pair/finalize', entry)) throw new Error('Invalid pairing proof');
-    this.role = 'member';
-    this.adminId = entry.id;
+    this.role = 'admin';
+    this.adminId = null;
     this.lastFinalizedRequestId = requestId;
     this.peers.set(entry.id, { id: entry.id, name: entry.name, host: entry.host, port: entry.port, key: entry.key });
     this.incoming = null;

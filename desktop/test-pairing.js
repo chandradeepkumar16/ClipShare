@@ -29,7 +29,7 @@ test('two devices require approval and matching proof before sync', async () => 
   const adminId = crypto.randomUUID(), memberId = crypto.randomUUID();
   const admin = new PairingManager(path.join(temp, 'admin.json'), adminId, 'Admin', 0);
   const member = new PairingManager(path.join(temp, 'member.json'), memberId, 'Member', 0);
-  let adminServer, memberServer;
+  let adminServer, memberServer, thirdServer;
   try {
     adminServer = await listen((req, body) => {
       if (req.url === '/api/pair/accept') { admin.receiveAccept(body, req.socket.remoteAddress); return { status: 'waiting_for_confirmation' }; }
@@ -44,6 +44,15 @@ test('two devices require approval and matching proof before sync', async () => 
     });
     admin.port = adminServer.address().port;
     member.port = memberServer.address().port;
+    const thirdId = crypto.randomUUID();
+    const third = new PairingManager(path.join(temp, 'third.json'), thirdId, 'Third', 0);
+    thirdServer = await listen((req, body) => {
+      if (req.url === '/api/pair/request') { third.receiveRequest(body, req.socket.remoteAddress); return { status: 'pending' }; }
+      if (req.url === '/api/pair/finalize') { third.finalize(body.requestId, req.headers); return { status: 'paired' }; }
+      if (req.url === '/api/pair/revoke') { third.receiveRevoke(req.headers['x-clipshare-id']); return { status: 'removed' }; }
+      throw Error('Unknown route');
+    });
+    third.port = thirdServer.address().port;
     admin.becomeAdmin();
     assert.equal(member.isTrusted(adminId), false);
     const requestId = await admin.invite({ id: memberId, name: 'Member', address: '127.0.0.1', port: member.port });
@@ -62,6 +71,12 @@ test('two devices require approval and matching proof before sync', async () => 
     const normalized = Object.fromEntries(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]));
     assert.equal(member.verify(normalized, 'POST', '/api/clipboard'), true);
     assert.equal(member.verify(normalized, 'POST', '/api/clipboard'), false, 'replay must fail');
+    const thirdRequest = await admin.invite({ id: thirdId, name: 'Third', address: '127.0.0.1', port: third.port });
+    assert.equal(await third.accept(), admin.snapshot().outgoing.find(item => item.requestId === thirdRequest).code);
+    await admin.confirm(thirdRequest);
+    assert.equal(admin.isTrusted(memberId), true);
+    assert.equal(admin.isTrusted(thirdId), true);
+    assert.equal(third.isTrusted(adminId), true);
     // A member leaving must disappear from the admin's persisted roster.
     await member.revoke(adminId);
     assert.equal(admin.isTrusted(memberId), false);
@@ -72,10 +87,11 @@ test('two devices require approval and matching proof before sync', async () => 
     assert.equal(member.isTrusted(adminId), true);
     await admin.relinquishAdmin();
     assert.equal(admin.snapshot().role, 'unpaired');
-    assert.equal(member.snapshot().role, 'unpaired');
+    assert.equal(member.snapshot().role, 'admin');
   } finally {
     if (adminServer) await new Promise(resolve => adminServer.close(resolve));
     if (memberServer) await new Promise(resolve => memberServer.close(resolve));
+    if (thirdServer) await new Promise(resolve => thirdServer.close(resolve));
     fs.rmSync(temp, { recursive: true, force: true });
   }
 });
@@ -96,7 +112,7 @@ test('admin can relinquish after an offline member leaves without notification',
     assert.equal(admin.snapshot().role, 'unpaired');
     assert.equal(admin.snapshot().peers.length, 0);
     const restarted = new PairingManager(file, admin.deviceId, 'Admin', 52520);
-    assert.equal(restarted.snapshot().role, 'unpaired');
+    assert.equal(restarted.snapshot().role, 'admin');
     assert.equal(restarted.snapshot().peers.length, 0);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });

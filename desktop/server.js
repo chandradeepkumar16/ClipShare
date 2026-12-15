@@ -61,7 +61,7 @@ try {
 
 const DEVICE_NAME = os.hostname() + " (PC)";
 const OS_TYPE = 'windows';
-const pairing = new PairingManager(path.join(os.homedir(), '.clipshare_pairing.json'), DEVICE_ID, DEVICE_NAME, PORT);
+const pairing = new PairingManager(path.join(os.homedir(), '.nearbind_phase1_pairing.json'), DEVICE_ID, DEVICE_NAME, PORT);
 const notificationStore = new NotificationStore(path.join(os.homedir(), '.clipshare_notifications.json'));
 const notificationRelayQueue = new NotificationRelayQueue(path.join(os.homedir(), '.clipshare_notification_delivery.json'));
 const remoteSessions = new RemoteSessions({ onRequest: pending => {
@@ -229,6 +229,11 @@ app.use(express.json({ limit: '10mb', verify: (req, res, buffer) => {
   if (req.originalUrl.split('?')[0] === '/api/notifications/event') req.rawBody = Buffer.from(buffer);
 } }));
 app.use('/api/phone-mirror/frame', express.raw({ type: 'image/jpeg', limit: '3mb' }));
+
+// Phase 1 ships sharing only. Keep later capabilities unreachable even if an
+// older companion or browser extension calls their legacy endpoints.
+const PHASE_ONE_BLOCKED = /^\/api\/(?:media(?:\/|$)|screen-frame$|screen-info$|input$|phone-mirror(?:\/|$)|remote(?:\/|$)|notifications(?:\/|$)|call(?:\/|$)|window\/minimize$|group(?:\/|$)|send-all$)/;
+app.use((req, res, next) => PHASE_ONE_BLOCKED.test(req.path) ? res.status(404).json({ error: 'Coming in Nearbind' }) : next());
 
 function isLocalRequest(req) {
   return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
@@ -648,6 +653,7 @@ app.get('/api/ping', (req, res) => {
     name: DEVICE_NAME,
     os: OS_TYPE,
     port: PORT,
+    localIp: getLocalIPv4(),
     version: 1
   });
 });
@@ -1469,7 +1475,7 @@ app.post('/api/upload', checkDuplicateUploadTransfer, trackIncomingUploadProgres
         completedTransfers.delete(firstKey);
       }
     }
-    if (!relayed && !targetId && pairing.role === 'admin' && req.pairedDeviceId) {
+    if (false && !relayed && !targetId && pairing.role === 'admin' && req.pairedDeviceId) {
       relayGroupUpload(saved.path, saved.name, senderName, req.pairedDeviceId, false, '', transferId)
         .catch(error => console.warn(`[group] upload relay failed: ${error.message}`));
     }
@@ -1578,7 +1584,7 @@ app.post('/api/upload-screenshot', checkDuplicateUploadTransfer, receiveSingleFi
           localPath: saved.path
         });
         console.log(`📸 Auto-saved trusted screenshot from ${senderName} to ${saved.path}`);
-        if (!relayed && !targetId && pairing.role === 'admin' && senderId) relayGroupUpload(saved.path, saved.name, senderName, senderId, true, '', transferId)
+        if (false && !relayed && !targetId && pairing.role === 'admin' && senderId) relayGroupUpload(saved.path, saved.name, senderName, senderId, true, '', transferId)
           .catch(error => console.warn(`[group] screenshot relay failed: ${error.message}`));
         return res.json({ status: 'saved', id, file: saved.name, trusted: true, bytes: saved.size, sha256: saved.sha256 });
       } catch (error) {
@@ -1596,7 +1602,7 @@ app.post('/api/upload-screenshot', checkDuplicateUploadTransfer, receiveSingleFi
     };
     pendingScreenshots.push(item);
     console.log(`📸 Received pending screenshot from ${item.senderName}: "${item.originalName}"`);
-    if (!relayed && !targetId && pairing.role === 'admin' && senderId) {
+    if (false && !relayed && !targetId && pairing.role === 'admin' && senderId) {
       await relayGroupUpload(item.tempPath, item.originalName, senderName, senderId, true, '', transferId)
         .catch(error => console.warn(`[group] screenshot relay failed: ${error.message}`));
     }
@@ -2178,11 +2184,7 @@ function queryMediaState(action = 'status', value = -1, forceArt = false, sessio
 
 // One background media sample serves the dashboard and the notch. The WPF
 // helper takes several seconds on some machines, so UI requests never spawn it.
-setInterval(() => {
-  if (Date.now() - cachedMediaState.updated > 5000) {
-    queryMediaState('status');
-  }
-}, 6000);
+// Media sampling is deferred until Phase 3.
 
 app.post('/api/media/browser-sessions', (req, res) => {
   const { clientId, browserName, sessions } = req.body || {};
@@ -3153,17 +3155,7 @@ udpInputServer.bind(PORT, '0.0.0.0', () => {
 
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`🚀 NearBind Native Window launched on http://127.0.0.1:${PORT}`);
-  if (NOTCH_ON_STARTUP) {
-    notchActive = true;
-    ensureNotchReady().catch(error => {
-      notchActive = false;
-      console.error(`[notch] startup failed: ${error.message}`);
-      launchNativeAppWindow();
-    });
-  } else {
-    launchNativeAppWindow();
-    ensureNotchReady().catch(error => console.error(`[notch] prewarm failed: ${error.message}`));
-  }
+  launchNativeAppWindow();
   startBonjourDiscovery();
   startClipboardMonitor();
   console.log('[discovery] manager initialized; mDNS active, subnet fallback every 300s');
@@ -3273,15 +3265,15 @@ function handlePortInUse() {
       let isClipShare = false;
       try { const ping = JSON.parse(body); isClipShare = res.statusCode === 200 && ping.status === 'ok' && Number(ping.port) === PORT; } catch (e) {}
       if (isClipShare && !NOTCH_ON_STARTUP) launchNativeAppWindow();
-      else reportStartupFailure('Port 52520 is already in use by another application. Close it and start ClipShare again.');
+      else reportStartupFailure('Port 52520 is already in use by another application. Close it and start Nearbind again.');
       setTimeout(() => shutdownClipShare(), 200);
     });
   });
-  req.on('error', () => reportStartupFailure('Port 52520 is already in use by another application. Close it and start ClipShare again.'));
+  req.on('error', () => reportStartupFailure('Port 52520 is already in use by another application. Close it and start Nearbind again.'));
   req.on('timeout', () => req.destroy());
 }
 
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') return handlePortInUse();
-  reportStartupFailure(`ClipShare could not start its network service: ${err.message}`);
+  reportStartupFailure(`Nearbind could not start its network service: ${err.message}`);
 });

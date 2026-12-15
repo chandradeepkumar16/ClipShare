@@ -18,58 +18,50 @@ export const CORE_FEATURES: ProductFeature[] = [
   {
     id: 'universal-clipboard',
     iconName: 'clipboard',
-    title: 'Universal Clipboard',
+    title: 'Clipboard & links',
     description:
-      'Copy once and keep moving. Links, code, and notes appear across your trusted desktops and phones, ready at the moment inspiration strikes.',
-    badge: 'All 4 Platforms',
+      'Copy text or a link on Windows or Android and send it directly to a paired device over your local Wi-Fi.',
+    badge: 'Phase 1',
   },
   {
     id: 'instant-files',
     iconName: 'files',
-    title: 'Instant File & PDF Sharing',
+    title: 'Screenshot sharing',
     description:
-      'Send the big idea, not a cloud link. Photos, PDFs, folders, and documents travel directly over Wi-Fi with clear progress and smart duplicate protection.',
-    badge: 'No Size Quotas',
+      'Move Windows screenshots to Android with duplicate protection and a clear accept-once or always-accept choice.',
+    badge: 'Phase 1',
   },
   {
     id: 'nearby-discovery',
     iconName: 'radar',
-    title: 'Nearby Wi-Fi Discovery',
+    title: 'Nearby discovery',
     description:
-      'Your devices find each other on the local network, so the next transfer feels effortless. Automatic discovery and direct IP entry keep every trusted device within reach.',
-    badge: 'Zero Config',
+      'Find nearby Windows and Android devices automatically, with manual IP entry when discovery needs a hand.',
+    badge: 'Local Wi-Fi',
   },
   {
-    id: 'send-multiple',
-    iconName: 'share-all',
-    title: 'Send to One or Many',
+    id: 'trusted-pairing',
+    iconName: 'devices',
+    title: 'Trusted device pairing',
     description:
-      'Target an individual device or broadcast to every trusted device in your group at once—including multi-hop relay through your group admin.',
-    badge: 'Group Relay',
+      'Confirm a matching six-digit code once, then choose a specific trusted device whenever you share.',
+    badge: 'Phase 1',
   },
   {
     id: 'cross-platform',
     iconName: 'devices',
-    title: 'True Cross-Platform Bridge',
+    title: 'Image sharing',
     description:
-      'One connected experience, four native homes. Windows, macOS, Android, and iOS work together while each app feels at home on its own platform.',
-    badge: 'Win · Mac · Android · iOS',
+      'Send images in either direction with a visible transfer result and a simple open or reveal action after receipt.',
+    badge: 'Android ↔ Windows',
   },
   {
-    id: 'dynamic-notch',
+    id: 'transfer-feedback',
     iconName: 'sparkles',
-    title: 'Dynamic Notch Experience',
+    title: 'Clear transfer feedback',
     description:
-      'On macOS and Windows, NearBind anchors cleanly to your top bezel—expanding smoothly on hover to drop files, preview clipboard clips, or view connected devices.',
-    badge: 'macOS & Windows',
-  },
-  {
-    id: 'media-controls',
-    iconName: 'music',
-    title: 'Media Playback Controls',
-    description:
-      'Control Apple Music, Spotify, and supported browsers (Chrome, Brave, Edge, Firefox via the bundled browser bridge) straight from the desktop notch or companion app.',
-    badge: 'Live Media Bridge',
+      'See when a share is sending, complete, or failed, so every handoff is easy to understand.',
+    badge: 'Phase 1',
   },
   {
     id: 'privacy-first',
@@ -91,7 +83,7 @@ export interface ComparisonRow {
 export const WHY_NEARBIND_ROWS: ComparisonRow[] = [
   {
     criterion: 'Operating System Reach',
-    nearbind: 'Connects Android, Windows, macOS, and iOS together in one local group.',
+    nearbind: 'Phase 1 connects Android and Windows directly over local Wi-Fi.',
     cloudTools: 'Requires signing in with the same account on web or heavy Electron clients.',
     singleOsTools: 'Locked inside a single hardware vendor ecosystem (Apple-only or Android+Win).',
   },
@@ -109,7 +101,7 @@ export const WHY_NEARBIND_ROWS: ComparisonRow[] = [
   },
   {
     criterion: 'Desktop Ergonomics',
-    nearbind: 'Dedicated Dynamic Notch HUD on macOS & Windows for drag-drop, media playback, and call banners.',
+    nearbind: 'A focused Windows and Android workflow with trusted pairing and clear transfer feedback.',
     cloudTools: 'Lives buried in browser tabs or system tray popups without hardware notch integration.',
     singleOsTools: 'Limited to basic toast notifications without cross-platform notch controls.',
   },

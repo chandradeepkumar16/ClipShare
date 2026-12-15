@@ -1,16 +1,16 @@
 {
-  "name": "clipshare-website",
+  "name": "nearbind-website",
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Official product website and local download center for ClipShare — Everything you copy. Every device you use.",
+  "description": "NearBind Phase 1 — private local sharing between Windows and Android.",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
     "typecheck": "tsc --noEmit"
   },
-  "homepage": "https://chandradeepkumar16.github.io/ClipShare/",
+  "homepage": "https://chandradeepkumar16.github.io/NearBind/",
   "dependencies": {
     "framer-motion": "^11.15.0",
     "lucide-react": "^0.468.0",

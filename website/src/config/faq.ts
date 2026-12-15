@@ -7,12 +7,12 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     question: 'What is NearBind?',
     answer:
-      'NearBind connects Android, Windows, macOS, and iOS over local Wi-Fi to share clipboard text, photos, PDFs, and files without relying on cloud storage.',
+      'NearBind connects Android and Windows over local Wi-Fi so you can share clipboard text, links, screenshots, and images without relying on cloud storage.',
   },
   {
     question: 'Which platforms are supported?',
     answer:
-      'NearBind runs natively on macOS (macOS 14.0+, SwiftUI & AppKit), Windows (Windows 10/11), Android (Android 8.0+ APK), and iOS (iOS 16.0+ SwiftUI preview IPA). Direct installers are available right in the Download Center below.',
+      'Phase 1 is available for Windows 10/11 and Android 8.0 or later. macOS and iOS remain listed as coming soon.',
   },
   {
     question: 'Do devices need to be on the same Wi-Fi network?',
@@ -20,9 +20,9 @@ export const FAQ_ITEMS: FAQItem[] = [
       'Yes. NearBind uses local Wi-Fi discovery and direct LAN connections so devices transfer data straight across your local network without routing through external cloud storage.',
   },
   {
-    question: 'Can I share images and PDFs?',
+    question: 'Can I share screenshots and images?',
     answer:
-      'Yes. All four apps support transferring photos, screenshots, PDFs, and multi-file batches directly over Wi-Fi—including drag-and-drop on desktop and system Share / Photos / Files pickers on mobile.',
+      'Yes. Phase 1 supports screenshots from Windows and image sharing in both directions between paired Windows and Android devices.',
   },
   {
     question: 'Can I share text between Android and Windows?',
@@ -32,7 +32,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     question: 'Does NearBind require a cloud account?',
     answer:
-      'No. NearBind has zero user accounts, subscriptions, or cloud sync servers. Pick one device as your local group admin, invite nearby devices on Wi-Fi, verify the matching 6-digit pairing code, and start syncing.',
+      'No. NearBind has zero user accounts, subscriptions, or cloud sync servers. Pair a nearby device over Wi-Fi, verify the matching six-digit code, and start sharing directly.',
   },
   {
     question: 'Does NearBind work without an internet connection?',
@@ -47,21 +47,21 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     question: 'How do I install NearBind on Windows and macOS?',
     answer:
-      'On Windows, download and run NearBind-Setup-1.0.0.exe. On macOS, open NearBind-macOS-1.0.0.dmg (or .pkg / .zip), drag NearBind.app into Applications, and grant Local Network access on launch.',
+      'On Windows, download and run NearBind-Setup-1.0.0.exe. macOS support is coming soon.',
   },
   {
     question: 'How can I install NearBind on my iPhone?',
     answer:
-      'Download NearBind-iOS-1.0.0.ipa from the Download Center and sideload it onto your iPhone (iOS 16.0+) using AltStore, SideStore, or Sideloadly (which applies your Apple ID signing certificate). Direct one-tap Safari installs require App Store or TestFlight distribution.',
+      'iOS support is coming soon; the current Phase 1 download is for Android and Windows.',
   },
   {
     question: 'Is NearBind free to use?',
     answer:
-      'Yes. NearBind installs and runs cleanly on your own devices with no cloud subscription, account wall, or file-size quota.',
+      'Yes. NearBind installs and runs on your own devices with no cloud subscription or account wall.',
   },
   {
     question: 'How are paired devices verified before sharing?',
     answer:
-      'Pairing uses P-256 ECDH key exchange with a visual 6-digit verification code confirmed by you on both devices. Subsequent sync, file, media, and remote-control requests require HMAC-SHA256 signed headers with nonce replay protection.',
+      'Pairing uses a visual six-digit verification code confirmed by you on both devices. Sharing then uses the trusted device connection over your local network.',
   },
 ];

@@ -16,7 +16,7 @@ export const Footer: React.FC = () => {
               <span className="text-base font-bold text-ink">NearBind</span>
             </a>
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-mutedInk">
-              Local Wi-Fi clipboard and file sharing across Android, Windows, macOS, and iOS.
+              Private local Wi-Fi sharing between Android and Windows in Phase 1. macOS and iOS are coming soon.
             </p>
           </div>
 
@@ -104,7 +104,7 @@ export const Footer: React.FC = () => {
 
         <div className="mt-10 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-hairline pt-6 text-xs text-mutedInk">
           <p>© {SITE_CONFIG.copyrightYear} NearBind. All rights reserved.</p>
-          <p className="font-mono text-[11px]">macOS · Windows · Android · iOS</p>
+          <p className="font-mono text-[11px]">Windows · Android · macOS soon · iOS soon</p>
         </div>
       </div>
     </footer>

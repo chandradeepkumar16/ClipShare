@@ -25,7 +25,7 @@ export const FinalCTA: React.FC = () => {
           </h2>
           <p className="mx-auto mt-4 max-w-xl text-base leading-relaxed text-mutedInk">
             Bring your devices together with NearBind. Download the application and experience
-            seamless sharing across macOS, Windows, Android, and iOS.
+            trusted sharing between Windows and Android over your local Wi-Fi.
           </p>
 
           <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3.5">
@@ -41,7 +41,7 @@ export const FinalCTA: React.FC = () => {
               className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl border border-hairline bg-elevated px-7 py-3.5 text-sm font-semibold text-ink transition hover:border-electric/40"
             >
               <Sparkles className="h-4 w-4 text-electric dark:text-cyanAccent" />
-              <span>Explore all four platforms</span>
+              <span>See the Phase 1 workflow</span>
             </a>
           </div>
         </motion.div>

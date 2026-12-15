@@ -10,7 +10,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.clipshare.app"
+        applicationId = "app.nearbind.phase1"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

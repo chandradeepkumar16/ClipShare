@@ -8,7 +8,7 @@ const STEPS = [
     icon: <Download className="h-5 w-5 text-electric" />,
     title: 'Install NearBind',
     description:
-      'Install NearBind on your Mac, Windows PC, Android phone, or iPhone and choose one device as your local group admin.',
+      'Install NearBind on Windows and Android, then pair nearby devices with a six-digit confirmation.',
   },
   {
     number: '02',
@@ -22,16 +22,13 @@ const STEPS = [
     icon: <Zap className="h-5 w-5 text-violetAccent" />,
     title: 'Share Instantly',
     description:
-      'Copy text, send images or PDFs to one trusted device or your whole group, and keep everything on your local Wi-Fi.',
+      'Copy text, send links, screenshots, or images to one trusted device and keep everything on your local Wi-Fi.',
   },
 ];
 
 const VERIFIED_ROUTES = [
-  { from: 'Android', to: 'Windows', tag: 'Clipboard · Files' },
-  { from: 'Android', to: 'macOS', tag: 'Clipboard · Files' },
-  { from: 'iPhone', to: 'Windows', tag: 'Paste & Send · Photos · PDFs' },
-  { from: 'iPhone', to: 'macOS', tag: 'Photos · Documents · Text' },
-  { from: 'macOS', to: 'Windows', tag: 'Clipboard · Folders' },
+  { from: 'Android', to: 'Windows', tag: 'Text · Screenshots · Images' },
+  { from: 'Windows', to: 'Android', tag: 'Screenshots · Images' },
 ];
 
 export const HowItWorks: React.FC = () => {
@@ -97,7 +94,7 @@ export const HowItWorks: React.FC = () => {
                 Verified Local Flows
               </p>
               <h3 className="mt-2 text-xl font-bold text-ink">
-                Direct peer-to-peer &amp; admin group routing
+                Direct peer-to-peer sharing on local Wi-Fi
               </h3>
               <p className="mt-2.5 text-sm leading-relaxed text-mutedInk">
                 Devices exchange payloads directly on ports 52520–52522 after pairing. Group

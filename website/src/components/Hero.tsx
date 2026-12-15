@@ -75,9 +75,8 @@ export const Hero: React.FC = () => {
             transition={{ duration: 0.58, delay: 0.16, ease: [0.16, 1, 0.3, 1] }}
             className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-mutedInk sm:text-lg"
           >
-            Share text, images and files seamlessly between your devices. Discover nearby
-            devices, transfer instantly and stay connected through one beautifully designed
-            cross-platform experience.
+            Share text, links, screenshots, and images between Android and Windows. Discover
+            nearby devices, pair once, and keep every transfer on your local Wi-Fi.
           </motion.p>
 
           <motion.div
@@ -112,7 +111,7 @@ export const Hero: React.FC = () => {
             <span className="hidden sm:inline opacity-30">•</span>
             <span className="inline-flex items-center gap-1.5 font-medium text-ink">
               <CheckCircle2 className="h-3.5 w-3.5 text-electric dark:text-cyanAccent" />
-              Windows · macOS · Android · iOS
+              Windows · Android in Phase 1
             </span>
           </motion.div>
         </div>
@@ -162,7 +161,7 @@ export const Hero: React.FC = () => {
               />
             </svg>
 
-            <p className="mb-4 text-center text-xs font-medium text-mutedInk lg:hidden">Swipe to explore all four devices <span aria-hidden="true">→</span></p>
+            <p className="mb-4 text-center text-xs font-medium text-mutedInk lg:hidden">Swipe to explore the platform previews <span aria-hidden="true">→</span></p>
             <div className="hero-device-gallery relative grid grid-cols-[repeat(4,minmax(78%,1fr))] items-center gap-3 overflow-x-auto px-1 pb-5 snap-x snap-mandatory sm:grid-cols-[repeat(4,minmax(52%,1fr))] sm:gap-4 lg:grid-cols-12 lg:items-end lg:gap-4 lg:overflow-visible lg:px-0 lg:pb-0">
               {/* Android */}
               <motion.div

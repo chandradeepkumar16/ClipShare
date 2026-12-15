@@ -35,8 +35,8 @@ export interface PlatformReleaseConfig {
 }
 
 /**
- * Single Source of Truth for NearBind installers across all four platforms.
- * Current Windows and Android builds are served alongside the website.
+ * Single Source of Truth for the Phase 1 Windows and Android installers.
+ * macOS and iOS remain listed as coming-soon platform cards.
  */
 export const RELEASES: Record<PlatformId, PlatformReleaseConfig> = {
   macos: {
@@ -74,10 +74,10 @@ export const RELEASES: Record<PlatformId, PlatformReleaseConfig> = {
     minOsVersion: 'Windows 10 / Windows 11',
     architecture: '64-bit (x64)',
     ctaLabel: 'Download for Windows',
-    distributionNote: 'NSIS installer bundling NearBind server, Edge companion window & WPF notch.',
+    distributionNote: 'Standalone Windows installer for trusted local pairing, clipboard, screenshots, and image sharing.',
     releaseNotes: [
-      'Automatic clipboard text exchange with trusted devices',
-      'Local network discovery and direct file transfer',
+      'Clipboard and link sharing with trusted Android devices',
+      'Local discovery, screenshots, and direct image transfer',
       'Windows installer and clean uninstall workflow',
     ],
   },
@@ -95,13 +95,13 @@ export const RELEASES: Record<PlatformId, PlatformReleaseConfig> = {
     minOsVersion: 'Android 8.0 (API 26) or later',
     architecture: 'Universal (arm64-v8a / v7a)',
     ctaLabel: 'Download APK',
-    distributionNote: 'Android debug APK for local testing on phones and tablets.',
+    distributionNote: 'Android APK for trusted local pairing, clipboard, screenshots, and image sharing.',
     installHint:
       'Tap the downloaded NearBind.apk in your Android browser or Files app and allow installing from this browser if prompted.',
     releaseNotes: [
       'Nearby device discovery and trusted pairing',
-      'Share text, photos, PDFs, and files from Android',
-      'Send to one device or to your trusted group',
+      'Share text, links, screenshots, and images from Android',
+      'Send to one trusted Windows device',
     ],
   },
   ios: {

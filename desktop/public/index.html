@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="icon" type="image/png" href="/icon.png?brand=nearbind">
-<title>NearBind</title>
+<title>Nearbind</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
   html, body { background: transparent; color: #f5f5f7; height: 100%; overflow: hidden; }
@@ -288,14 +288,15 @@
       <!-- Top header bar (macOS Liquid Glass parity) -->
       <div class="island-bar">
         <div class="island-dot pulse disconnected" id="statusDot"></div>
-        <div class="island-title">NearBind Dynamic Island</div>
+        <div class="island-title">Nearbind</div>
         <div class="island-meta" id="deviceMeta">Connecting...</div>
         <span class="status-pill disconnected desktop-only" id="connectionStatePill">Disconnected</span>
         <span class="notch-chip" id="notchChip">● Live <span id="notchCount">0</span></span>
 
         <div class="island-actions">
           <button class="btn btn-ghost desktop-only" id="btnHeaderScan" onclick="scanForDevices(this)" title="Scan LAN">Scan</button>
-          <button class="btn btn-ghost" id="btnMinimize">Notch Mode</button>
+          <button class="btn btn-ghost desktop-only" onclick="openSettingsModal()">About</button>
+          <button class="btn btn-ghost" id="btnMinimize" style="display:none">Notch Mode</button>
           <button class="btn btn-ghost desktop-only" id="btnToggleTerminal" onclick="toggleTerminalDrawer()" title="Toggle Terminal Activity">Terminal</button>
         </div>
       </div>
@@ -305,9 +306,8 @@
         <div class="guide-pill" onclick="pasteQuickClip()"><span class="icon">📋</span> Paste from PC</div>
         <div class="guide-pill" onclick="switchTab('photos')"><span class="icon">📸</span> Instant Photos</div>
         <div class="guide-pill" onclick="switchTab('devices')"><span class="icon">📱</span> Connected Devices <span id="guideDevCount"></span></div>
-        <div class="guide-pill" onclick="switchTab('notifications')"><span class="icon">🔔</span> Notifications <span id="guideNotifCount"></span></div>
         <div class="guide-pill" onclick="switchTab('transfers')"><span class="icon">📦</span> Transfers <span id="guideTransferCount"></span></div>
-        <div class="guide-pill" onclick="quickSendFile()"><span class="icon">📎</span> Quick Send File</div>
+        <div class="guide-pill" onclick="quickSendFile()"><span class="icon">📷</span> Send Image</div>
       </div>
 
       <!-- Active Call Banner -->
@@ -356,9 +356,9 @@
         <button class="island-tab" data-tab="photos">Photos <span class="count" id="tabCountPhotos">0</span></button>
         <button class="island-tab" data-tab="devices">Devices <span class="count" id="tabCountDevices">0</span></button>
         <button class="island-tab" data-tab="transfers">Transfers <span class="count" id="tabCountTransfers">0</span></button>
-        <button class="island-tab" data-tab="notifications">Notifications <span class="count" id="tabCountNotifications">0</span></button>
-        <button class="island-tab" data-tab="prompts">Snippets <span class="count" id="tabCountPrompts">0</span></button>
-        <button class="island-tab" data-tab="assets">Images <span class="count" id="tabCountAssets">0</span></button>
+        <button class="island-tab" data-tab="notifications" style="display:none">Notifications <span class="count" id="tabCountNotifications">0</span></button>
+        <button class="island-tab" data-tab="prompts" style="display:none">Snippets <span class="count" id="tabCountPrompts">0</span></button>
+        <button class="island-tab" data-tab="assets" style="display:none">Images <span class="count" id="tabCountAssets">0</span></button>
       </div>
 
       <!-- Body / Grid -->
@@ -429,18 +429,24 @@
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
         <div>
           <div style="font-size:16px;font-weight:700;color:#fff;">Settings &rsaquo; General</div>
-          <div style="font-size:12px;color:#86868b;margin-top:2px;">NearBind PC Companion</div>
+          <div style="font-size:12px;color:#86868b;margin-top:2px;">Nearbind Phase 1 · Windows companion</div>
         </div>
         <button class="btn btn-ghost" onclick="closeSettingsModal()" style="padding:5px 11px;">Close</button>
       </div>
 
       <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:12.5px;color:#d1d1d6;line-height:1.55;">
         <div><strong>Device:</strong> <span id="settingsDeviceName">PC</span></div>
+        <div><strong>Local IP:</strong> <span id="settingsLocalIp">Checking…</span></div>
         <div><strong>Server Port:</strong> 52520 (HTTP &amp; UDP Discovery)</div>
         <div><strong>Received Files:</strong> Saved to your user Downloads folder</div>
+        <div><strong>Connection check:</strong> Keep both devices on the same Wi-Fi, allow Nearbind through Windows Firewall, then use Rescan or Add IP.</div>
       </div>
 
-      <div style="background:rgba(255,69,58,0.08);border:1px solid rgba(255,69,58,0.28);border-radius:12px;padding:14px;">
+      <div style="background:rgba(10,132,255,.08);border:1px solid rgba(56,189,248,.22);border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:12px;color:#f5f5f7;line-height:1.55;">
+        <strong>Coming in Nearbind</strong><br>Desktop Notch, remote control, media sync, macOS and iOS.
+      </div>
+
+      <div style="display:none;background:rgba(255,69,58,0.08);border:1px solid rgba(255,69,58,0.28);border-radius:12px;padding:14px;">
         <div style="font-size:13.5px;font-weight:600;color:#ff453a;margin-bottom:4px;">Uninstall NearBind</div>
         <div style="font-size:12px;color:#a1a1a6;line-height:1.45;margin-bottom:10px;">
           Stops NearBind, the Notch overlay, background services, startup entries, registry keys, installed files, and app data.
@@ -538,10 +544,10 @@
         composer.className = "composer-box";
         composer.innerHTML = `<textarea id="quickComposeText" placeholder="Share text, links, or prompts across all connected devices..."></textarea>
           <div class="composer-actions">
-            <span style="font-size:11px;color:#86868b;">Synced clipboard &amp; direct broadcast</span>
+            <span style="font-size:11px;color:#86868b;">Choose a connected device in Devices to send text or a link.</span>
             <div style="display:flex;gap:8px;">
               <button type="button" class="btn btn-ghost" onclick="pasteQuickClip()">Paste from PC</button>
-              <button type="button" class="btn btn-primary" onclick="sendComposedClip()">Send to All</button>
+              <button type="button" class="btn btn-primary" onclick="document.querySelector('[data-tab=devices]').click()">Choose Device</button>
             </div>
           </div>`;
         body.appendChild(composer);
@@ -787,15 +793,12 @@
       const body = document.getElementById("islandBody");
       body.classList.add("list-view", "devices-view");
       try {
-        const [list, pairingState, groupMembers] = await Promise.all([
+        const [list, pairingState] = await Promise.all([
           fetch("/api/devices", { cache: "no-store" }).then(r => { if (!r.ok) throw new Error("Device service returned " + r.status); return r.json(); }),
           fetch("/api/pair/state", { cache: "no-store" }).then(r => r.json()),
-          fetch("/api/group/members", { cache: "no-store" }).then(r => r.ok ? r.json() : []).catch(() => [])
         ]);
         if (!Array.isArray(list)) return;
-        const safeMembers = Array.isArray(groupMembers) ? groupMembers : [];
-        const memberById = new Map(safeMembers.map(m => [m.id, m]));
-        const signature = JSON.stringify({ devices: list.map(d => [d.id, d.name, d.os, d.address, d.port, d.trusted]), pairingState, safeMembers });
+        const signature = JSON.stringify({ devices: list.map(d => [d.id, d.name, d.os, d.address, d.port, d.trusted]), pairingState });
         if (signature === renderedDevicesSignature) return;
         renderedDevicesSignature = signature;
         body.innerHTML = "";
@@ -804,7 +807,7 @@
         panel.style.cssText = "display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px 16px;align-items:center;";
         const title = document.createElement("strong");
         title.style.cssText = "min-width:0;";
-        title.textContent = pairingState.role === "admin" ? "Admin device" : pairingState.role === "member" ? "Connected to admin" : "Private sync is off";
+        title.textContent = "Trusted devices";
         panel.appendChild(title);
         const action = (label, route, payload, parent = panel) => {
           const button = document.createElement("button");
@@ -825,28 +828,21 @@
           panel.appendChild(row);
           return row;
         };
-        if (pairingState.role === "unpaired") {
-          if (!pairingState.incoming) action("Make this device admin", "/api/pair/admin", {});
-          if (pairingState.incoming) {
-            detail(pairingState.incoming.code
-              ? "Compare code " + pairingState.incoming.code + " with the admin device. Waiting for confirmation."
-              : pairingState.incoming.adminName + " wants to join this device to its private sync group. Trust it?");
-            if (!pairingState.incoming.code) {
-              const row = actions();
-              action("Decline", "/api/pair/respond", { accept: false }, row);
-              action("Trust and show code", "/api/pair/respond", { accept: true }, row);
-            }
+        if (pairingState.incoming) {
+          detail(pairingState.incoming.code
+            ? "Pairing code: " + pairingState.incoming.code + ". Confirm the same code on the other device."
+            : pairingState.incoming.adminName + " wants to pair with this device.");
+          if (!pairingState.incoming.code) {
+            const row = actions();
+            action("Decline", "/api/pair/respond", { accept: false }, row);
+            action("Accept pairing", "/api/pair/respond", { accept: true }, row);
           }
-        } else if (pairingState.role === "member") {
-          action("Leave group", "/api/pair/revoke", { peerId: pairingState.adminId });
-        } else {
-          action("Remove admin role", "/api/pair/relinquish-admin", {});
-          for (const pending of pairingState.outgoing || []) {
-            detail(pending.code
-              ? pending.peerName + " code: " + pending.code + ". Check it matches the other device."
-              : "Waiting for " + pending.peerName + " to accept...");
-            if (pending.code) action("Codes match — connect", "/api/pair/confirm", { requestId: pending.requestId }, actions());
-          }
+        }
+        for (const pending of pairingState.outgoing || []) {
+          detail(pending.code
+            ? pending.peerName + " code: " + pending.code + ". Check it matches the other device."
+            : "Waiting for " + pending.peerName + " to accept...");
+          if (pending.code) action("Confirm pairing", "/api/pair/confirm", { requestId: pending.requestId }, actions());
         }
         body.appendChild(panel);
         const toolbar = document.createElement("div");
@@ -867,54 +863,6 @@
         scanButton.onclick = () => scanForDevices(scanButton);
         toolbar.append(ipInput, addButton, scanButton);
         body.appendChild(toolbar);
-        const mirrorPanel = document.createElement("div");
-        mirrorPanel.className = "device-row device-controls";
-        mirrorPanel.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-color:rgba(10,132,255,.24);";
-        const mirrorInfo = document.createElement("div");
-        mirrorInfo.innerHTML = "<strong style='color:#fff'>Screen mirroring</strong><div style='color:#86868b;font-size:12px;margin-top:4px'>View a trusted phone here, or tap View PC on Android to show this screen on your phone.</div>";
-        mirrorPanel.appendChild(mirrorInfo);
-        const mirrorPhones = [
-          ...list.filter(d => d.trusted && ["android", "ios"].includes((d.os || "").toLowerCase())),
-          ...safeMembers.filter(m => m.online && ["android", "ios"].includes((m.os || "").toLowerCase()))
-        ].filter((phone, index, phones) => phones.findIndex(candidate => candidate.id === phone.id) === index);
-        const mirrorActions = document.createElement("div");
-        mirrorActions.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;";
-        for (const phone of mirrorPhones) {
-          const viewButton = document.createElement("button");
-          viewButton.className = "btn btn-primary";
-          viewButton.textContent = "View " + (phone.name || "phone") + " screen";
-          viewButton.onclick = () => openPhoneMirror(phone);
-          mirrorActions.appendChild(viewButton);
-        }
-        if (mirrorPhones.length) mirrorPanel.appendChild(mirrorActions);
-        body.appendChild(mirrorPanel);
-        if (pairingState.role === "member" && safeMembers.length) {
-          const strip = document.createElement("div");
-          strip.className = "device-row device-controls group-strip";
-          strip.innerHTML = "<div style='font-size:11.5px;font-weight:600;color:#86868b;width:100%;'>Group Members (via Admin)</div>";
-          const pills = document.createElement("div");
-          pills.className = "group-pills";
-          safeMembers.forEach(m => {
-            const p = document.createElement("div");
-            p.className = "group-pill";
-            p.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:${m.online ? "#30d158" : "#636366"};"></span><div style="min-width:0;"><div style="font-size:12px;font-weight:600;color:#fff;">${escapeHtml(m.name)}</div><div style="font-size:9.5px;color:#86868b;">${escapeHtml((m.os || "device").toUpperCase())}</div></div>`;
-            if (m.online) {
-              const tBtn = document.createElement("button"); tBtn.className = "btn btn-ghost"; tBtn.style.cssText = "padding:3px 8px;font-size:11px;"; tBtn.textContent = "Text";
-              tBtn.onclick = () => sendDirectPromptOrClip({ targetId: m.id, name: m.name });
-              const fBtn = document.createElement("button"); fBtn.className = "btn btn-ghost"; fBtn.style.cssText = "padding:3px 8px;font-size:11px;"; fBtn.textContent = "File";
-              fBtn.onclick = () => pickAndSendFileToTarget({ targetId: m.id, name: m.name });
-              p.append(tBtn, fBtn);
-              if (["android", "ios"].includes((m.os || "").toLowerCase())) {
-                const vBtn = document.createElement("button"); vBtn.className = "btn btn-ghost"; vBtn.style.cssText = "padding:3px 8px;font-size:11px;"; vBtn.textContent = "Screen";
-                vBtn.onclick = () => openPhoneMirror(m);
-                p.appendChild(vBtn);
-              }
-            }
-            pills.appendChild(p);
-          });
-          strip.appendChild(pills);
-          body.appendChild(strip);
-        }
         if (!Array.isArray(list) || list.length === 0) {
           const e = document.createElement("div");
           e.className = "island-empty";
@@ -928,34 +876,11 @@
           row.innerHTML = "<div class='device-card-main'><div style='font-weight:600;color:#fff;font-size:13px;'>" + escapeHtml(d.name || d.id) + "</div><div style='font-size:11px;color:#86868b;margin-top:2px;'>" + escapeHtml(d.os || "device") + " • " + escapeHtml(d.address) + (d.port && Number(d.port) !== 52520 ? ":" + escapeHtml(d.port) : "") + "</div></div>";
           const actions = document.createElement("div");
           actions.className = "device-card-actions";
-          const groupMember = memberById.get(d.id);
-          if (!d.trusted && groupMember && groupMember.online) {
-            const gBadge = document.createElement("span");
-            gBadge.style.cssText = "font-size:10px;color:#0a84ff;background:rgba(10,132,255,0.14);padding:2px 7px;border-radius:999px;font-weight:600;";
-            gBadge.textContent = "Group Member";
-            actions.appendChild(gBadge);
-            const gFile = document.createElement("button"); gFile.className = "btn btn-ghost"; gFile.textContent = "📎 Send File";
-            gFile.onclick = () => pickAndSendFileToTarget({ targetId: groupMember.id, name: groupMember.name });
-            const gText = document.createElement("button"); gText.className = "btn btn-primary"; gText.textContent = "Send Text";
-            gText.onclick = () => sendDirectPromptOrClip({ targetId: groupMember.id, name: groupMember.name });
-            actions.append(gFile, gText);
-            if (["android", "ios"].includes((groupMember.os || "").toLowerCase())) {
-              const gMir = document.createElement("button"); gMir.className = "btn btn-ghost"; gMir.textContent = "View phone screen";
-              gMir.onclick = () => openPhoneMirror(groupMember);
-              actions.appendChild(gMir);
-            }
-            const gPing = document.createElement("button"); gPing.className = "btn btn-ghost"; gPing.textContent = "Ping";
-            gPing.onclick = () => fetch("/api/ring-device", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ targetId: groupMember.id }) }).then(() => showToast("Ping sent to " + groupMember.name));
-            actions.appendChild(gPing);
-            row.appendChild(actions);
-            body.appendChild(row);
-            return;
-          }
           if (!d.trusted) {
             const invite = document.createElement("button");
             invite.className = "btn btn-ghost";
-            invite.textContent = pairingState.role === "admin" ? "Invite" : "Unpaired";
-            invite.disabled = pairingState.role !== "admin";
+            invite.textContent = "Pair device";
+            invite.disabled = (pairingState.outgoing || []).some(p => p.peerId === d.id);
             invite.onclick = () => pairAction("/api/pair/invite", { peerId: d.id });
             actions.appendChild(invite);
             row.appendChild(actions);
@@ -964,22 +889,24 @@
           }
           const remove = document.createElement("button");
           remove.className = "btn btn-ghost";
-          remove.textContent = pairingState.role === "admin" ? "Remove" : "Leave";
+          remove.textContent = "Remove trusted device";
           remove.onclick = () => pairAction("/api/pair/revoke", { peerId: d.id });
           actions.appendChild(remove);
 
           // Send File / PDF / Image button
           const sendFileBtn = document.createElement("button");
           sendFileBtn.className = "btn btn-ghost";
-          sendFileBtn.textContent = "📎 Send File";
-          sendFileBtn.title = "Send Image, PDF, or File to this device";
+          sendFileBtn.textContent = "Send Image";
+          sendFileBtn.title = "Send an image to this device";
           sendFileBtn.onclick = (e) => {
             e.stopPropagation();
             const input = document.createElement("input");
             input.type = "file";
+            input.accept = "image/*";
             input.onchange = async () => {
               if (input.files.length === 0) return;
               const file = input.files[0];
+              if (!file.type.startsWith("image/")) { showToast("Phase 1 supports images only"); return; }
               sendFileBtn.textContent = "Sending...";
               sendFileBtn.disabled = true;
               const formData = new FormData();
@@ -996,14 +923,20 @@
               } catch (err) {
                 showToast("Send error: " + err.message);
               }
-              sendFileBtn.textContent = "📎 Send File";
+              sendFileBtn.textContent = "Send Image";
               sendFileBtn.disabled = false;
             };
             input.click();
           };
           actions.appendChild(sendFileBtn);
 
-          if (["android", "ios"].includes((d.os || "").toLowerCase())) {
+          const sendTextBtn = document.createElement("button");
+          sendTextBtn.className = "btn btn-primary";
+          sendTextBtn.textContent = "Send Text";
+          sendTextBtn.onclick = () => sendDirectPromptOrClip({ address: d.address, port: d.port, name: d.name });
+          actions.appendChild(sendTextBtn);
+
+          if (false) {
             const mirror = document.createElement("button");
             mirror.className = "btn btn-ghost";
             mirror.textContent = "View phone screen";
@@ -1187,11 +1120,13 @@
     function pickAndSendFileToTarget(opts = {}) {
       const input = document.createElement("input");
       input.type = "file";
+      input.accept = "image/*";
       input.multiple = true;
       input.onchange = async () => {
         if (!input.files.length) return;
         let okCount = 0;
         for (const file of input.files) {
+          if (!file.type.startsWith("image/")) { showToast("Phase 1 supports images only"); continue; }
           const fd = new FormData();
           fd.append("file", file);
           if (opts.address) fd.append("address", opts.address);
@@ -1426,15 +1361,19 @@
           fetch("/api/notch-state").then(r => r.json()).catch(() => null)
         ]);
         document.getElementById("deviceMeta").textContent = (ping.name || "PC") + " • Port " + (ping.port || 52520);
+        const localIpLabel = document.getElementById("settingsLocalIp");
+        if (localIpLabel) localIpLabel.textContent = ping.localIp || "Unavailable";
         const dot = document.getElementById("statusDot");
         const pill = document.getElementById("connectionStatePill");
         const state = (notch && notch.groupConnectionState) || "disconnected";
+        const readyToPair = notch && !notch.pairing?.peers?.length;
+        const displayState = readyToPair ? "connecting" : state;
         dot.classList.remove("pulse", "connected", "connecting", "disconnected");
-        dot.classList.add(state);
+        dot.classList.add(displayState);
         if (pill) {
           pill.classList.remove("connected", "connecting", "disconnected");
-          pill.classList.add(state);
-          pill.textContent = state === "connected" ? "Connected" : state === "connecting" ? "Connecting" : "Disconnected";
+          pill.classList.add(displayState);
+          pill.textContent = readyToPair ? "Ready to pair" : state === "connected" ? "Connected" : state === "connecting" ? "Connecting" : "Disconnected";
         }
       } catch (e) {
         document.getElementById("deviceMeta").textContent = "Offline";
@@ -1468,6 +1407,7 @@
     let autoScrollLogs = true;
     let lastLogId = 0;
     let activityLogPollRunning = false;
+    let activityNotificationsReady = false;
     const logcatFilterEl = document.getElementById("logcatFilter");
     const logcatContentEl = document.getElementById("logcatContent");
     const logcatCountEl = document.getElementById("logcatCount");
@@ -1530,6 +1470,15 @@
             }
             logcatContentEl.appendChild(line);
           });
+          // Surface the newest background activity without interrupting the workflow.
+          // The first poll only hydrates the terminal and does not replay old events.
+          if (activityNotificationsReady) {
+            const newest = logs[logs.length - 1];
+            const message = String(newest.text || "Activity updated").replace(/\s+/g, " ").trim();
+            if (message) showToast(message.length > 92 ? message.slice(0, 89) + "…" : message);
+          } else {
+            activityNotificationsReady = true;
+          }
           while (logcatContentEl.children.length > 300) {
             logcatContentEl.removeChild(logcatContentEl.firstChild);
           }

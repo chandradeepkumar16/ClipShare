@@ -2,7 +2,7 @@ export const SITE_CONFIG = {
   name: 'NearBind',
   tagline: 'Everything you copy. Every device you use.',
   subTagline: 'Built for your devices. Designed for seamless sharing.',
-  canonicalUrl: import.meta.env.VITE_SITE_URL || 'https://chandradeepkumar16.github.io/ClipShare/',
+  canonicalUrl: import.meta.env.VITE_SITE_URL || 'https://chandradeepkumar16.github.io/NearBind/',
   copyrightYear: new Date().getFullYear(),
   navLinks: [
     { label: 'Home', href: '#home' },

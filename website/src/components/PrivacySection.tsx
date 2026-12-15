@@ -18,13 +18,13 @@ const PRIVACY_PILLARS = [
     icon: <KeyRound className="h-5 w-5 text-violetAccent" />,
     title: 'ECDH P-256 Group Pairing',
     description:
-      'Pairing derives a shared group secret via P-256 ECDH with a visual 6-digit verification code confirmed on both devices before trusting.',
+      'Pairing derives a direct trusted-device key via P-256 ECDH with a visual six-digit verification code confirmed on both devices.',
   },
   {
     icon: <FileKey2 className="h-5 w-5 text-emerald-500" />,
     title: 'HMAC-SHA256 Signed Requests',
     description:
-      'Sensitive sync, upload, media, and remote-control routes verify timestamped HMAC-SHA256 signatures and nonces to reject untrusted peers.',
+      'Clipboard, screenshot, and image transfers verify timestamped HMAC-SHA256 signatures and nonces to reject untrusted peers.',
   },
 ];
 
@@ -42,7 +42,7 @@ export const PrivacySection: React.FC = () => {
             </h2>
             <p className="mt-4 text-base leading-relaxed text-mutedInk">
               Discovery identifies candidates on your LAN, while every actual clipboard push,
-              file upload, screenshot, or remote input command enforces explicit device trust.
+              screenshot or image transfer enforces explicit device trust.
             </p>
 
             <div className="surface-glass mt-6 rounded-2xl p-4 text-xs leading-relaxed text-mutedInk">
