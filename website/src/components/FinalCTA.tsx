@@ -37,11 +37,11 @@ export const FinalCTA: React.FC = () => {
               <ArrowDownRight className="h-4 w-4" />
             </a>
             <a
-              href="#notch-studio"
+              href="#signal-canvas"
               className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl border border-hairline bg-elevated px-7 py-3.5 text-sm font-semibold text-ink transition hover:border-electric/40"
             >
               <Sparkles className="h-4 w-4 text-electric dark:text-cyanAccent" />
-              <span>Preview Notch HUD</span>
+              <span>Explore all four platforms</span>
             </a>
           </div>
         </motion.div>

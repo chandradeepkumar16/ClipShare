@@ -8,12 +8,9 @@ import { FinalCTA } from './components/FinalCTA';
 import { Footer } from './components/Footer';
 import { Hero } from './components/Hero';
 import { HowItWorks } from './components/HowItWorks';
-import { InteractiveNotchStudio } from './components/InteractiveNotchStudio';
 import { Navbar } from './components/Navbar';
-import { PlatformCompatibility } from './components/PlatformCompatibility';
-import { PlatformShowcase } from './components/PlatformShowcase';
+import { SignalCanvas } from './components/SignalCanvas';
 import { PrivacySection } from './components/PrivacySection';
-import { WhyClipShare } from './components/WhyClipShare';
 import { ThemeProvider } from './context/ThemeContext';
 import type { DownloadToastState } from './utils/download';
 
@@ -42,14 +39,11 @@ export function App() {
           <Navbar />
           <main>
             <Hero />
-            <InteractiveNotchStudio />
-            <PlatformShowcase onDownloadNotify={setDownloadToast} />
+            <SignalCanvas />
             <FeatureGrid />
             <HowItWorks />
-            <PlatformCompatibility onDownloadNotify={setDownloadToast} />
             <DownloadCenter onDownloadNotify={setDownloadToast} />
             <PrivacySection />
-            <WhyClipShare />
             <FAQ />
             <FinalCTA />
           </main>

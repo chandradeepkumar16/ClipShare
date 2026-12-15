@@ -19,12 +19,12 @@ interface Props {
 }
 
 function detectVisitorPlatform(): PlatformId {
-  if (typeof navigator === 'undefined') return 'macos';
+  if (typeof navigator === 'undefined') return 'windows';
   const ua = navigator.userAgent.toLowerCase();
   if (/iphone|ipad|ipod/.test(ua)) return 'ios';
   if (/android/.test(ua)) return 'android';
   if (/windows/.test(ua)) return 'windows';
-  return 'macos';
+  return 'windows';
 }
 
 export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
@@ -32,7 +32,7 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
   const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({});
 
   return (
-    <section id="download" className="relative bg-canvas py-24 sm:py-28 border-t border-hairline">
+    <section id="download" className="relative overflow-hidden bg-canvas py-16 sm:py-28 border-t border-hairline">
       <div className="pointer-events-none absolute left-1/2 top-20 h-[360px] w-[720px] -translate-x-1/2 rounded-full bg-electric/[0.08] blur-[130px]" />
 
       <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
@@ -42,16 +42,15 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
             <span>Download Center</span>
           </div>
           <h2 className="mt-4 text-3xl font-bold tracking-tight text-ink sm:text-4xl">
-            Get ClipShare for every device in seconds.
+            Start with Android and Windows.
           </h2>
           <p className="mt-4 text-base text-mutedInk leading-relaxed">
-            Verified builds for macOS, Windows, Android APK, and iOS preview IPA—ready for one-click
-            local downloads.
+            Download ClipShare for Android or Windows. iOS and macOS are coming soon.
           </p>
         </div>
 
-        <div className="mt-14 grid grid-cols-1 gap-6 lg:grid-cols-2">
-          {RELEASE_LIST.map((release, index) => {
+        <div className="mt-9 grid grid-cols-1 gap-5 sm:mt-14 sm:gap-6 lg:grid-cols-2">
+          {RELEASE_LIST.filter(release => release.id === 'android' || release.id === 'windows').map((release, index) => {
             const isRecommended = release.id === detectedPlatform;
             const hasArtifact = Boolean(release.downloadUrl);
             const showNotes = Boolean(expandedNotes[release.id]);
@@ -63,7 +62,7 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, amount: 0.15 }}
                 transition={{ duration: 0.42, delay: index * 0.05 }}
-                className={`surface-glass relative flex flex-col justify-between rounded-3xl p-6 sm:p-8 transition ${
+                className={`surface-glass relative min-w-0 flex flex-col justify-between rounded-3xl p-5 sm:p-8 transition ${
                   isRecommended
                     ? 'border-electric/55 shadow-[0_24px_70px_-14px_rgba(37,99,235,0.22)]'
                     : 'hover:border-electric/35'
@@ -72,7 +71,7 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
                 <div>
                   {/* Card Header */}
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="flex items-center gap-3.5">
+                    <div className="flex min-w-0 items-center gap-3.5">
                       <div
                         className={`flex h-12 w-12 items-center justify-center rounded-2xl ${
                           release.availability === 'available'
@@ -86,7 +85,7 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
                           <Smartphone className="h-6 w-6" />
                         )}
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <h3 className="text-xl font-bold text-ink">{release.name}</h3>
                           {isRecommended && (
@@ -175,7 +174,7 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
                         triggerReleaseDownload(release, undefined, onDownloadNotify)
                       }
                       disabled={!hasArtifact}
-                      className={`inline-flex flex-1 min-w-[200px] items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold transition active:scale-[0.98] ${
+                      className={`inline-flex w-full min-w-0 items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition active:scale-[0.98] sm:w-auto sm:flex-1 sm:min-w-[200px] sm:px-5 ${
                         release.availability === 'available'
                           ? 'bg-electric text-white shadow-[0_8px_24px_rgba(37,99,235,0.28)] hover:opacity-90'
                           : 'border border-electric/40 bg-electric/12 text-electric dark:text-cyanAccent hover:bg-electric/20'
@@ -198,7 +197,7 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
                           [release.id]: !prev[release.id],
                         }))
                       }
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-elevated/70 px-3.5 py-3 text-xs font-semibold text-mutedInk transition hover:text-ink hover:border-electric/40"
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-hairline bg-elevated/70 px-3.5 py-3 text-xs font-semibold text-mutedInk transition hover:text-ink hover:border-electric/40 sm:w-auto"
                     >
                       <HelpCircle className="h-3.5 w-3.5" />
                       <span>{showNotes ? 'Hide Notes' : 'What’s New'}</span>
@@ -228,6 +227,7 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
             );
           })}
         </div>
+        <p className="mt-6 text-center text-sm text-mutedInk">iPhone and Mac support is in the works. Follow ClipShare for release updates.</p>
       </div>
     </section>
   );

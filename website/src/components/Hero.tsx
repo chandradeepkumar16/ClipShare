@@ -30,7 +30,7 @@ export const Hero: React.FC = () => {
   return (
     <section
       id="home"
-      className="relative overflow-hidden bg-canvas pt-28 pb-20 sm:pt-32 sm:pb-24 lg:pt-36 lg:pb-28"
+      className="relative overflow-hidden bg-canvas pt-24 pb-16 sm:pt-32 sm:pb-24 lg:pt-36 lg:pb-28"
     >
       {/* Dynamic Atmospheric Canvas */}
       <div className="pointer-events-none absolute inset-0 bg-grid-subtle opacity-70 [mask-image:radial-gradient(ellipse_at_center,black_28%,transparent_76%)]" />
@@ -61,10 +61,10 @@ export const Hero: React.FC = () => {
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.58, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
-            className="mt-6 text-4xl font-bold tracking-tight text-ink sm:text-5xl lg:text-6xl lg:leading-[1.06]"
+            className="mt-6 text-[clamp(2.25rem,9.5vw,3rem)] leading-[1.12] font-bold tracking-tight text-ink sm:text-5xl lg:text-6xl lg:leading-[1.06]"
           >
             Everything you copy.{' '}
-            <span className="bg-gradient-to-r from-electric via-cyanAccent to-violetAccent bg-clip-text text-transparent">
+            <span className="hero-prism bg-gradient-to-r from-electric via-cyanAccent to-violetAccent bg-clip-text text-transparent">
               Every device you use.
             </span>
           </motion.h1>
@@ -88,16 +88,16 @@ export const Hero: React.FC = () => {
           >
             <a
               href="#download"
-              className="group inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-electric px-7 py-3.5 text-sm font-semibold text-white shadow-[0_12px_34px_rgba(37,99,235,0.34)] transition hover:opacity-95 active:scale-[0.98]"
+              className="signal-primary-cta group inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-electric px-7 py-3.5 text-sm font-semibold text-white shadow-[0_12px_34px_rgba(37,99,235,0.34)] transition hover:opacity-95 active:scale-[0.98]"
             >
               <span>Download ClipShare</span>
               <ArrowDownRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 group-hover:translate-y-0.5" />
             </a>
             <a
-              href="#notch-studio"
+              href="#signal-canvas"
               className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl border border-hairline bg-surface px-7 py-3.5 text-sm font-semibold text-ink shadow-sm transition hover:border-electric/40 hover:bg-elevated"
             >
-              <span>Experience Notch HUD</span>
+              <span>Explore the connection</span>
               <ArrowRight className="h-4 w-4 text-electric dark:text-cyanAccent" />
             </a>
           </motion.div>
@@ -106,13 +106,13 @@ export const Hero: React.FC = () => {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.6, delay: 0.34 }}
-            className="mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-mutedInk"
+            className="mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-center text-xs text-mutedInk"
           >
             <span>Built for your devices. Designed for seamless sharing.</span>
             <span className="hidden sm:inline opacity-30">•</span>
             <span className="inline-flex items-center gap-1.5 font-medium text-ink">
               <CheckCircle2 className="h-3.5 w-3.5 text-electric dark:text-cyanAccent" />
-              macOS DMG · Windows EXE · Android APK · iOS Preview IPA
+              Windows · macOS · Android · iOS
             </span>
           </motion.div>
         </div>
@@ -126,7 +126,7 @@ export const Hero: React.FC = () => {
           onMouseMove={handleMouseMove}
           onMouseLeave={handleMouseLeave}
           style={{ perspective: 1400 }}
-          className="relative mx-auto mt-14 max-w-6xl"
+          className="relative mx-auto mt-10 max-w-6xl sm:mt-14"
         >
           <motion.div style={{ rotateX, rotateY }} className="relative">
             {/* Connectivity Arcs (Desktop) */}
@@ -162,12 +162,13 @@ export const Hero: React.FC = () => {
               />
             </svg>
 
-            <div className="relative grid grid-cols-1 items-end gap-6 lg:grid-cols-12 lg:gap-4">
+            <p className="mb-4 text-center text-xs font-medium text-mutedInk lg:hidden">Swipe to explore all four devices <span aria-hidden="true">→</span></p>
+            <div className="hero-device-gallery relative grid grid-cols-[repeat(4,82%)] items-center gap-4 overflow-x-auto pb-5 snap-x snap-mandatory sm:grid-cols-[repeat(4,56%)] lg:grid-cols-12 lg:items-end lg:gap-4 lg:overflow-visible lg:pb-0">
               {/* Android */}
               <motion.div
                 whileHover={{ y: -8, scale: 1.02 }}
                 transition={{ type: 'spring', stiffness: 320, damping: 24 }}
-                className="order-3 mx-auto w-[210px] sm:w-[225px] lg:order-1 lg:col-span-2 lg:w-full lg:-mr-6 lg:translate-y-4 z-20"
+                className="order-3 mx-auto w-full max-w-[220px] snap-center lg:order-1 lg:col-span-2 lg:max-w-none lg:-mr-6 lg:translate-y-4 z-20"
               >
                 <div className="mb-2 flex items-center justify-center gap-1.5 text-[11px] font-medium text-mutedInk">
                   <span className="h-1.5 w-1.5 rounded-full bg-electric" />
@@ -184,7 +185,7 @@ export const Hero: React.FC = () => {
               <motion.div
                 whileHover={{ y: -6, scale: 1.015 }}
                 transition={{ type: 'spring', stiffness: 300, damping: 25 }}
-                className="order-1 lg:order-2 lg:col-span-5 z-30"
+                className="order-1 w-full snap-center lg:order-2 lg:col-span-5 z-30"
               >
                 <div className="mb-2 flex items-center justify-center gap-2 text-xs font-semibold text-ink">
                   <Sparkles className="h-3.5 w-3.5 text-electric dark:text-cyanAccent" />
@@ -193,8 +194,6 @@ export const Hero: React.FC = () => {
                 <MacBookFrame
                   src="/assets/screenshots/macos/macos-dashboard.jpg"
                   alt="ClipShare macOS Dynamic Island dashboard interface"
-                  notchOverlaySrc="/assets/screenshots/macos/macos-notch.png"
-                  notchOverlayAlt="ClipShare expanded Liquid Glass Dynamic Notch"
                   priority
                 />
               </motion.div>
@@ -203,7 +202,7 @@ export const Hero: React.FC = () => {
               <motion.div
                 whileHover={{ y: -6, scale: 1.015 }}
                 transition={{ type: 'spring', stiffness: 300, damping: 25 }}
-                className="order-2 lg:order-3 lg:col-span-3 lg:-ml-4 z-20 lg:translate-y-2"
+                className="order-2 w-full snap-center lg:order-3 lg:col-span-3 lg:-ml-4 z-20 lg:translate-y-2"
               >
                 <div className="mb-2 flex items-center justify-center gap-1.5 text-[11px] font-medium text-mutedInk">
                   <span className="h-1.5 w-1.5 rounded-full bg-cyanAccent" />
@@ -220,7 +219,7 @@ export const Hero: React.FC = () => {
               <motion.div
                 whileHover={{ y: -8, scale: 1.02 }}
                 transition={{ type: 'spring', stiffness: 320, damping: 24 }}
-                className="order-4 mx-auto w-[205px] sm:w-[220px] lg:order-4 lg:col-span-2 lg:w-full lg:-ml-5 lg:translate-y-5 z-20"
+                className="order-4 mx-auto w-full max-w-[220px] snap-center lg:order-4 lg:col-span-2 lg:max-w-none lg:-ml-5 lg:translate-y-5 z-20"
               >
                 <div className="mb-2 flex items-center justify-center gap-1.5 text-[11px] font-medium text-mutedInk">
                   <span className="h-1.5 w-1.5 rounded-full bg-violetAccent" />
@@ -236,7 +235,7 @@ export const Hero: React.FC = () => {
           </motion.div>
 
           {/* Floating Telemetry Pill */}
-          <div className="surface-glass mx-auto mt-10 flex max-w-2xl flex-wrap items-center justify-center gap-3 rounded-2xl px-5 py-3 text-xs text-mutedInk">
+          <div className="surface-glass mx-auto mt-5 flex max-w-2xl flex-wrap items-center justify-center gap-2 rounded-2xl px-4 py-3 text-center text-xs text-mutedInk sm:mt-10 sm:gap-3 sm:px-5">
             <span className="inline-flex items-center gap-2 font-semibold text-ink">
               <span className="relative flex h-2 w-2">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyanAccent opacity-75" />

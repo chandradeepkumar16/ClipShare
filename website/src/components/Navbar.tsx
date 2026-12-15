@@ -48,7 +48,7 @@ export const Navbar: React.FC = () => {
             <a
               key={item.href}
               href={item.href}
-              className="whitespace-nowrap text-sm font-medium text-mutedInk transition-colors hover:text-ink focus:outline-none focus-visible:text-ink"
+              className="signal-nav-link whitespace-nowrap text-sm font-medium text-mutedInk transition-colors hover:text-ink focus:outline-none focus-visible:text-ink"
             >
               {item.label}
             </a>
@@ -109,7 +109,7 @@ export const Navbar: React.FC = () => {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -8 }}
           transition={{ duration: 0.2 }}
-          className="lg:hidden border-t border-hairline bg-canvas/95 backdrop-blur-xl px-4 pb-6 pt-3"
+          className="lg:hidden max-h-[calc(100dvh-4rem)] overflow-y-auto border-t border-hairline bg-canvas/95 backdrop-blur-xl px-4 pb-6 pt-3"
         >
           <nav className="flex flex-col gap-1" aria-label="Mobile Navigation">
             {SITE_CONFIG.navLinks.map((item) => (

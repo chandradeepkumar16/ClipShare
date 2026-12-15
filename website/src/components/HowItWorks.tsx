@@ -22,16 +22,16 @@ const STEPS = [
     icon: <Zap className="h-5 w-5 text-violetAccent" />,
     title: 'Share Instantly',
     description:
-      'Copy text, send images or PDFs to one device or your whole group, control media playback, and answer calls directly over your local Wi-Fi.',
+      'Copy text, send images or PDFs to one trusted device or your whole group, and keep everything on your local Wi-Fi.',
   },
 ];
 
 const VERIFIED_ROUTES = [
-  { from: 'Android', to: 'Windows', tag: 'Clipboard · Files · Screen · Calls' },
-  { from: 'Android', to: 'macOS', tag: 'Clipboard · Files · Dynamic Notch · Calls' },
-  { from: 'iPhone', to: 'Windows', tag: 'Paste & Send · Photos · PDFs · Trackpad' },
-  { from: 'iPhone', to: 'macOS', tag: 'SwiftUI Sync · Pairing · Mirror · Trackpad' },
-  { from: 'macOS', to: 'Windows', tag: 'Auto-clipboard · Folders · Group Relay' },
+  { from: 'Android', to: 'Windows', tag: 'Clipboard · Files' },
+  { from: 'Android', to: 'macOS', tag: 'Clipboard · Files' },
+  { from: 'iPhone', to: 'Windows', tag: 'Paste & Send · Photos · PDFs' },
+  { from: 'iPhone', to: 'macOS', tag: 'Photos · Documents · Text' },
+  { from: 'macOS', to: 'Windows', tag: 'Clipboard · Folders' },
 ];
 
 export const HowItWorks: React.FC = () => {

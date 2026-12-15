@@ -16,8 +16,7 @@ export const Footer: React.FC = () => {
               <span className="text-base font-bold text-ink">ClipShare</span>
             </a>
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-mutedInk">
-              Cross-platform Wi-Fi clipboard sync, image &amp; PDF transfers, Dynamic Notch HUD,
-              and private group pairing across Android, Windows, macOS, and iOS.
+              Local Wi-Fi clipboard and file sharing across Android, Windows, macOS, and iOS.
             </p>
           </div>
 
@@ -33,8 +32,8 @@ export const Footer: React.FC = () => {
                   </a>
                 </li>
                 <li>
-                  <a href="#notch-studio" className="hover:text-ink transition-colors">
-                    Notch HUD
+                  <a href="#signal-canvas" className="hover:text-ink transition-colors">
+                    Live Demo
                   </a>
                 </li>
                 <li>
@@ -43,7 +42,7 @@ export const Footer: React.FC = () => {
                   </a>
                 </li>
                 <li>
-                  <a href="#platforms" className="hover:text-ink transition-colors">
+                  <a href="#download" className="hover:text-ink transition-colors">
                     Platforms
                   </a>
                 </li>
@@ -94,7 +93,7 @@ export const Footer: React.FC = () => {
                   </a>
                 </li>
                 <li>
-                  <a href="#showcase" className="hover:text-ink transition-colors">
+                  <a href="#signal-canvas" className="hover:text-ink transition-colors">
                     App Showcase
                   </a>
                 </li>

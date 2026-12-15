@@ -7,7 +7,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     question: 'What is ClipShare?',
     answer:
-      'ClipShare is a cross-platform local-network productivity application that synchronizes clipboard text, images, PDFs, files, media controls, and phone notifications across Android, Windows, macOS, and iOS without relying on cloud servers.',
+      'ClipShare connects Android, Windows, macOS, and iOS over local Wi-Fi to share clipboard text, photos, PDFs, and files without relying on cloud storage.',
   },
   {
     question: 'Which platforms are supported?',
@@ -42,7 +42,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     question: 'How do I install ClipShare on Android?',
     answer:
-      'Click Download APK in the Download Center to save ClipShare.apk, open it on your Android phone (Android 8.0 or later), allow installation from your browser/Files app if prompted, and grant Notification Sync + Phone permissions when asked.',
+      'Click Download APK in the Download Center to save ClipShare.apk, open it on your Android phone (Android 8.0 or later), and allow installation from your browser or Files app if prompted.',
   },
   {
     question: 'How do I install ClipShare on Windows and macOS?',

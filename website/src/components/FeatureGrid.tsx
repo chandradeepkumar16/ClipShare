@@ -32,19 +32,18 @@ export const FeatureGrid: React.FC = () => {
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-2xl text-center">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-electric dark:text-cyanAccent">
-            Designed For Everyday Speed
+            Phase 01 · The essentials
           </p>
           <h2 className="mt-3 text-3xl font-bold tracking-tight text-ink sm:text-4xl">
-            Everything your clipboard and files should have always done.
+            Start with the connection that matters.
           </h2>
           <p className="mt-4 text-base text-mutedInk leading-relaxed">
-            Purpose-built capabilities verified across the ClipShare desktop, mobile, and
-            network protocol implementations.
+            One seamless first chapter across Windows, macOS, Android, and iOS. Every connection starts a new way to move.
           </p>
         </div>
 
-        <div className="mt-14 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          {CORE_FEATURES.map((feat, index) => (
+        <div className="mt-14 grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-5">
+          {CORE_FEATURES.filter(feat => ['universal-clipboard', 'instant-files', 'nearby-discovery', 'cross-platform', 'privacy-first'].includes(feat.id)).map((feat, index) => (
             <motion.article
               key={feat.id}
               initial={{ opacity: 0, y: 18 }}
@@ -52,7 +51,7 @@ export const FeatureGrid: React.FC = () => {
               viewport={{ once: true, amount: 0.15 }}
               transition={{ duration: 0.42, delay: index * 0.04 }}
               whileHover={{ y: -5 }}
-              className="group surface-glass flex flex-col justify-between rounded-2xl p-6 transition-all duration-300 hover:border-electric/35"
+              className={`signal-feature-card group surface-glass flex flex-col justify-between rounded-2xl p-6 transition-all duration-300 hover:border-electric/35 ${index === 4 ? 'sm:col-span-2 xl:col-span-1' : ''}`}
             >
               <div>
                 <div className="flex items-center justify-between gap-2">

@@ -4,6 +4,8 @@ export type AvailabilityStatus = 'available' | 'preview' | 'coming-soon' | 'unav
 
 export type ArtifactSourceType = 'local-dev' | 'published-release';
 
+const GITHUB_RELEASE = 'https://github.com/chandradeepkumar16/ClipShare/releases/latest/download';
+
 export interface ReleaseFormatOption {
   label: string;
   extension: string;
@@ -35,7 +37,7 @@ export interface PlatformReleaseConfig {
 
 /**
  * Single Source of Truth for ClipShare installers across all four platforms.
- * Drop updated artifacts into public/downloads/<platform>/ or point URLs to CDN storage.
+ * Public installer links resolve to assets attached to the latest GitHub Release.
  */
 export const RELEASES: Record<PlatformId, PlatformReleaseConfig> = {
   macos: {
@@ -43,11 +45,11 @@ export const RELEASES: Record<PlatformId, PlatformReleaseConfig> = {
     name: 'macOS',
     version: '1.0.0',
     releaseDate: '2026-12-13',
-    availability: 'available',
-    availabilityLabel: 'Available',
-    sourceType: 'local-dev',
-    fileName: 'ClipShare-macOS-1.0.0.dmg',
-    downloadUrl: '/downloads/macos/ClipShare-macOS-1.0.0.dmg',
+    availability: 'coming-soon',
+    availabilityLabel: 'Coming soon',
+    sourceType: 'published-release',
+    fileName: null,
+    downloadUrl: null,
     fileSize: '2.4 MB',
     minOsVersion: 'macOS 14.0 Sonoma or later',
     architecture: 'Apple Silicon (arm64)',
@@ -59,22 +61,22 @@ export const RELEASES: Record<PlatformId, PlatformReleaseConfig> = {
         extension: '.pkg',
         fileName: 'ClipShare-macOS-1.0.0.pkg',
         fileSize: '1.8 MB',
-        downloadUrl: '/downloads/macos/ClipShare-macOS-1.0.0.pkg',
-        sourceType: 'local-dev',
+        downloadUrl: `${GITHUB_RELEASE}/ClipShare-macOS-1.0.0.pkg`,
+        sourceType: 'published-release',
       },
       {
         label: 'Portable ZIP',
         extension: '.zip',
         fileName: 'ClipShare-macOS-1.0.0.zip',
         fileSize: '1.9 MB',
-        downloadUrl: '/downloads/macos/ClipShare-macOS-1.0.0.zip',
-        sourceType: 'local-dev',
+        downloadUrl: `${GITHUB_RELEASE}/ClipShare-macOS-1.0.0.zip`,
+        sourceType: 'published-release',
       },
     ],
     releaseNotes: [
-      'Liquid Glass Dynamic Notch overlay with live media, SIM/WhatsApp calls & drag-and-drop tray',
-      'Displays all Wi-Fi discovered peers with trusted, admin-relay & pairing states',
-      'Private group ECDH P-256 pairing with HMAC-SHA256 authenticated sync & dedicated uninstaller',
+      'Local Wi-Fi device discovery and private group pairing',
+      'Clipboard text exchange and file sharing',
+      'Native Mac companion with dedicated uninstall option',
     ],
   },
   windows: {
@@ -84,18 +86,18 @@ export const RELEASES: Record<PlatformId, PlatformReleaseConfig> = {
     releaseDate: '2026-12-12',
     availability: 'available',
     availabilityLabel: 'Available',
-    sourceType: 'local-dev',
+    sourceType: 'published-release',
     fileName: 'ClipShare-Setup-1.0.0.exe',
-    downloadUrl: '/downloads/windows/ClipShare-Setup-1.0.0.exe',
+    downloadUrl: `${GITHUB_RELEASE}/ClipShare-Setup-1.0.0.exe`,
     fileSize: '15.0 MB',
     minOsVersion: 'Windows 10 / Windows 11',
     architecture: '64-bit (x64)',
     ctaLabel: 'Download for Windows',
     distributionNote: 'NSIS installer bundling ClipShare server, Edge companion window & WPF notch.',
     releaseNotes: [
-      'Persistent Win32 clipboard monitor (~300 ms checks) with automatic echo suppression',
-      'Windows WPF Dynamic Notch with instant CoreAudio hardware volume & media playback bar',
-      'mDNS + bounded LAN scan, multi-file receiving & clean Windows Settings uninstaller',
+      'Automatic clipboard text exchange with trusted devices',
+      'Local network discovery and direct file transfer',
+      'Windows installer and clean uninstall workflow',
     ],
   },
   android: {
@@ -105,9 +107,9 @@ export const RELEASES: Record<PlatformId, PlatformReleaseConfig> = {
     releaseDate: '2026-12-13',
     availability: 'available',
     availabilityLabel: 'Available · APK Ready',
-    sourceType: 'local-dev',
+    sourceType: 'published-release',
     fileName: 'ClipShare.apk',
-    downloadUrl: '/downloads/android/ClipShare.apk',
+    downloadUrl: `${GITHUB_RELEASE}/ClipShare.apk`,
     fileSize: '13.8 MB',
     minOsVersion: 'Android 8.0 (API 26) or later',
     architecture: 'Universal (arm64-v8a / v7a)',
@@ -116,9 +118,9 @@ export const RELEASES: Record<PlatformId, PlatformReleaseConfig> = {
     installHint:
       'Tap the downloaded ClipShare.apk in your Android browser or Files app and allow installing from this browser if prompted.',
     releaseNotes: [
-      'Background ClipSyncService with NsdManager local Wi-Fi discovery & Quick Settings tile',
-      'System Share-sheet integration for text, photos, PDFs & multi-file transfers',
-      'Notification mirroring, SIM/WhatsApp call controls & phone screen mirroring + desktop trackpad',
+      'Nearby device discovery and trusted pairing',
+      'Share text, photos, PDFs, and files from Android',
+      'Send to one device or to your trusted group',
     ],
   },
   ios: {
@@ -126,11 +128,11 @@ export const RELEASES: Record<PlatformId, PlatformReleaseConfig> = {
     name: 'iOS',
     version: '1.0.0',
     releaseDate: '2026-12-13',
-    availability: 'preview',
-    availabilityLabel: 'Preview · Sideload IPA',
-    sourceType: 'local-dev',
-    fileName: 'ClipShare-iOS-1.0.0.ipa',
-    downloadUrl: '/downloads/ios/ClipShare-iOS-1.0.0.ipa',
+    availability: 'coming-soon',
+    availabilityLabel: 'Coming soon',
+    sourceType: 'published-release',
+    fileName: null,
+    downloadUrl: null,
     fileSize: '880 KB',
     minOsVersion: 'iOS 16.0 or later',
     architecture: 'arm64 (iPhone)',
@@ -140,10 +142,9 @@ export const RELEASES: Record<PlatformId, PlatformReleaseConfig> = {
     installHint:
       'iOS requires app signing for Safari downloads: import ClipShare-iOS-1.0.0.ipa into AltStore, SideStore, or Sideloadly on your Mac/PC to sign with your Apple ID and install onto your iPhone.',
     releaseNotes: [
-      'Live Dynamic Island & Lock Screen ActivityKit widget (iOS 16.2+) with clipboard, file, call & notification updates',
-      'SwiftUI interface with Bonjour/LAN discovery & manual IP targeting',
-      'Photos picker, PDF & document transfers to any paired device or trusted group',
-      'Desktop Screen Mirror viewer, responsive Touchpad controller & ECDH pairing',
+      'SwiftUI companion with local Wi-Fi discovery',
+      'Paste and send text to trusted devices',
+      'Share photos, PDFs, and documents across your group',
     ],
   },
 };

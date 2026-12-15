@@ -20,7 +20,7 @@ export const CORE_FEATURES: ProductFeature[] = [
     iconName: 'clipboard',
     title: 'Universal Clipboard',
     description:
-      'Copy links, code snippets, or notes on one device and access them immediately across your paired desktops and phones without touching email or messaging apps.',
+      'Copy once and keep moving. Links, code, and notes appear across your trusted desktops and phones, ready at the moment inspiration strikes.',
     badge: 'All 4 Platforms',
   },
   {
@@ -28,7 +28,7 @@ export const CORE_FEATURES: ProductFeature[] = [
     iconName: 'files',
     title: 'Instant File & PDF Sharing',
     description:
-      'Transfer photos, PDFs, folders, and documents directly over Wi-Fi with progress indicators, file type checks, and duplicate transfer prevention.',
+      'Send the big idea, not a cloud link. Photos, PDFs, folders, and documents travel directly over Wi-Fi with clear progress and smart duplicate protection.',
     badge: 'No Size Quotas',
   },
   {
@@ -36,7 +36,7 @@ export const CORE_FEATURES: ProductFeature[] = [
     iconName: 'radar',
     title: 'Nearby Wi-Fi Discovery',
     description:
-      'Finds compatible ClipShare devices automatically via mDNS (_clipshare._tcp), bounded subnet scanning, or direct manual IP entry across ports 52520–52522.',
+      'Your devices find each other on the local network, so the next transfer feels effortless. Automatic discovery and direct IP entry keep every trusted device within reach.',
     badge: 'Zero Config',
   },
   {
@@ -52,7 +52,7 @@ export const CORE_FEATURES: ProductFeature[] = [
     iconName: 'devices',
     title: 'True Cross-Platform Bridge',
     description:
-      'Built natively for each OS (SwiftUI on macOS & iOS, Kotlin/Compose on Android, Node & WPF on Windows) around one shared discovery and pairing protocol.',
+      'One connected experience, four native homes. Windows, macOS, Android, and iOS work together while each app feels at home on its own platform.',
     badge: 'Win · Mac · Android · iOS',
   },
   {
@@ -76,7 +76,7 @@ export const CORE_FEATURES: ProductFeature[] = [
     iconName: 'shield',
     title: 'Privacy-Focused Local Architecture',
     description:
-      'No mandatory cloud account and no cloud file buckets. Devices pair with a visual 6-digit ECDH code and authenticate every action directly on your local Wi-Fi.',
+      'Keep the connection yours. Pair trusted devices with a visual code and move your everyday content directly over local Wi-Fi, without a mandatory cloud account.',
     badge: 'Local Network Only',
   },
 ];
