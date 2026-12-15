@@ -1,4 +1,4 @@
-ClipShare Universal Media Bridge (macOS & Windows)
+NearBind Universal Media Bridge (macOS & Windows)
 ===================================================
 
 Loads lightweight media detection & playback control for YouTube, Netflix,

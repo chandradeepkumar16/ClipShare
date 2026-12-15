@@ -1,13 +1,14 @@
 {
-  "name": "clipshare-desktop",
+  "name": "nearbind-desktop",
   "version": "1.0.0",
-  "description": "ClipShare PC companion: auto-discovers Android/iOS/PCs on Wi-Fi and syncs clipboard",
+  "description": "NearBind desktop companion for local Wi-Fi clipboard and file sharing",
   "main": "server.js",
   "type": "commonjs",
   "bin": "server.js",
   "pkg": {
     "assets": [
       "public/**/*",
+      "icon.ico",
       "browser-extension/**/*",
       "node_modules/clipboardy/fallbacks/**/*",
       "node_modules/screenshot-desktop/lib/win32/*.bat",
@@ -22,7 +23,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "build:exe": "node sync-browser-extension.js && pkg server.js --targets node18-win-x64 --output ClipShare.exe && node set-gui-subsystem.js ClipShare.exe",
+    "build:exe": "node sync-browser-extension.js && pkg server.js --targets node18-win-x64 --output NearBind.exe && node finalize-pkg-exe.js NearBind.exe && node set-gui-subsystem.js NearBind.exe",
     "build:installer": "build.bat"
   },
   "dependencies": {
@@ -33,6 +34,7 @@
     "screenshot-desktop": "^1.15.7"
   },
   "devDependencies": {
-    "pkg": "5.8.1"
+    "pkg": "5.8.1",
+    "rcedit": "^5.0.2"
   }
 }

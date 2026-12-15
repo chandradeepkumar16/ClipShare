@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">ClipShare</string>
-    <string name="accessibility_desc">Allows ClipShare to detect copied text and images automatically in the background for instant AirDrop sync.</string>
+    <string name="app_name">NearBind</string>
+    <string name="accessibility_desc">Allows NearBind to detect copied text and images automatically in the background for instant AirDrop sync.</string>
 </resources>

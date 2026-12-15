@@ -79,7 +79,7 @@ const ShowcaseVisualCard: React.FC<{
                 className="mx-auto w-full max-w-[540px] rounded-xl"
               />
               <p className="mt-3 text-center text-xs text-mutedGrey">
-                Actual expanded ClipShare macOS Notch HUD with live media bar, clipboard preview &amp; quick actions.
+                Actual expanded NearBind macOS Notch HUD with live media bar, clipboard preview &amp; quick actions.
               </p>
             </div>
           )}
@@ -113,7 +113,7 @@ export const PlatformShowcase: React.FC<Props> = ({ onDownloadNotify }) => {
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-2xl text-center">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-electric dark:text-cyanAccent">
-            See ClipShare in Action
+            See NearBind in Action
           </p>
           <h2 className="mt-3 text-3xl font-bold tracking-tight text-ink sm:text-4xl">
             Native craft on every screen.

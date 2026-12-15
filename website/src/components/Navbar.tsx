@@ -34,12 +34,12 @@ export const Navbar: React.FC = () => {
           className="group flex items-center gap-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-electric rounded-lg"
         >
           <img
-            src="/assets/logo/clipshare-icon.png"
-            alt="ClipShare logo"
+            src="/assets/logo/nearbind-icon.png"
+            alt="NearBind logo"
             className="h-8 w-8 rounded-lg shadow-sm ring-1 ring-hairline transition-transform duration-200 group-hover:scale-105"
           />
           <span className="text-[17px] font-semibold tracking-tight text-ink">
-            ClipShare
+            NearBind
           </span>
         </a>
 
@@ -130,7 +130,7 @@ export const Navbar: React.FC = () => {
               className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-electric px-4 py-3 text-sm font-semibold text-white"
             >
               <Download className="h-4 w-4" />
-              <span>Download ClipShare</span>
+              <span>Download NearBind</span>
             </a>
           </div>
         </motion.div>

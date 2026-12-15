@@ -155,6 +155,9 @@ private fun ConnectionSignalPill(state: GroupConnectionState, onlineCount: Int) 
 
 class MainActivity : ComponentActivity() {
 
+    private var notificationSyncEnabledState by mutableStateOf(false)
+    private var notificationAccessGrantedState by mutableStateOf(false)
+
     private val quitReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ClipSyncService.ACTION_QUIT) finishAffinity()
@@ -359,8 +362,8 @@ class MainActivity : ComponentActivity() {
                         onDeleteHistoryFile = { record -> FileHistoryStore.getInstance(this@MainActivity).removeRecord(record.id) },
                         onClearFileHistory = { FileHistoryStore.getInstance(this@MainActivity).clearHistory() },
                         onRescan = { syncService?.discoveryManager?.rescan() },
-                        notificationSyncEnabled = NotificationSyncPreferences.enabled(this@MainActivity),
-                        notificationAccessGranted = NotificationSyncPreferences.listenerAllowed(this@MainActivity),
+                        notificationSyncEnabled = notificationSyncEnabledState,
+                        notificationAccessGranted = notificationAccessGrantedState,
                         onOpenNotificationSettings = { startActivity(Intent(this@MainActivity, NotificationSyncSettingsActivity::class.java)) }
                     )
                 }
@@ -370,6 +373,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        notificationSyncEnabledState = NotificationSyncPreferences.enabled(this)
+        notificationAccessGrantedState = NotificationSyncPreferences.listenerAllowed(this)
         clipboardManager.addPrimaryClipChangedListener(clipboardChangeListener)
         val serviceIntent = Intent(this, ClipSyncService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -867,7 +872,7 @@ fun ModernClipScreen(
                 ) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(connectionState.color))
                     Spacer(Modifier.width(10.dp))
-                    Text("ClipShare", fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                    Text("NearBind", fontWeight = FontWeight.Bold, fontSize = 15.sp,
                         color = Color.White, letterSpacing = (-0.3).sp)
                     Spacer(Modifier.width(8.dp))
                     ConnectionSignalPill(
@@ -1122,7 +1127,9 @@ fun ModernClipScreen(
                         Text(if (!notificationSyncEnabled) "Off · choose what to share" else if (notificationAccessGranted) "On · private notifications are filtered" else "Setup required · grant notification access",
                             color = Color(0xFF9699A3), fontSize = 11.sp)
                     }
-                    TextButton(onClick = onOpenNotificationSettings) { Text("Set up", color = Color(0xFF0A84FF)) }
+                    TextButton(onClick = onOpenNotificationSettings) {
+                        Text(if (notificationSyncEnabled && notificationAccessGranted) "Manage" else "Set up", color = Color(0xFF0A84FF))
+                    }
                 }
             }
 

@@ -1,7 +1,7 @@
 // Set the packaged Windows executable to the GUI subsystem. The development
 // entry point stays a console application so npm start still shows logs.
 const fs = require('fs');
-const target = process.argv[2] || 'ClipShare.exe';
+const target = process.argv[2] || 'NearBind.exe';
 const fd = fs.openSync(target, 'r+');
 try {
   const header = Buffer.alloc(512);

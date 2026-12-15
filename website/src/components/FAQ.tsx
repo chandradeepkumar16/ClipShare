@@ -17,7 +17,7 @@ export const FAQ: React.FC = () => {
             Frequently asked questions
           </h2>
           <p className="mt-4 text-base text-mutedInk">
-            Practical answers grounded directly in ClipShare’s real cross-platform behavior.
+            Practical answers grounded directly in NearBind’s real cross-platform behavior.
           </p>
         </div>
 

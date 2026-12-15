@@ -35,6 +35,7 @@
 		1126 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1229 /* WidgetKit.framework */; };
 		1127 /* ActivityKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1230 /* ActivityKit.framework */; };
 		1128 /* ClipShareLiveActivityExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1228 /* ClipShareLiveActivityExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		1190 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1290 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -64,7 +65,7 @@
 /* Begin PBXFileReference section */
 		1201 /* ClipShareApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipShareApp.swift; sourceTree = "<group>"; };
 		1202 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		1203 /* ClipShare.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ClipShare.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1203 /* ClipShare.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NearBind.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		1204 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		1205 /* PreferencesAndTrustStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreferencesAndTrustStore.swift; sourceTree = "<group>"; };
 		1206 /* NetworkDiscoveryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkDiscoveryManager.swift; sourceTree = "<group>"; };
@@ -92,6 +93,7 @@
 		1228 /* ClipShareLiveActivityExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ClipShareLiveActivityExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		1229 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		1230 /* ActivityKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ActivityKit.framework; path = System/Library/Frameworks/ActivityKit.framework; sourceTree = SDKROOT; };
+		1290 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -141,6 +143,7 @@
 				1224 /* IosDynamicIslandManager.swift */,
 				1403 /* LiveActivityWidget */,
 				1202 /* Info.plist */,
+				1290 /* Assets.xcassets */,
 				1402 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -174,6 +177,7 @@
 				1801 /* Sources */,
 				1301 /* Frameworks */,
 				1351 /* Embed Foundation Extensions */,
+				1390 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -181,7 +185,7 @@
 				1702 /* PBXTargetDependency */,
 			);
 			name = ClipShare;
-			productName = ClipShare;
+			productName = NearBind;
 			productReference = 1203 /* ClipShare.app */;
 			productType = "com.apple.product-type.application";
 		};
@@ -229,6 +233,7 @@
 		};
 /* End PBXProject section */
 
+		1390 /* Resources */ = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ( 1190 /* Assets.xcassets in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
 /* Begin PBXSourcesBuildPhase section */
 		1801 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -287,13 +292,14 @@
 				CODE_SIGN_STYLE = Automatic;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = Info.plist;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.clipshare.ios;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = NearBind;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 			};
@@ -306,13 +312,14 @@
 				CODE_SIGN_STYLE = Automatic;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = Info.plist;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.clipshare.ios;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = NearBind;
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 			};
@@ -351,7 +358,7 @@
 				);
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.clipshare.ios.LiveActivity;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = NearBindLiveActivityExtension;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
@@ -376,7 +383,7 @@
 				);
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.clipshare.ios.LiveActivity;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = NearBindLiveActivityExtension;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;

@@ -331,7 +331,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                                     val process = android.app.ActivityManager.RunningAppProcessInfo()
                                     android.app.ActivityManager.getMyMemoryState(process)
                                     if (process.importance != android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) {
-                                        call.respond(HttpStatusCode.Conflict, ApiErrorResponse("On your phone, open ClipShare > Notification sync > Allow remote answering, then enable Display over other apps."))
+                                        call.respond(HttpStatusCode.Conflict, ApiErrorResponse("On your phone, open NearBind > Notification sync > Allow remote answering, then enable Display over other apps."))
                                         return@post
                                     }
                                 }
@@ -425,7 +425,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                         ClipSyncService.instance?.markReceivedClipboard(payload.text)
                         val applied = try {
                             withContext(Dispatchers.Main) {
-                                val clip = ClipData.newPlainText("ClipShare", payload.text)
+                                val clip = ClipData.newPlainText("NearBind", payload.text)
                                 clipboardManager.setPrimaryClip(clip)
                                 clipboardManager.primaryClip?.getItemAt(0)?.coerceToText(this@ClipboardSyncEngine.context)?.toString() == payload.text
                             }

@@ -22,11 +22,11 @@ export const PLATFORM_SHOWCASES: PlatformShowcaseData[] = [
     eyebrow: 'Native SwiftUI & AppKit',
     headline: 'A Mac companion that lives inside your hardware notch.',
     description:
-      'Built from the ground up in SwiftUI and AppKit, ClipShare brings a broadened Liquid Glass Dynamic Notch above every Space — keeping clipboard drops, calls, and media playback one hover away.',
+      'Built from the ground up in SwiftUI and AppKit, NearBind brings a broadened Liquid Glass Dynamic Notch above every Space — keeping clipboard drops, calls, and media playback one hover away.',
     screenshotUrl: '/assets/screenshots/macos/macos-dashboard.jpg',
-    screenshotAlt: 'ClipShare macOS desktop dashboard showing connected devices, live media bar and terminal activity',
+    screenshotAlt: 'NearBind macOS desktop dashboard showing connected devices, live media bar and terminal activity',
     secondaryScreenshotUrl: '/assets/screenshots/macos/macos-notch.png',
-    secondaryScreenshotAlt: 'ClipShare Liquid Glass Dynamic Notch expanded on macOS',
+    secondaryScreenshotAlt: 'NearBind Liquid Glass Dynamic Notch expanded on macOS',
     formFactor: 'macbook',
     stackBadge: 'SwiftUI · AppKit · macOS 14+',
     highlights: [
@@ -45,14 +45,14 @@ export const PLATFORM_SHOWCASES: PlatformShowcaseData[] = [
     description:
       'Combining an embedded Express & mDNS local server, a persistent Win32 clipboard sequence monitor, and a floating WPF Dynamic Notch overlay for zero-friction desktop transfers.',
     screenshotUrl: '/assets/screenshots/windows/windows-dashboard.png',
-    screenshotAlt: 'ClipShare Windows desktop web dashboard with live media player, snippet cards and terminal logs',
+    screenshotAlt: 'NearBind Windows desktop web dashboard with live media player, snippet cards and terminal logs',
     formFactor: 'windows',
     stackBadge: 'Node · PowerShell WPF · Win10/11',
     highlights: [
       'Persistent Win32 clipboard monitor (~300 ms checks) with verified readback',
       'Windows WPF Dynamic Notch with instant hardware CoreAudio volume & media bar',
       'mDNS + bounded LAN scan discovering Android, macOS, Windows & iOS devices',
-      'Receives images, PDFs, and multi-file uploads straight to Downloads/ClipShare',
+      'Receives images, PDFs, and multi-file uploads straight to Downloads/NearBind',
       'Full Windows NSIS installer, Start Menu shortcuts & clean uninstall workflow',
     ],
   },
@@ -62,9 +62,9 @@ export const PLATFORM_SHOWCASES: PlatformShowcaseData[] = [
     eyebrow: 'Kotlin + Jetpack Compose',
     headline: 'Share straight from any app — or the background.',
     description:
-      'Designed with Jetpack Compose and an always-ready foreground service (`ClipSyncService`), ClipShare integrates right into Android’s system Share sheet, Quick Settings tile, and notification listener.',
+      'Designed with Jetpack Compose and an always-ready foreground service (`ClipSyncService`), NearBind integrates right into Android’s system Share sheet, Quick Settings tile, and notification listener.',
     screenshotUrl: '/assets/screenshots/android/android-app.png',
-    screenshotAlt: 'ClipShare Android Jetpack Compose interface displaying paired desktop devices, screen mirroring and sync composer',
+    screenshotAlt: 'NearBind Android Jetpack Compose interface displaying paired desktop devices, screen mirroring and sync composer',
     formFactor: 'android',
     stackBadge: 'Kotlin · Compose · API 26+',
     highlights: [
@@ -83,7 +83,7 @@ export const PLATFORM_SHOWCASES: PlatformShowcaseData[] = [
     description:
       'A sleek dark SwiftUI companion for iPhone supporting instant paste-and-send, Photos picker transfers, PDF previews, and remote desktop control — engineered with shared ECDH pairing parity.',
     screenshotUrl: '/assets/screenshots/ios/ios-app.png',
-    screenshotAlt: 'ClipShare iOS app running live on iPhone showing connected MacBook Air and Android peers on local Wi-Fi',
+    screenshotAlt: 'NearBind iOS app running live on iPhone showing connected MacBook Air and Android peers on local Wi-Fi',
     formFactor: 'ios',
     stackBadge: 'SwiftUI · Network.framework · iOS 16+',
     highlights: [
@@ -126,7 +126,7 @@ export const COMPATIBILITY_MATRIX: MatrixRow[] = [
   },
   {
     capability: 'Nearby Wi-Fi discovery & manual IP',
-    detail: 'mDNS (_clipshare._tcp) plus bounded LAN scan on ports 52520–52522',
+    detail: 'Nearby discovery plus bounded LAN scan on ports 52520–52522',
     macos: { state: 'supported', label: 'Bonjour + Scan' },
     windows: { state: 'supported', label: 'mDNS + Scan' },
     android: { state: 'supported', label: 'NsdManager' },

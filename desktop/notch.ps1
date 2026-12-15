@@ -151,7 +151,7 @@ $xaml = @'
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         WindowStyle="None" AllowsTransparency="True" Background="{x:Null}"
         Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize" ShowActivated="False"
-        Width="352" SizeToContent="Height" Title="ClipShare Notch"
+        Width="352" SizeToContent="Height" Title="NearBind Notch"
         WindowStartupLocation="Manual" UseLayoutRounding="True" SnapsToDevicePixels="True"
         FontFamily="Segoe UI Variable Text, Segoe UI">
   <Window.Resources>
@@ -391,7 +391,7 @@ $xaml = @'
         <Grid Grid.Row="0" Height="34">
           <!-- State A: Collapsed Minimal Bezel Wings -->
           <Grid x:Name="CollapsedHeader" Visibility="Visible" Background="Transparent" Cursor="Hand" Panel.ZIndex="2"
-                ToolTip="Hover or click to open ClipShare Notch | Right-click for quick menu | Drop files to send">
+                ToolTip="Hover or click to open NearBind Notch | Right-click for quick menu | Drop files to send">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="128"/>
               <ColumnDefinition Width="*"/>
@@ -404,7 +404,7 @@ $xaml = @'
                 <Image x:Name="CollapsedArtImage" Stretch="UniformToFill"/>
               </Border>
               <Ellipse x:Name="CollapsedStatusDot" Width="7" Height="7" Fill="#30D158" Margin="0,0,6,0" VerticalAlignment="Center"/>
-              <TextBlock x:Name="CollapsedLeftLabel" Text="ClipShare" Foreground="#EBFFFFFF" FontSize="11" FontWeight="SemiBold"
+              <TextBlock x:Name="CollapsedLeftLabel" Text="NearBind" Foreground="#EBFFFFFF" FontSize="11" FontWeight="SemiBold"
                          VerticalAlignment="Center" MaxWidth="92" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
 
@@ -433,7 +433,7 @@ $xaml = @'
           <Grid x:Name="PeekHeader" Visibility="Collapsed" Margin="16,0,16,0" Panel.ZIndex="2">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
               <Ellipse x:Name="PeekDot" Width="7" Height="7" Fill="#30D158" Margin="0,0,6,0" VerticalAlignment="Center"/>
-              <TextBlock Text="ClipShare" Foreground="#E5FFFFFF" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              <TextBlock Text="NearBind" Foreground="#E5FFFFFF" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
             </StackPanel>
             <TextBlock x:Name="PeekRightMeta" Text="0 linked" Foreground="#A6FFFFFF" FontSize="10.5" FontWeight="Medium"
                        HorizontalAlignment="Right" VerticalAlignment="Center"/>
@@ -488,11 +488,11 @@ $xaml = @'
               <Button x:Name="TuckBtn" Style="{StaticResource HeaderCircleBtn}" Margin="0,0,5,0" ToolTip="Tuck notch for 25 seconds">
                 <TextBlock Text="—" FontSize="10" FontWeight="Bold" Margin="0,-2,0,0"/>
               </Button>
-              <Button x:Name="DashboardBtn" Style="{StaticResource HeaderCircleBtn}" Margin="0,0,5,0" ToolTip="Open full ClipShare Dashboard">
+              <Button x:Name="DashboardBtn" Style="{StaticResource HeaderCircleBtn}" Margin="0,0,5,0" ToolTip="Open full NearBind Dashboard">
                 <Path Width="10" Height="9" Stretch="Uniform" Fill="#D8FFFFFF"
                       Data="M 1,1 H 9 V 8 H 1 Z M 2,3 H 8 V 7 H 2 Z"/>
               </Button>
-              <Button x:Name="QuitBtn" Style="{StaticResource HeaderCircleBtn}" Background="#24FF453A" Foreground="#FF6961" ToolTip="Quit ClipShare">
+              <Button x:Name="QuitBtn" Style="{StaticResource HeaderCircleBtn}" Background="#24FF453A" Foreground="#FF6961" ToolTip="Quit NearBind">
                 <Path Width="8" Height="8" Stretch="Uniform" Stroke="#FF6961" StrokeThickness="1.7"
                       Data="M 1,1 L 7,7 M 7,1 L 1,7"/>
               </Button>
@@ -505,7 +505,7 @@ $xaml = @'
         <Grid Grid.Row="1">
           <!-- Peek Body (406 x 50 live notification / progress pill) -->
           <Grid x:Name="PeekBody" Visibility="Collapsed" Margin="18,0,18,8" Cursor="Hand" Background="Transparent"
-                ToolTip="Click to expand ClipShare Notch">
+                ToolTip="Click to expand NearBind Notch">
             <!-- Peek Active Progress -->
             <Grid x:Name="PeekProgressPanel" Visibility="Collapsed" VerticalAlignment="Center">
               <Grid.ColumnDefinitions>
@@ -894,7 +894,7 @@ $xaml = @'
                 </StackPanel>
               </DockPanel>
 
-              <TextBlock x:Name="DevicesEmptyLabel" Text="No ClipShare devices found on this Wi-Fi network. Click Scan or + Add IP."
+              <TextBlock x:Name="DevicesEmptyLabel" Text="No NearBind devices found on this Wi-Fi network. Click Scan or + Add IP."
                          Foreground="#82FFFFFF" FontSize="11.5" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
               <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel x:Name="DevicesListPanel"/>
@@ -910,6 +910,11 @@ $xaml = @'
 
 $reader = [System.Xml.XmlReader]::Create([System.IO.StringReader]::new($xaml))
 $win = [System.Windows.Markup.XamlReader]::Load($reader)
+$win.Title = "NearBind Notch"
+$nearbindIcon = Join-Path $PSScriptRoot 'public\icon.png'
+if (Test-Path -LiteralPath $nearbindIcon) {
+    $win.Icon = [System.Windows.Media.Imaging.BitmapImage]::new([Uri]$nearbindIcon)
+}
 [Console]::Error.WriteLine("[notch] xaml_loaded_ms=$($script:notchStartupWatch.ElapsedMilliseconds)")
 # WebClient captures the current SynchronizationContext when an async request
 # starts. Without a dispatcher context its completion events run on a CLR
@@ -928,7 +933,7 @@ public static class ClipShareWindowSwitch {
 '@
 $script:dashboardHandle = [IntPtr]::Zero
 function Hide-DashboardWindow {
-    $windows = @(Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match 'ClipShare' })
+    $windows = @(Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match 'NearBind' })
     foreach ($process in $windows) {
         $script:dashboardHandle = $process.MainWindowHandle
         [ClipShareWindowSwitch]::ShowWindow($script:dashboardHandle, 0) | Out-Null
@@ -1610,7 +1615,7 @@ function Update-CallDurationUI {
         return
     }
     $elapsed = [Math]::Max(0, ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - [double]$call.startedAt) / 1000.0)
-    $duration = [TimeSpan]::FromSeconds([Math]::Floor($elapsed))
+    $duration = [TimeSpan]::FromSeconds([double][Math]::Floor($elapsed))
     $label = "Live call · {0:00}:{1:00}:{2:00}" -f [int][Math]::Floor($duration.TotalHours), $duration.Minutes, $duration.Seconds
     $peekCallDuration.Text = $label
     $expandedCallDuration.Text = $label
@@ -1754,7 +1759,7 @@ function Update-DropDeliveryUI {
     $peers = @($script:connectedPeers | Where-Object { $_ -and $_.address })
     if ($peers.Count -eq 0) {
         $lbl = New-Object System.Windows.Controls.TextBlock
-        $lbl.Text = "No connected ClipShare devices found yet. Add an IP or wait for discovery."
+        $lbl.Text = "No connected NearBind devices found yet. Add an IP or wait for discovery."
         $lbl.Foreground = $script:brushAmber
         $lbl.FontSize = 11
         $dropTargetButtons.Children.Add($lbl) | Out-Null
@@ -1821,7 +1826,8 @@ function Restore-NotchAfterFileAction {
 
 $script:lastHistorySig = ""
 function Rebuild-TrayHistoryUI($records) {
-    $sig = (@($records | Select-Object -First 12 | ForEach-Object { "$($_.id)|$($_.status)" }) -join ";")
+    $sigParts = @($records | Select-Object -First 12 | ForEach-Object { '{0}|{1}' -f $_.id, $_.status })
+    $sig = $sigParts -join ';'
     if ($sig -eq $script:lastHistorySig) { return }
     $script:lastHistorySig = $sig
     $trayHistoryList.Children.Clear()
@@ -1900,7 +1906,9 @@ function Rebuild-TrayHistoryUI($records) {
         $isSent = ($rec.direction -eq "SENT")
         $arrow = New-Object System.Windows.Controls.TextBlock
         $arrow.Text = if ($isSent) { "↑" } else { "↓" }
-        $arrow.Foreground = if ($rec.status -eq "FAILED") { $script:brushRed } elseif ($isSent) { $script:brushBlue } else { $script:brushGreen }
+        if ($rec.status -eq "FAILED") { $arrow.Foreground = $script:brushRed }
+        elseif ($isSent) { $arrow.Foreground = $script:brushBlue }
+        else { $arrow.Foreground = $script:brushGreen }
         $arrow.FontSize = 12
         $arrow.FontWeight = [System.Windows.FontWeights]::Bold
         $arrow.Margin = New-Object System.Windows.Thickness(0, 0, 8, 0)
@@ -2206,7 +2214,7 @@ function Update-NotchFromServerState($state) {
         if (-not $optimisticActive) { Update-PlayPauseUI $script:isMediaPlaying }
         Update-MediaArtworkUI ([string]$m.artworkBase64) ([string]$m.artworkUrl)
 
-        $collapsedLeftLabel.Text = if ($script:isMediaPlaying) { [string]$m.title } else { "ClipShare" }
+        $collapsedLeftLabel.Text = if ($script:isMediaPlaying) { [string]$m.title } else { "NearBind" }
         $collapsedWaveBars.Visibility = if ($script:isMediaPlaying) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     } else {
         $script:isMediaPlaying = $false
@@ -2222,7 +2230,7 @@ function Update-NotchFromServerState($state) {
         $mediaAppBadge.Visibility = [System.Windows.Visibility]::Collapsed
         Update-PlayPauseUI $false
         Update-MediaArtworkUI "" ""
-        $collapsedLeftLabel.Text = "ClipShare"
+        $collapsedLeftLabel.Text = "NearBind"
         $collapsedWaveBars.Visibility = [System.Windows.Visibility]::Collapsed
     }
 
@@ -2359,7 +2367,7 @@ function Update-NotchFromServerState($state) {
     } elseif ($script:remoteIndicatorShown) {
         $remoteStopBtn.Visibility = [System.Windows.Visibility]::Collapsed
         $headerActivityPill.Visibility = [System.Windows.Visibility]::Collapsed
-        $collapsedHeader.ToolTip = "Hover or click to open ClipShare Notch"
+        $collapsedHeader.ToolTip = "Hover or click to open NearBind Notch"
         $script:remoteIndicatorShown = $false
     }
     Update-ExpandedNotchHeight
@@ -2488,11 +2496,11 @@ $notchShell.Add_MouseRightButtonUp({
     Add-DarkMenuItem $cm "Move notch center" "#FFFFFF" { Set-NotchAnchor 'center' } | Out-Null
     Add-DarkMenuItem $cm "Move notch right" "#FFFFFF" { Set-NotchAnchor 'right' } | Out-Null
     $cm.Items.Add((New-Object System.Windows.Controls.Separator)) | Out-Null
-    Add-DarkMenuItem $cm "Open ClipShare Dashboard" "#FFFFFF" { Restore-Dashboard } | Out-Null
+    Add-DarkMenuItem $cm "Open NearBind Dashboard" "#FFFFFF" { Restore-Dashboard } | Out-Null
     Add-DarkMenuItem $cm "Tuck Notch for 25 Seconds" "#FFB340" { Tuck-Temporarily } | Out-Null
     $cm.Items.Add((New-Object System.Windows.Controls.Separator)) | Out-Null
-    Add-DarkMenuItem $cm "Uninstall ClipShare..." "#FF9F0A" { Invoke-UninstallClipShare } | Out-Null
-    Add-DarkMenuItem $cm "Quit ClipShare" "#FF453A" { Invoke-QuitClipShare } | Out-Null
+    Add-DarkMenuItem $cm "Uninstall NearBind..." "#FF9F0A" { Invoke-UninstallClipShare } | Out-Null
+    Add-DarkMenuItem $cm "Quit NearBind" "#FF453A" { Invoke-QuitClipShare } | Out-Null
 
     $cm.PlacementTarget = $notchShell
     $cm.IsOpen = $true
@@ -2601,8 +2609,8 @@ function Invoke-QuitClipShare {
 function Invoke-UninstallClipShare {
     $script:isDialogOpen = $true
     $ans = [System.Windows.MessageBox]::Show(
-        "Completely uninstall ClipShare from this PC?`n`nThis stops background services, removes Startup entries, uninstalls app files, clears registry keys, and removes app data (personal Downloads stay safe).",
-        "Uninstall ClipShare",
+        "Completely uninstall NearBind from this PC?`n`nThis stops background services, removes Startup entries, uninstalls app files, clears registry keys, and removes app data (personal Downloads stay safe).",
+        "Uninstall NearBind",
         [System.Windows.MessageBoxButton]::YesNo,
         [System.Windows.MessageBoxImage]::Warning
     )

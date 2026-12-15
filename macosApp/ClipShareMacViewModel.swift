@@ -1,7 +1,6 @@
 import AppKit
 import Combine
 import Foundation
-import ServiceManagement
 import SwiftUI
 
 @MainActor
@@ -42,26 +41,6 @@ final class ClipShareMacViewModel: ObservableObject {
     @Published var activePort: UInt16 = 52520
     @Published var hasScreenRecordingAccess: Bool = MacMediaAndInputService.shared.hasScreenRecordingPermission()
     @Published var hasAccessibilityAccess: Bool = MacMediaAndInputService.shared.hasAccessibilityPermission(prompt: false)
-    @Published var launchAtLogin: Bool = {
-        if #available(macOS 13.0, *) {
-            return SMAppService.mainApp.status == .enabled
-        }
-        return false
-    }() {
-        didSet {
-            if #available(macOS 13.0, *) {
-                do {
-                    if launchAtLogin {
-                        try SMAppService.mainApp.register()
-                    } else {
-                        try SMAppService.mainApp.unregister()
-                    }
-                } catch {
-                    ActivityLogger.shared.log("Launch at login update failed: \(error.localizedDescription)", level: .warn)
-                }
-            }
-        }
-    }
 
     @Published var notchPresentation: NotchPresentationState = .hidden
     @Published var selectedNotchTab: NotchTab = .notch
@@ -358,7 +337,7 @@ final class ClipShareMacViewModel: ObservableObject {
                 MacNotificationService.shared.notify(
                     title: "Incoming Screenshot",
                     subtitle: "From \(pending.senderName)",
-                    body: "\(pending.originalName) — Open ClipShare to Accept or Dismiss."
+                    body: "\(pending.originalName) — Open NearBind to Accept or Dismiss."
                 )
             }
         }
@@ -367,11 +346,11 @@ final class ClipShareMacViewModel: ObservableObject {
             self?.showToast("🔔 Ping / Ring from remote device!")
             self?.showNotchActivity(
                 title: "Ping Received",
-                subtitle: "Nearby ClipShare device pinged this Mac",
+                subtitle: "Nearby NearBind device pinged this Mac",
                 kind: .info
             )
             MacNotificationService.shared.notify(
-                title: "ClipShare Ping",
+                title: "NearBind Ping",
                 body: "A nearby device pinged this Mac."
             )
         }
@@ -557,7 +536,9 @@ final class ClipShareMacViewModel: ObservableObject {
     func refreshGroupConnectionState() {
         let trustedOnline = deduplicatedPeers()
         let nextState: GroupConnectionState
-        if !trustedOnline.isEmpty {
+        if !discoveryManager.networkAvailable {
+            nextState = .disconnected
+        } else if !trustedOnline.isEmpty {
             nextState = .connected
         } else if (pairingState.role == "member" || (pairingState.role == "admin" && !pairingState.peers.isEmpty))
                     && discoveryManager.networkAvailable {
@@ -832,7 +813,7 @@ final class ClipShareMacViewModel: ObservableObject {
         }
         presentFilePicker(
             prompt: "Broadcast to \(targets.count)",
-            message: "Select files to broadcast to all connected ClipShare devices.",
+            message: "Select files to broadcast to all connected NearBind devices.",
             allowFolders: allowFolders
         ) { [weak self] urls in
             self?.sendURLsToAll(urls)
@@ -1258,13 +1239,13 @@ final class ClipShareMacViewModel: ObservableObject {
         let candidates: [URL?] = [
             Bundle.main.resourceURL?.appendingPathComponent("browser-extension", isDirectory: true),
             Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("browser-extension", isDirectory: true),
-            URL(fileURLWithPath: "/Users/pratishthasaxena/Documents/xcode test proj/ClipShare/browser-extension", isDirectory: true)
+            URL(fileURLWithPath: "/Users/pratishthasaxena/Documents/xcode test proj/NearBind/browser-extension", isDirectory: true)
         ]
         if let found = candidates.compactMap({ $0 }).first(where: { fm.fileExists(atPath: $0.path) }) {
             NSWorkspace.shared.open(found)
             showToast("Load unpacked in Chrome / Brave / Edge extensions")
         } else {
-            showToast("Extension folder: ClipShare/browser-extension")
+            showToast("Extension folder: NearBind/browser-extension")
         }
     }
 
@@ -1522,7 +1503,7 @@ final class ClipShareMacViewModel: ObservableObject {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Select Folder"
-        panel.message = "Choose where ClipShare saves received files."
+        panel.message = "Choose where NearBind saves received files."
 
         if panel.runModal() == .OK, let url = panel.url {
             if MacFileStorageService.shared.setCustomDownloadDirectory(url) {
@@ -1583,7 +1564,7 @@ final class ClipShareMacViewModel: ObservableObject {
                 NSApp.terminate(nil)
             }
         } else {
-            showToast("Could not launch ClipShare Uninstaller")
+            showToast("Could not launch NearBind Uninstaller")
         }
     }
 

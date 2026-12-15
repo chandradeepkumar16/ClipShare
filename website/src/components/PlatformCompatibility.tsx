@@ -70,7 +70,7 @@ export const PlatformCompatibility: React.FC<Props> = ({ onDownloadNotify }) => 
             One ecosystem. All your devices.
           </h2>
           <p className="mt-4 text-base text-mutedInk">
-            Verified feature support and centralized package readiness across all four ClipShare
+            Verified feature support and centralized package readiness across all four NearBind
             applications.
           </p>
         </div>

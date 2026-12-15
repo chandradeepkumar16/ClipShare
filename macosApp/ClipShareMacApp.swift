@@ -1,14 +1,18 @@
 import AppKit
 import SwiftUI
+import ServiceManagement
 
 final class ClipShareAppDelegate: NSObject, NSApplicationDelegate {
     weak var vm: ClipShareMacViewModel?
     private var backgroundActivity: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if #available(macOS 13.0, *), SMAppService.mainApp.status == .enabled {
+            try? SMAppService.mainApp.unregister()
+        }
         backgroundActivity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiatedAllowingIdleSystemSleep],
-            reason: "ClipShare LAN sync, dynamic notch & background media monitor"
+            reason: "NearBind LAN sync, dynamic notch & background media monitor"
         )
     }
 
@@ -39,7 +43,7 @@ struct ClipShareMacApp: App {
     @Environment(\.openSettings) private var openSettings
 
     var body: some Scene {
-        WindowGroup("ClipShare", id: "main") {
+        WindowGroup("NearBind", id: "main") {
             MainDashboardView(vm: vm)
                 .frame(minWidth: 820, minHeight: 620)
                 .onAppear {
@@ -75,7 +79,7 @@ struct ClipShareMacApp: App {
             }
         }
 
-        MenuBarExtra("ClipShare", systemImage: "paperplane.circle.fill") {
+        MenuBarExtra("NearBind", image: "NearBindMenuIcon") {
             MenuBarPopoverView(vm: vm) {
                 MacNotchWindowController.shared.restoreDashboard()
             }

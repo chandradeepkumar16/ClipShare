@@ -1,16 +1,17 @@
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 
-Name "ClipShare"
-OutFile "..\ClipShare-Setup-1.0.0.exe"
-InstallDir "$LOCALAPPDATA\Programs\ClipShare"
-InstallDirRegKey HKCU "Software\ClipShare" "InstallDir"
+Name "NearBind"
+OutFile "..\NearBind-Setup-1.0.0.exe"
+InstallDir "D:\nearbind"
 RequestExecutionLevel admin
 
 Function .onInit
     SetShellVarContext current
 FunctionEnd
 
+Icon "..\icon.ico"
+UninstallIcon "..\icon.ico"
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -22,9 +23,10 @@ FunctionEnd
 
 !insertmacro MUI_LANGUAGE "English"
 
-Section "ClipShare" SecMain
+Section "NearBind" SecMain
     SetOutPath "$INSTDIR"
-    File "..\ClipShare.exe"
+    File "..\NearBind.exe"
+    File "..\icon.ico"
     File "ClipShare-Silent.vbs"
     File "..\Run-Silent.vbs"
     File "..\Launch-ClipShare.bat"
@@ -44,62 +46,63 @@ Section "ClipShare" SecMain
     ; Explicit LAN rules avoid the first-run firewall prompt being dismissed.
     nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="ClipShare TCP"'
     Pop $0
-    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="ClipShare TCP" dir=in action=allow program="$INSTDIR\ClipShare.exe" protocol=TCP localport=52520 remoteip=localsubnet profile=any enable=yes'
+    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="ClipShare TCP" dir=in action=allow program="$INSTDIR\NearBind.exe" protocol=TCP localport=52520 remoteip=localsubnet profile=any enable=yes'
     Pop $0
     nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="ClipShare UDP"'
     Pop $0
-    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="ClipShare UDP" dir=in action=allow program="$INSTDIR\ClipShare.exe" protocol=UDP localport=52520 remoteip=localsubnet profile=any enable=yes'
+    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="ClipShare UDP" dir=in action=allow program="$INSTDIR\NearBind.exe" protocol=UDP localport=52520 remoteip=localsubnet profile=any enable=yes'
     Pop $0
     nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="ClipShare mDNS"'
     Pop $0
-    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="ClipShare mDNS" dir=in action=allow program="$INSTDIR\ClipShare.exe" protocol=UDP localport=5353 remoteip=localsubnet profile=any enable=yes'
+    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="ClipShare mDNS" dir=in action=allow program="$INSTDIR\NearBind.exe" protocol=UDP localport=5353 remoteip=localsubnet profile=any enable=yes'
     Pop $0
 
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 
     ; Start Menu shortcuts (launch silently without console window)
-    CreateDirectory "$SMPROGRAMS\ClipShare"
-    CreateShortcut "$SMPROGRAMS\ClipShare\ClipShare.lnk" "wscript.exe" '"$INSTDIR\ClipShare-Silent.vbs"' "$INSTDIR\ClipShare.exe" 0
-    nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\register-notification-app.ps1" -Shortcut "$SMPROGRAMS\ClipShare\ClipShare.lnk" -AppId "ClipShare.Desktop" -DisplayName "ClipShare"'
+    CreateDirectory "$SMPROGRAMS\NearBind"
+    CreateShortcut "$SMPROGRAMS\NearBind\NearBind.lnk" "$INSTDIR\NearBind.exe" "--app-window" "$INSTDIR\icon.ico" 0
+    nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\register-notification-app.ps1" -Shortcut "$SMPROGRAMS\NearBind\NearBind.lnk" -AppId "ClipShare.Desktop" -DisplayName "NearBind"'
     Pop $0
-    WriteRegStr HKCU "Software\Classes\AppUserModelId\ClipShare.Desktop" "DisplayName" "ClipShare"
-    CreateShortcut "$SMPROGRAMS\ClipShare\Uninstall ClipShare.lnk" "$INSTDIR\Uninstall.exe"
+    WriteRegStr HKCU "Software\Classes\AppUserModelId\ClipShare.Desktop" "DisplayName" "NearBind"
+    CreateShortcut "$SMPROGRAMS\NearBind\Uninstall NearBind.lnk" "$INSTDIR\Uninstall.exe"
 
     ; Add/Remove Programs (Windows Settings -> Installed Apps) registry entries
     WriteRegStr HKCU "Software\ClipShare" "InstallDir" "$INSTDIR"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClipShare" "DisplayName" "ClipShare"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClipShare" "DisplayIcon" "$INSTDIR\ClipShare.exe"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClipShare" "UninstallString" '"$INSTDIR\Uninstall.exe"'
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClipShare" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClipShare" "DisplayVersion" "1.0.0"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClipShare" "Publisher" "ClipShare"
-    WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClipShare" "NoModify" 1
-    WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClipShare" "NoRepair" 1
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearBind" "DisplayName" "NearBind"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearBind" "DisplayIcon" "$INSTDIR\icon.ico"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearBind" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearBind" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearBind" "DisplayVersion" "1.0.0"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearBind" "Publisher" "NearBind"
+    WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearBind" "NoModify" 1
+    WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearBind" "NoRepair" 1
 
-    ; Auto-start on Windows login (silent)
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ClipShare" 'wscript.exe "$INSTDIR\ClipShare-Silent.vbs" --notch-on-startup'
+    ; Remove an older installer version's login entry; launch is now manual.
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ClipShare"
 SectionEnd
 
 Section "Uninstall"
-    DetailPrint "Stopping running ClipShare processes and background services..."
+    DetailPrint "Stopping running NearBind processes and background services..."
     CopyFiles /SILENT "$INSTDIR\uninstall.ps1" "$TEMP\clipshare_nsis_uninstall.ps1"
     nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$TEMP\clipshare_nsis_uninstall.ps1" -Silent -InstallDir "$INSTDIR" -SelfCleanupScriptPath "$TEMP\clipshare_nsis_uninstall.ps1"'
     Pop $0
 
     DetailPrint "Removing remaining NSIS registrations and shortcuts..."
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "ClipShare"
-    DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\ClipShare"
+    DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearBind"
     DeleteRegKey HKCU "Software\ClipShare"
     DeleteRegKey HKCU "Software\Classes\AppUserModelId\ClipShare.Desktop"
 
-    Delete "$SMPROGRAMS\ClipShare\ClipShare.lnk"
-    Delete "$SMPROGRAMS\ClipShare\Uninstall.lnk"
-    Delete "$SMPROGRAMS\ClipShare\Uninstall ClipShare.lnk"
-    RMDir "$SMPROGRAMS\ClipShare"
+    Delete "$SMPROGRAMS\NearBind\NearBind.lnk"
+    Delete "$SMPROGRAMS\NearBind\Uninstall.lnk"
+    Delete "$SMPROGRAMS\NearBind\Uninstall NearBind.lnk"
+    RMDir "$SMPROGRAMS\NearBind"
 
     RMDir /r "$INSTDIR\public"
     RMDir /r "$INSTDIR\browser-extension"
-    Delete "$INSTDIR\ClipShare.exe"
+    Delete "$INSTDIR\NearBind.exe"
+    Delete "$INSTDIR\icon.ico"
     Delete "$INSTDIR\ClipShare-Silent.vbs"
     Delete "$INSTDIR\toast.ps1"
     Delete "$INSTDIR\native-notification.ps1"
@@ -113,6 +116,6 @@ Section "Uninstall"
     RMDir "$INSTDIR"
 
     ${If} $0 != 0
-        MessageBox MB_ICONEXCLAMATION|MB_OK "ClipShare uninstalled, but some files or entries were still locked. Please close any open ClipShare folders or restart Windows."
+        MessageBox MB_ICONEXCLAMATION|MB_OK "NearBind uninstalled, but some files or entries were still locked. Please close any open NearBind folders or restart Windows."
     ${EndIf}
 SectionEnd

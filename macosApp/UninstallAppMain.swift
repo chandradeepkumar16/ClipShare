@@ -170,7 +170,7 @@ struct UninstallerRootView: View {
             VStack(alignment: .leading, spacing: 6) {
                 bulletRow("Quit ClipShare, the Notch overlay, HTTP/UDP & mDNS services")
                 bulletRow("Unregister Login Items, LaunchAgents, LaunchDaemons & LaunchServices")
-                bulletRow("Delete ClipShare.app and any installer package receipts")
+                bulletRow("Delete NearBind.app and any installer package receipts")
                 bulletRow("Delete ~/Library preferences, history, caches, logs & temp files")
                 bulletRow("Preserve personal received files unless selected below")
             }

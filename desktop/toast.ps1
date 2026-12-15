@@ -53,7 +53,7 @@ $xaml = @"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize" ShowActivated="False"
         SizeToContent="Height" Width="$Width"
-        Title="ClipShare" WindowStartupLocation="Manual"
+        Title="NearBind" WindowStartupLocation="Manual"
         FontFamily="Segoe UI" UseLayoutRounding="True" SnapsToDevicePixels="True">
   <Window.Resources>
     <Style x:Key="GhostBtn" TargetType="Button">

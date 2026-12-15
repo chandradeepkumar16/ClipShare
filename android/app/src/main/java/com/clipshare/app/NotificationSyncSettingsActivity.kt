@@ -58,12 +58,6 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = NotificationSyncPreferences
-        val apps = runCatching {
-            packageManager.getInstalledApplications(0).asSequence()
-                .filter { it.packageName != packageName }
-                .map { ExcludableApp(it.packageName, packageManager.getApplicationLabel(it).toString()) }
-                .sortedBy { it.name.lowercase() }.toList()
-        }.getOrDefault(emptyList())
         setContent {
             MaterialTheme {
                 androidx.compose.material3.MaterialTheme(colorScheme = androidx.compose.material3.lightColorScheme(
@@ -74,6 +68,9 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                     outline = Color(0xFF737D8C)
                 )) {
                 var enabled by remember { mutableStateOf(prefs.enabled(this)) }
+                var pendingEnableAfterAccess by remember { mutableStateOf(false) }
+                var apps by remember { mutableStateOf<List<ExcludableApp>>(emptyList()) }
+                var appsLoaded by remember { mutableStateOf(false) }
                 var hideContent by remember { mutableStateOf(prefs.hideContent(this)) }
                 var accessGranted by remember { mutableStateOf(prefs.listenerAllowed(this)) }
                 var backgroundAnswerAllowed by remember { mutableStateOf(Settings.canDrawOverlays(this)) }
@@ -103,10 +100,26 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                         if (event == Lifecycle.Event.ON_RESUME) {
                             accessGranted = prefs.listenerAllowed(this@NotificationSyncSettingsActivity)
                             backgroundAnswerAllowed = Settings.canDrawOverlays(this@NotificationSyncSettingsActivity)
+                            if (accessGranted && pendingEnableAfterAccess) {
+                                enabled = true
+                                prefs.setEnabled(this@NotificationSyncSettingsActivity, true)
+                                pendingEnableAfterAccess = false
+                            }
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+                LaunchedEffect(Unit) {
+                    apps = withContext(Dispatchers.IO) {
+                        runCatching {
+                            packageManager.getInstalledApplications(0).asSequence()
+                                .filter { it.packageName != packageName }
+                                .map { ExcludableApp(it.packageName, packageManager.getApplicationLabel(it).toString()) }
+                                .sortedBy { it.name.lowercase() }.toList()
+                        }.getOrDefault(emptyList())
+                    }
+                    appsLoaded = true
                 }
                 LaunchedEffect(Unit) {
                     val loaded = loadNotificationRecipients()
@@ -126,14 +139,27 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         item {
-                            Text("Share Android notifications with trusted devices in your ClipShare group. Notification access lets ClipShare read notification text, so choose recipients and exclusions carefully.",
+                            Text("Share Android notifications with trusted devices in your NearBind group. Notification access lets NearBind read notification text, so choose recipients and exclusions carefully.",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
                         }
                         item {
                             PreferenceRow("Sync notifications", "Start or immediately stop sharing", enabled) { value ->
-                                if (value && !accessGranted) startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                if (value && !accessGranted) {
+                                    pendingEnableAfterAccess = true
+                                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                }
                                 else { enabled = value; prefs.setEnabled(this@NotificationSyncSettingsActivity, value) }
                             }
+                        }
+                        item {
+                            val status = when {
+                                enabled && accessGranted -> "On · notifications are sharing with selected trusted devices"
+                                accessGranted -> "Ready · turn on Sync notifications to start sharing"
+                                pendingEnableAfterAccess -> "Waiting for Android notification access"
+                                else -> "Setup needed · grant notification access to start"
+                            }
+                            Text(status, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
+                                modifier = Modifier.padding(vertical = 6.dp))
                         }
                         item {
                             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
@@ -149,7 +175,7 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                         item {
                             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                                 Text("Call controls & SIM calls", color = MaterialTheme.colorScheme.onSurface)
-                                Text("Allow ClipShare to detect incoming & outgoing SIM calls and answer, mute, or end them from your Mac/PC. WhatsApp calls use WhatsApp's notification actions.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                                Text("Allow NearBind to detect incoming & outgoing SIM calls and answer, mute, or end them from your Mac/PC. WhatsApp calls use WhatsApp's notification actions.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                                 Spacer(Modifier.height(7.dp))
                                 Button(onClick = {
                                     callPermissionLauncher.launch(arrayOf(
@@ -163,7 +189,7 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                         }
                         item {
                             Text("Answer calls while using other apps", color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp)
-                            Text("Android requires Display over other apps to let a trusted laptop open a calling app when you press Answer. ClipShare briefly shows an answering status during the handoff. Calls are never answered automatically.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                            Text("Android requires Display over other apps to let a trusted laptop open a calling app when you press Answer. NearBind briefly shows an answering status during the handoff. Calls are never answered automatically.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                             Button(onClick = {
                                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName")))
                             }) { Text(if (backgroundAnswerAllowed) "Review remote answering access" else "Allow remote answering") }
@@ -197,6 +223,7 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                                 label = { Text("Search installed apps") }, placeholder = { Text("WhatsApp or package name") })
                         }
                         val filteredApps = apps.filter { it.name.contains(appSearch, ignoreCase = true) || it.packageName.contains(appSearch, ignoreCase = true) }
+                        if (!appsLoaded) item { Text("Loading installed apps…", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         items(filteredApps, key = { it.packageName }) { app ->
                             Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(checked = app.packageName in excluded, onCheckedChange = { checked ->

@@ -61,7 +61,7 @@ export async function triggerReleaseDownload(
       id: Date.now(),
       kind: 'started',
       platformName: release.name,
-      title: `Downloading ClipShare ${release.version} for ${release.name}`,
+      title: `Downloading NearBind ${release.version} for ${release.name}`,
       detail: `${fileName} (${fileSize})${extraNote}`,
     });
   } catch {

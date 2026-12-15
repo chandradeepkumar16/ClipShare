@@ -1,5 +1,5 @@
 export const SITE_CONFIG = {
-  name: 'ClipShare',
+  name: 'NearBind',
   tagline: 'Everything you copy. Every device you use.',
   subTagline: 'Built for your devices. Designed for seamless sharing.',
   canonicalUrl: import.meta.env.VITE_SITE_URL || 'https://chandradeepkumar16.github.io/ClipShare/',

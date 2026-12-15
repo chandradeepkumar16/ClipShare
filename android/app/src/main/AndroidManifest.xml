@@ -28,9 +28,9 @@
 
     <application
         android:allowBackup="true"
-        android:icon="@drawable/ic_clipshare_app"
-        android:label="ClipShare"
-        android:roundIcon="@drawable/ic_clipshare_app"
+        android:icon="@mipmap/ic_launcher"
+        android:label="NearBind"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="true">
@@ -96,7 +96,7 @@
 
         <service
             android:name=".ClipShareNotificationListener"
-            android:label="ClipShare notification sync"
+            android:label="NearBind notification sync"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
             android:exported="true">
             <intent-filter>
@@ -112,7 +112,7 @@
         <service
             android:name=".ClipTileService"
             android:label="Sync Clipboard"
-            android:icon="@drawable/ic_clipshare_app"
+            android:icon="@drawable/ic_nearbind_status"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
             android:exported="true">
             <intent-filter>

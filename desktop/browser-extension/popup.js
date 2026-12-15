@@ -17,7 +17,7 @@ api.runtime.sendMessage({ type: "CLIPSHARE_POPUP_STATUS" }, (res) => {
     status.textContent = "Connected to Notch";
   } else {
     dot.style.background = "#FF453A";
-    status.textContent = "ClipShare App Not Running";
+    status.textContent = "NearBind App Not Running";
   }
 
   const sessions = Array.isArray(res.sessions) ? res.sessions : [];

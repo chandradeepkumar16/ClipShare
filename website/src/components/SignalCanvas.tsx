@@ -22,23 +22,23 @@ export function SignalCanvas() {
   const current = devices.find(device => device.id === selected) || devices[0];
 
   return (
-    <section id="signal-canvas" className="signal-section relative overflow-hidden border-y border-hairline py-16 sm:py-32">
+    <section id="signal-canvas" className="signal-section relative overflow-hidden border-y border-hairline py-10 sm:py-14">
       <div className="pointer-events-none absolute inset-0 signal-grid" aria-hidden="true" />
       <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <motion.div initial={{ opacity: 0, y: 25 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ duration: .7 }} className="max-w-2xl">
           <span className="signal-kicker"><span className="signal-kicker-dot" /> THE LOCAL CONSTELLATION</span>
           <h2 className="mt-5 text-4xl font-bold tracking-tight text-ink sm:text-5xl">Four operating systems.<br /><span className="signal-gradient-text">One shared orbit.</span></h2>
-          <p className="mt-5 max-w-xl text-base leading-relaxed text-mutedInk">Select a device to trace its path through your private Wi-Fi network. ClipShare is built for Windows, macOS, Android, and iOS from the first release.</p>
+          <p className="mt-5 max-w-xl text-base leading-relaxed text-mutedInk">Select a device to trace its path through your private Wi-Fi network. NearBind is built for Windows, macOS, Android, and iOS from the first release.</p>
         </motion.div>
 
-        <div className="mt-8 grid items-start gap-5 sm:mt-12 sm:gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(300px,.75fr)]">
-          <div className="signal-panel relative overflow-hidden rounded-[32px] p-5 sm:p-8 lg:sticky lg:top-24">
+        <div className="mt-7 grid items-stretch gap-5 sm:mt-9 sm:gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(300px,.75fr)]">
+          <div className="signal-panel relative h-full overflow-hidden rounded-[32px] p-5 sm:p-7 lg:sticky lg:top-24">
             <div className="signal-panel-glow pointer-events-none" aria-hidden="true" />
             <div className="relative flex flex-wrap items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-[.12em] text-mutedInk sm:text-[11px] sm:tracking-[.2em]"><span>Local network / 52520</span><span className="flex items-center gap-2"><span className="signal-live-dot" /> Interactive preview</span></div>
-            <div className="relative mx-auto mt-16 flex max-w-xl flex-col items-center sm:mt-12">
+            <div className="relative mx-auto mt-14 flex h-full max-w-xl flex-col items-center justify-center sm:mt-10">
               <div className="relative flex h-28 w-28 items-center justify-center rounded-full border border-cyanAccent/30 bg-cyanAccent/10 shadow-[0_0_70px_rgba(53,214,232,.22)]">
-                <div className="signal-orbit absolute inset-[-28px] rounded-full border border-dashed border-cyanAccent/20" aria-hidden="true" />
-                <div className="signal-orbit signal-orbit-reverse absolute inset-[-52px] rounded-full border border-cyanAccent/10" aria-hidden="true" />
+                <div className="signal-orbit absolute inset-[-34px] rounded-full border border-dashed border-cyanAccent/20" aria-hidden="true" />
+                <div className="signal-orbit signal-orbit-reverse absolute inset-[-62px] rounded-full border border-cyanAccent/10" aria-hidden="true" />
                 <Wifi className="h-9 w-9 text-cyanAccent" aria-hidden="true" />
               </div>
               <AnimatePresence mode="wait">
@@ -48,7 +48,7 @@ export function SignalCanvas() {
                   <p className="mt-2 text-sm text-mutedInk">{current.note} · Direct local sharing</p>
                 </motion.div>
               </AnimatePresence>
-              <div className="mt-8 grid w-full grid-cols-2 gap-2 sm:mt-10 sm:grid-cols-4 sm:gap-3" role="group" aria-label="Choose a platform">
+              <div className="mt-7 grid w-full grid-cols-2 gap-2 sm:mt-8 sm:grid-cols-4 sm:gap-3" role="group" aria-label="Choose a platform">
                 {devices.map(device => {
                   const Icon = device.icon;
                   return <button key={device.id} type="button" onClick={() => setSelected(device.id)} aria-pressed={selected === device.id} className={`signal-device group flex min-h-20 flex-col items-center justify-center gap-2 rounded-2xl p-3 text-sm font-semibold transition-transform duration-300 hover:-translate-y-1 sm:p-4 ${selected === device.id ? 'signal-device-active' : ''}`} style={{ '--device-color': device.color } as CSSProperties}>
@@ -58,11 +58,11 @@ export function SignalCanvas() {
               </div>
             </div>
           </div>
-          <div className="grid gap-3">
-            {phases.map((phase, index) => <motion.div key={phase.number} initial={{ opacity: 0, x: 20 }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }} transition={{ duration: .55, delay: index * .12 }} className={`signal-phase rounded-3xl p-5 sm:p-6 ${index === 0 ? 'signal-phase-current' : ''}`}>
+          <div className="grid gap-2.5">
+            {phases.map((phase, index) => <motion.div key={phase.number} initial={{ opacity: 0, x: 20 }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }} transition={{ duration: .55, delay: index * .12 }} className={`signal-phase rounded-3xl p-4 sm:p-5 ${index === 0 ? 'signal-phase-current' : ''}`}>
               <div className="flex items-start justify-between gap-4"><span className="font-mono text-3xl font-light text-mutedInk/60">{phase.number}</span><span className="rounded-full border border-hairline px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-mutedInk">{phase.status}</span></div>
-              <div className="mt-3 flex items-center justify-between"><h3 className="text-xl font-semibold text-ink">{phase.title}</h3><ArrowUpRight className="h-4 w-4 text-cyanAccent" aria-hidden="true" /></div>
-              <p className="mt-2 text-sm leading-relaxed text-mutedInk">{phase.copy}</p>
+              <div className="mt-2 flex items-center justify-between"><h3 className="text-xl font-semibold text-ink">{phase.title}</h3><ArrowUpRight className="h-4 w-4 text-cyanAccent" aria-hidden="true" /></div>
+              <p className="mt-1.5 text-sm leading-relaxed text-mutedInk">{phase.copy}</p>
             </motion.div>)}
           </div>
         </div>

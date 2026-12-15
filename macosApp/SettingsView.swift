@@ -37,8 +37,7 @@ struct SettingsView: View {
             }
 
             Section("Startup & Background Behaviour") {
-                Toggle("Launch ClipShare at login", isOn: $vm.launchAtLogin)
-                Toggle("Keep ClipShare running in Menu Bar when closed", isOn: $vm.keepRunningInMenuBar)
+                Toggle("Keep NearBind running in Menu Bar when closed", isOn: $vm.keepRunningInMenuBar)
                 Toggle("Show native macOS notifications", isOn: $vm.notificationsEnabled)
             }
 
@@ -88,12 +87,12 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Uninstall ClipShare") {
-                Text("Completely removes ClipShare.app, background services, startup entries, preferences, caches, logs, and installer receipts.")
+            Section("Uninstall NearBind") {
+                Text("Completely removes NearBind.app, background services, startup entries, preferences, caches, logs, and installer receipts.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 HStack {
-                    Button("Uninstall ClipShare...", role: .destructive) {
+                    Button("Uninstall NearBind...", role: .destructive) {
                         alsoDeleteDownloads = false
                         showUninstallConfirmation = true
                     }
@@ -152,9 +151,9 @@ struct SettingsView: View {
                     .font(.system(size: 24))
                     .foregroundStyle(.red)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Uninstall ClipShare?")
+                    Text("Uninstall NearBind?")
                         .font(.headline)
-                    Text("ClipShare will close and launch the dedicated macOS uninstaller.")
+                    Text("NearBind will close and launch the dedicated macOS uninstaller.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -163,7 +162,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text("The following items will be stopped and permanently deleted:")
                     .font(.caption.weight(.semibold))
-                Text("• ClipShare.app and all background network/notch services")
+                Text("• NearBind.app and all background network/notch services")
                     .font(.caption)
                 Text("• Login items, LaunchAgents, LaunchDaemons & LaunchServices registration")
                     .font(.caption)

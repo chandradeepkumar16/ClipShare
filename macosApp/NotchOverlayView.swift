@@ -139,7 +139,7 @@ struct HardwareNotchView: View {
                             .fill(statusAccentColor)
                             .frame(width: 6, height: 6)
                         if !layout.isStealthCollapsed {
-                            Text(vm.activeCallBanner != nil ? "Call" : "ClipShare")
+                            Text(vm.activeCallBanner != nil ? "Call" : "NearBind")
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.92))
                         }
@@ -459,7 +459,7 @@ struct HardwareNotchView: View {
                         .fill(statusAccentColor)
                         .frame(width: 6.5, height: 6.5)
                         .shadow(color: statusAccentColor.opacity(0.65), radius: 3)
-                    Text("ClipShare")
+                    Text("NearBind")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.94))
                         .lineLimit(1)
@@ -500,7 +500,7 @@ struct HardwareNotchView: View {
                     .fill(statusAccentColor)
                     .frame(width: 6.5, height: 6.5)
                     .shadow(color: statusAccentColor.opacity(0.65), radius: 3)
-                Text("ClipShare")
+                Text("NearBind")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.94))
                 Text(peers.isEmpty ? "Ready" : "\(peers.count) online")
@@ -540,7 +540,7 @@ struct HardwareNotchView: View {
             headerIconButton(
                 icon: "macwindow",
                 tint: .white.opacity(0.84),
-                help: "Open full ClipShare Dashboard"
+                help: "Open full NearBind Dashboard"
             ) {
                 vm.restoreFromNotchMode()
             }
@@ -548,7 +548,7 @@ struct HardwareNotchView: View {
             headerIconButton(
                 icon: "gearshape.fill",
                 tint: .white.opacity(0.84),
-                help: "ClipShare Settings"
+                help: "NearBind Settings"
             ) {
                 controller.openSettingsWindow()
             }
@@ -1104,7 +1104,7 @@ struct HardwareNotchView: View {
                                     .foregroundStyle(accentBlue)
                             }
                             .buttonStyle(.plain)
-                            .help("Grant Automation permission or install the ClipShare Browser Extension")
+                            .help("Grant Automation permission or install the NearBind Browser Extension")
                         } else if vm.mediaState.sourceType == "browserTab" && !vm.mediaState.extensionConnected {
                             Button {
                                 vm.requestAndConnectBrowser()
@@ -1403,7 +1403,7 @@ struct HardwareNotchView: View {
                         .foregroundStyle(.white.opacity(0.84))
                 }
                 .buttonStyle(.plain)
-                .help("Open ClipShare Downloads folder")
+                .help("Open NearBind Downloads folder")
             }
         }
     }
@@ -1715,10 +1715,10 @@ struct HardwareNotchView: View {
 
             if nearbyPeers.isEmpty {
                 VStack(spacing: 4) {
-                    Text("No ClipShare devices found on Wi-Fi")
+                    Text("No NearBind devices found on Wi-Fi")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.white.opacity(0.78))
-                    Text("Open ClipShare on another device or add an IP.")
+                    Text("Open NearBind on another device or add an IP.")
                         .font(.system(size: 9.5))
                         .foregroundStyle(.white.opacity(0.50))
                 }
@@ -2006,7 +2006,7 @@ struct MenuBarPopoverView: View {
                 Circle()
                     .fill(connColor)
                     .frame(width: 8, height: 8)
-                Text("ClipShare")
+                Text("NearBind")
                     .font(.headline)
                 Spacer()
                 Text(connLabel)

@@ -42,15 +42,15 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
             <span>Download Center</span>
           </div>
           <h2 className="mt-4 text-3xl font-bold tracking-tight text-ink sm:text-4xl">
-            Start with Android and Windows.
+            Bring NearBind to your devices.
           </h2>
           <p className="mt-4 text-base text-mutedInk leading-relaxed">
-            Download ClipShare for Android or Windows. iOS and macOS are coming soon.
+            Android and Windows are ready. iOS and macOS are on their way.
           </p>
         </div>
 
         <div className="mt-9 grid grid-cols-1 gap-5 sm:mt-14 sm:gap-6 lg:grid-cols-2">
-          {RELEASE_LIST.filter(release => release.id === 'android' || release.id === 'windows').map((release, index) => {
+          {RELEASE_LIST.map((release, index) => {
             const isRecommended = release.id === detectedPlatform;
             const hasArtifact = Boolean(release.downloadUrl);
             const showNotes = Boolean(expandedNotes[release.id]);
@@ -119,6 +119,15 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
                   </div>
 
                   {/* Release Metadata Grid */}
+                  {release.availability === 'coming-soon' ? (
+                    <div className="mt-6 flex min-h-[190px] flex-col items-center justify-center rounded-2xl border border-amber-300/20 bg-amber-200/[0.04] px-5 text-center">
+                      <div className="nearbind-waiting-clock" role="img" aria-label="Coming soon" aria-hidden="true">
+                        <span className="nearbind-clock-hand nearbind-clock-hour" />
+                        <span className="nearbind-clock-hand nearbind-clock-minute" />
+                        <span className="nearbind-clock-center" />
+                      </div>
+                    </div>
+                  ) : (
                   <dl className="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-2xl border border-hairline bg-elevated/70 p-4 text-xs">
                     <div className="col-span-2">
                       <dt className="text-mutedInk">Package File</dt>
@@ -139,12 +148,13 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
                       <dd className="font-medium text-ink text-right">{release.minOsVersion}</dd>
                     </div>
                   </dl>
+                  )}
 
-                  <p className="mt-4 text-sm leading-relaxed text-mutedInk">
+                  {release.availability !== 'coming-soon' && <p className="mt-4 text-sm leading-relaxed text-mutedInk">
                     {release.distributionNote}
-                  </p>
+                  </p>}
 
-                  {release.installHint && (
+                  {release.availability !== 'coming-soon' && release.installHint && (
                     <div className="mt-3 rounded-xl border border-electric/25 bg-electric/[0.06] px-3.5 py-2.5 text-xs leading-relaxed text-ink/90">
                       <span className="font-semibold text-electric dark:text-cyanAccent">
                         Install note:{' '}
@@ -177,7 +187,7 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
                       className={`inline-flex w-full min-w-0 items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition active:scale-[0.98] sm:w-auto sm:flex-1 sm:min-w-[200px] sm:px-5 ${
                         release.availability === 'available'
                           ? 'bg-electric text-white shadow-[0_8px_24px_rgba(37,99,235,0.28)] hover:opacity-90'
-                          : 'border border-electric/40 bg-electric/12 text-electric dark:text-cyanAccent hover:bg-electric/20'
+                          : 'border border-amber-400/55 bg-amber-300 text-amber-950 hover:bg-amber-200'
                       }`}
                     >
                       <Download className="h-4 w-4" />
@@ -227,7 +237,7 @@ export const DownloadCenter: React.FC<Props> = ({ onDownloadNotify }) => {
             );
           })}
         </div>
-        <p className="mt-6 text-center text-sm text-mutedInk">iPhone and Mac support is in the works. Follow ClipShare for release updates.</p>
+        <p className="mt-6 text-center text-sm text-mutedInk">iPhone and Mac support is in the works. Follow NearBind for release updates.</p>
       </div>
     </section>
   );

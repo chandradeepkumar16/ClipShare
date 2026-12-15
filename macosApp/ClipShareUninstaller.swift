@@ -51,11 +51,11 @@ final class ClipShareMacUninstallerEngine: @unchecked Sendable {
     func standardAppCandidates(explicitTargets: [String], selfExcludedPath: String?) -> [String] {
         let home = fm.homeDirectoryForCurrentUser.path
         var raw: [String] = explicitTargets + [
-            "/Applications/ClipShare.app",
-            "\(home)/Applications/ClipShare.app"
+            "/Applications/NearBind.app",
+            "\(home)/Applications/NearBind.app"
         ]
 
-        // Include any currently running main ClipShare.app path
+        // Include any currently running main NearBind.app path
         for app in NSRunningApplication.runningApplications(withBundleIdentifier: Self.mainBundleID) {
             if let path = app.bundleURL?.path, !path.isEmpty {
                 raw.append(path)
@@ -67,7 +67,7 @@ final class ClipShareMacUninstallerEngine: @unchecked Sendable {
         var result: [String] = []
         for candidate in raw where !candidate.isEmpty {
             let std = URL(fileURLWithPath: candidate).standardizedFileURL.path
-            guard std.hasSuffix("/ClipShare.app") || std == "/Applications/ClipShare.app" else { continue }
+            guard std.hasSuffix("/NearBind.app") || std == "/Applications/NearBind.app" else { continue }
             if let excludedStd, std == excludedStd { continue }
             if !seen.contains(std) {
                 seen.insert(std)
@@ -169,9 +169,9 @@ final class ClipShareMacUninstallerEngine: @unchecked Sendable {
         return found
     }
 
-    // MARK: - Detach Uninstaller from Running ClipShare.app
+    // MARK: - Detach Uninstaller from Running NearBind.app
 
-    /// Launches an isolated external copy of Uninstall ClipShare.app in NSTemporaryDirectory so the main
+    /// Launches an isolated external copy of Uninstall NearBind.app in NSTemporaryDirectory so the main
     /// app bundle is never deleted while its own executable is mapped into memory.
     @MainActor
     static func launchDetachedFromMainApp(removeReceivedDownloads: Bool) -> Bool {
@@ -181,16 +181,16 @@ final class ClipShareMacUninstallerEngine: @unchecked Sendable {
 
         var sourceCandidates: [URL] = []
         if let resURL = Bundle.main.resourceURL {
-            sourceCandidates.append(resURL.appendingPathComponent("Uninstall ClipShare.app", isDirectory: true))
+            sourceCandidates.append(resURL.appendingPathComponent("Uninstall NearBind.app", isDirectory: true))
         }
         let parentDir = Bundle.main.bundleURL.deletingLastPathComponent()
-        sourceCandidates.append(parentDir.appendingPathComponent("Uninstall ClipShare.app", isDirectory: true))
+        sourceCandidates.append(parentDir.appendingPathComponent("Uninstall NearBind.app", isDirectory: true))
 
         let sourceUninstaller = sourceCandidates.first(where: { fm.fileExists(atPath: $0.path) })
 
         if let sourceUninstaller {
             let runnerDir = fm.temporaryDirectory.appendingPathComponent("ClipShareUninstallerRunner-\(UUID().uuidString)", isDirectory: true)
-            let stagedUninstaller = runnerDir.appendingPathComponent("Uninstall ClipShare.app", isDirectory: true)
+            let stagedUninstaller = runnerDir.appendingPathComponent("Uninstall NearBind.app", isDirectory: true)
 
             do {
                 try fm.createDirectory(at: runnerDir, withIntermediateDirectories: true)
@@ -248,18 +248,18 @@ final class ClipShareMacUninstallerEngine: @unchecked Sendable {
           launchctl bootout "gui/$UID_VAL" "$plist" 2>/dev/null || launchctl unload -w "$plist" 2>/dev/null || true
           rm -f "$plist" 2>/dev/null || true
         done
-        osascript -e 'tell application "System Events" to delete (every login item whose name is "ClipShare")' 2>/dev/null || true
-        rm -rf '\(escApp)' /Applications/ClipShare.app "$HOME/Applications/ClipShare.app" 2>/dev/null || true
+        osascript -e 'tell application "System Events" to delete (every login item whose name is "NearBind")' 2>/dev/null || true
+        rm -rf '\(escApp)' /Applications/NearBind.app "$HOME/Applications/NearBind.app" 2>/dev/null || true
         defaults delete com.clipshare.macos 2>/dev/null || true
         rm -rf "$HOME/Library/Application Support/ClipShare" "$HOME/Library/Application Support/com.clipshare.macos" "$HOME/Library/Preferences/com.clipshare.macos"*.plist "$HOME/Library/Caches/com.clipshare.macos" "$HOME/Library/HTTPStorages/com.clipshare.macos"* "$HOME/Library/Saved Application State/com.clipshare.macos.savedState" "$HOME/Library/Logs/ClipShare" "$HOME/Library/Logs/com.clipshare.macos" "$HOME/Library/Containers/com.clipshare.macos" "$HOME/Library/WebKit/com.clipshare.macos" "$HOME/.clipshare_id" "$HOME/.clipshare_trusted.json" "$HOME/.clipshare_transfers.json" "$HOME/.clipshare_ss_state.json" 2>/dev/null || true
         \(rmDownloadsLine)
-        if [ -e '/Applications/ClipShare.app' ] || [ -e '\(escApp)' ] || pkgutil --pkgs | grep -qi '^com\\.clipshare\\.'; then
-          osascript -e 'do shell script "rm -rf \\"/Applications/ClipShare.app\\" \\"\(escApp)\\" /Library/Application\\\\ Support/ClipShare /Library/Preferences/com.clipshare.macos.plist /Library/Logs/ClipShare /Library/LaunchAgents/com.clipshare*.plist /Library/LaunchDaemons/com.clipshare*.plist; for p in $(pkgutil --pkgs | grep -i ^com\\\\.clipshare\\\\.); do pkgutil --forget \\"$p\\"; done" with administrator privileges' 2>/dev/null || true
+        if [ -e '/Applications/NearBind.app' ] || [ -e '\(escApp)' ] || pkgutil --pkgs | grep -qi '^com\\.clipshare\\.'; then
+          osascript -e 'do shell script "rm -rf \\"/Applications/NearBind.app\\" \\"\(escApp)\\" /Library/Application\\\\ Support/ClipShare /Library/Preferences/com.clipshare.macos.plist /Library/Logs/ClipShare /Library/LaunchAgents/com.clipshare*.plist /Library/LaunchDaemons/com.clipshare*.plist; for p in $(pkgutil --pkgs | grep -i ^com\\\\.clipshare\\\\.); do pkgutil --forget \\"$p\\"; done" with administrator privileges' 2>/dev/null || true
         fi
-        if [ ! -e '/Applications/ClipShare.app' ] && [ ! -e '\(escApp)' ]; then
-          osascript -e 'display dialog "ClipShare has been completely uninstalled from this Mac." buttons {"OK"} default button "OK" with title "Uninstall ClipShare"' 2>/dev/null || true
+        if [ ! -e '/Applications/NearBind.app' ] && [ ! -e '\(escApp)' ]; then
+          osascript -e 'display dialog "NearBind has been completely uninstalled from this Mac." buttons {"OK"} default button "OK" with title "Uninstall NearBind"' 2>/dev/null || true
         else
-          osascript -e 'display dialog "Some ClipShare files could not be removed automatically. Please check /Applications or permissions." buttons {"OK"} default button "OK" with icon caution with title "Uninstall ClipShare"' 2>/dev/null || true
+          osascript -e 'display dialog "Some NearBind files could not be removed automatically. Please check /Applications or permissions." buttons {"OK"} default button "OK" with icon caution with title "Uninstall NearBind"' 2>/dev/null || true
         fi
         rm -f "$0"
         """
@@ -291,9 +291,9 @@ final class ClipShareMacUninstallerEngine: @unchecked Sendable {
             logs.append(msg)
         }
 
-        // Wait for invoking ClipShare.app process to finish shutting down if requested
+        // Wait for invoking NearBind.app process to finish shutting down if requested
         if let waitPID = options.waitForPID, waitPID > 0 {
-            onProgress(0.05, "Waiting for ClipShare to close...")
+            onProgress(0.05, "Waiting for NearBind to close...")
             let deadline = Date().addingTimeInterval(4.0)
             while Date() < deadline && isProcessAlive(waitPID) {
                 Thread.sleep(forTimeInterval: 0.1)
@@ -327,11 +327,11 @@ final class ClipShareMacUninstallerEngine: @unchecked Sendable {
         }
 
         // Step 2: Terminate all running ClipShare processes safely (scoped strictly to ClipShare)
-        onProgress(0.28, "Stopping ClipShare processes & background services...")
+        onProgress(0.28, "Stopping NearBind processes & background services...")
         stopClipShareProcesses(log: log)
 
-        // Step 3: Unregister from LaunchServices & Remove ClipShare.app bundles
-        onProgress(0.45, "Removing ClipShare application bundles...")
+        // Step 3: Unregister from LaunchServices & Remove NearBind.app bundles
+        onProgress(0.45, "Removing NearBind application bundles...")
         let appTargets = standardAppCandidates(
             explicitTargets: options.targetAppPaths,
             selfExcludedPath: options.selfExcludedBundlePath
@@ -411,7 +411,7 @@ final class ClipShareMacUninstallerEngine: @unchecked Sendable {
             removeReceivedDownloads: options.removeReceivedDownloads
         )
 
-        onProgress(1.0, failures.isEmpty ? "ClipShare completely uninstalled." : "Uninstallation finished with remaining items.")
+        onProgress(1.0, failures.isEmpty ? "NearBind completely uninstalled." : "Uninstallation finished with remaining items.")
         return ClipShareUninstallReport(
             passed: failures.isEmpty,
             timestampISO: ISO8601DateFormatter().string(from: Date()),
@@ -511,8 +511,8 @@ final class ClipShareMacUninstallerEngine: @unchecked Sendable {
             let pidStr = String(trimmed[..<spaceIdx])
             let cmd = String(trimmed[spaceIdx...]).trimmingCharacters(in: .whitespaces)
             guard let pid = Int32(pidStr), pid > 0, pid != myPID, pid != myPPID else { continue }
-            // Strictly match ClipShare.app main binary (NOT UninstallClipShare or editors/shells)
-            if cmd.contains("/ClipShare.app/Contents/MacOS/ClipShare") && !cmd.contains("UninstallClipShare") {
+            // Strictly match NearBind.app main binary (NOT UninstallClipShare or editors/shells)
+            if cmd.contains("/NearBind.app/Contents/MacOS/NearBind") && !cmd.contains("UninstallClipShare") {
                 pids.insert(pid)
             }
         }
@@ -590,8 +590,8 @@ final class ClipShareMacUninstallerEngine: @unchecked Sendable {
     private func removeAppleScriptLoginItem(log: (String) -> Void) {
         let script = """
         tell application "System Events"
-            if exists login item "ClipShare" then
-                delete every login item whose name is "ClipShare"
+            if exists login item "NearBind" then
+                delete every login item whose name is "NearBind"
             end if
         end tell
         """

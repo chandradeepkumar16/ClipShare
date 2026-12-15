@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<link rel="icon" type="image/png" href="/icon.png">
-<title>Clipshare</title>
+<link rel="icon" type="image/png" href="/icon.png?brand=nearbind">
+<title>NearBind</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
   html, body { background: transparent; color: #f5f5f7; height: 100%; overflow: hidden; }
@@ -288,14 +288,13 @@
       <!-- Top header bar (macOS Liquid Glass parity) -->
       <div class="island-bar">
         <div class="island-dot pulse disconnected" id="statusDot"></div>
-        <div class="island-title">ClipShare Dynamic Island</div>
+        <div class="island-title">NearBind Dynamic Island</div>
         <div class="island-meta" id="deviceMeta">Connecting...</div>
         <span class="status-pill disconnected desktop-only" id="connectionStatePill">Disconnected</span>
         <span class="notch-chip" id="notchChip">● Live <span id="notchCount">0</span></span>
 
         <div class="island-actions">
           <button class="btn btn-ghost desktop-only" id="btnHeaderScan" onclick="scanForDevices(this)" title="Scan LAN">Scan</button>
-          <button class="btn btn-ghost" id="btnSettings" onclick="openSettingsModal()">Settings</button>
           <button class="btn btn-ghost" id="btnMinimize">Notch Mode</button>
           <button class="btn btn-ghost desktop-only" id="btnToggleTerminal" onclick="toggleTerminalDrawer()" title="Toggle Terminal Activity">Terminal</button>
         </div>
@@ -424,13 +423,13 @@
     </div>
   </div>
 
-  <!-- Settings & Uninstall Modal (Settings -> General -> Uninstall ClipShare) -->
+  <!-- Settings & Uninstall Modal (Settings -> General -> Uninstall NearBind) -->
   <div id="settingsModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.72);backdrop-filter:blur(14px);z-index:2200;align-items:center;justify-content:center;">
     <div style="width:min(460px,92vw);background:#12141a;border:1px solid rgba(255,255,255,0.12);border-radius:20px;padding:22px;box-shadow:0 24px 70px rgba(0,0,0,0.85);">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
         <div>
           <div style="font-size:16px;font-weight:700;color:#fff;">Settings &rsaquo; General</div>
-          <div style="font-size:12px;color:#86868b;margin-top:2px;">ClipShare PC Companion</div>
+          <div style="font-size:12px;color:#86868b;margin-top:2px;">NearBind PC Companion</div>
         </div>
         <button class="btn btn-ghost" onclick="closeSettingsModal()" style="padding:5px 11px;">Close</button>
       </div>
@@ -442,22 +441,22 @@
       </div>
 
       <div style="background:rgba(255,69,58,0.08);border:1px solid rgba(255,69,58,0.28);border-radius:12px;padding:14px;">
-        <div style="font-size:13.5px;font-weight:600;color:#ff453a;margin-bottom:4px;">Uninstall ClipShare</div>
+        <div style="font-size:13.5px;font-weight:600;color:#ff453a;margin-bottom:4px;">Uninstall NearBind</div>
         <div style="font-size:12px;color:#a1a1a6;line-height:1.45;margin-bottom:10px;">
-          Stops ClipShare, the Notch overlay, background services, startup entries, registry keys, installed files, and app data.
+          Stops NearBind, the Notch overlay, background services, startup entries, registry keys, installed files, and app data.
         </div>
         <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#d1d1d6;margin-bottom:12px;cursor:pointer;">
           <input type="checkbox" id="chkRemoveDownloads" />
-          Also delete received Downloads\ClipShare folder (personal Downloads files stay safe)
+          Also delete received files from the legacy Downloads\ClipShare folder (personal Downloads files stay safe)
         </label>
         <div id="uninstallConfirmBox" style="display:none;background:rgba(0,0,0,0.35);border-radius:10px;padding:10px;margin-bottom:10px;font-size:12px;color:#f5f5f7;">
-          Confirm complete removal? ClipShare will close immediately and run its detached system uninstaller.
+          Confirm complete removal? NearBind will close immediately and run its detached system uninstaller.
           <div style="display:flex;gap:8px;margin-top:10px;justify-content:flex-end;">
             <button class="btn btn-ghost" onclick="cancelUninstallConfirm()">Cancel</button>
             <button class="btn" style="background:#ff453a;color:#fff;font-weight:600;" onclick="executeUninstall()">Confirm Uninstall</button>
           </div>
         </div>
-        <button id="btnStartUninstall" class="btn" style="background:rgba(255,69,58,0.18);color:#ff6961;border:1px solid rgba(255,69,58,0.4);font-weight:600;" onclick="askUninstallConfirm()">Uninstall ClipShare...</button>
+        <button id="btnStartUninstall" class="btn" style="background:rgba(255,69,58,0.18);color:#ff6961;border:1px solid rgba(255,69,58,0.4);font-weight:600;" onclick="askUninstallConfirm()">Uninstall NearBind...</button>
       </div>
     </div>
   </div>
@@ -919,7 +918,7 @@
         if (!Array.isArray(list) || list.length === 0) {
           const e = document.createElement("div");
           e.className = "island-empty";
-          e.textContent = "No ClipShare devices detected yet. Connect devices to the same local network, then rescan or add an IP address.";
+          e.textContent = "No NearBind devices detected yet. Connect devices to the same local network, then rescan or add an IP address.";
           body.appendChild(e);
           return;
         }
@@ -1063,7 +1062,7 @@
         const response = await fetch("/api/scan", { method: "POST" });
         if (!response.ok) throw new Error("Scan request failed");
         const result = await response.json();
-        showToast(result.status === "scanning" ? "Looking for ClipShare devices on this network" : "Device scan is already running or was run recently");
+        showToast(result.status === "scanning" ? "Looking for NearBind devices on this network" : "Device scan is already running or was run recently");
         setTimeout(() => { if (activeTab === "devices") renderDevices(); }, 1800);
       } catch (e) { showToast("Could not start device scan"); }
       finally { if (button) { button.disabled = false; button.textContent = "Rescan"; } }
@@ -1081,7 +1080,7 @@
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Device probe failed");
-        showToast(result.status === "found" ? "Connected to " + address : "No ClipShare device answered at " + address);
+        showToast(result.status === "found" ? "Connected to " + address : "No NearBind device answered at " + address);
         input.value = "";
         for (const delay of [500, 1200, 1800]) {
           setTimeout(() => { if (activeTab === "devices") renderDevices(); }, delay);
@@ -1633,13 +1632,13 @@
     async function executeUninstall() {
       const removeDownloads = !!document.getElementById("chkRemoveDownloads").checked;
       try {
-        showToast("Launching ClipShare Uninstaller...");
+        showToast("Launching NearBind Uninstaller...");
         await fetch("/api/app/uninstall", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ removeDownloads })
         });
-        document.getElementById("uninstallConfirmBox").innerHTML = "<div style='color:#30d158;font-weight:600;'>ClipShare is shutting down and removing all components. You may close this window.</div>";
+        document.getElementById("uninstallConfirmBox").innerHTML = "<div style='color:#30d158;font-weight:600;'>NearBind is shutting down and removing all components. You may close this window.</div>";
         setTimeout(() => { try { window.close(); } catch (e) {} }, 900);
       } catch (e) {
         showToast("Could not trigger uninstaller");

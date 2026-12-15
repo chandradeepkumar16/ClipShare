@@ -14,7 +14,7 @@ if not exist "node_modules\pkg\package.json" (
     if errorlevel 1 exit /b 1
 )
 
-echo Building ClipShare.exe...
+echo Building NearBind.exe...
 call npm run build:exe
 if errorlevel 1 exit /b 1
 
@@ -24,12 +24,12 @@ if not defined MAKENSIS if exist "%ProgramFiles%\NSIS\makensis.exe" set "MAKENSI
 if not defined MAKENSIS for /f "delims=" %%P in ('where makensis 2^>nul') do set "MAKENSIS=%%P"
 
 if not defined MAKENSIS (
-    echo makensis not found in PATH. Install NSIS to build ClipShare-Setup-1.0.0.exe.
+    echo makensis not found in PATH. Install NSIS to build NearBind-Setup-1.0.0.exe.
     exit /b 1
 )
 
 echo Building NSIS installer...
 "%MAKENSIS%" installer\clipshare.nsi
 if errorlevel 1 exit /b 1
-echo Build complete: ClipShare.exe and ClipShare-Setup-1.0.0.exe
+echo Build complete: NearBind.exe and NearBind-Setup-1.0.0.exe
 exit /b 0

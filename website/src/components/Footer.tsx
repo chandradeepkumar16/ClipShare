@@ -9,11 +9,11 @@ export const Footer: React.FC = () => {
           <div className="md:col-span-5">
             <a href="#home" className="inline-flex items-center gap-2.5">
               <img
-                src="/assets/logo/clipshare-icon.png"
-                alt="ClipShare logo"
+                src="/assets/logo/nearbind-icon.png"
+                alt="NearBind logo"
                 className="h-8 w-8 rounded-lg ring-1 ring-hairline"
               />
-              <span className="text-base font-bold text-ink">ClipShare</span>
+              <span className="text-base font-bold text-ink">NearBind</span>
             </a>
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-mutedInk">
               Local Wi-Fi clipboard and file sharing across Android, Windows, macOS, and iOS.
@@ -103,7 +103,7 @@ export const Footer: React.FC = () => {
         </div>
 
         <div className="mt-10 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-hairline pt-6 text-xs text-mutedInk">
-          <p>© {SITE_CONFIG.copyrightYear} ClipShare. All rights reserved.</p>
+          <p>© {SITE_CONFIG.copyrightYear} NearBind. All rights reserved.</p>
           <p className="font-mono text-[11px]">macOS · Windows · Android · iOS</p>
         </div>
       </div>

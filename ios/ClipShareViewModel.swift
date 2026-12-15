@@ -200,10 +200,10 @@ final class ClipShareViewModel: ObservableObject {
             self?.showToast("Ringing from remote device!")
             IosDynamicIslandManager.shared.publishEvent(
                 title: "Find My iPhone",
-                subtitle: "Ping alert from connected ClipShare device",
+                subtitle: "Ping alert from connected NearBind device",
                 category: "ring",
                 badgeText: "RING",
-                sourceName: "ClipShare",
+                sourceName: "NearBind",
                 durationSeconds: 6.0
             )
         }
@@ -809,7 +809,10 @@ final class ClipShareViewModel: ObservableObject {
     private func recomputeGroupConnectionState() {
         let activeCount = deduplicatedPeers().count
         let trustedOnline = PairingManager.shared.trustedPeers(deduplicatedPeers()).count
-        let memberOnlineCount = pairingState.role == "member"
+        let adminOnline = pairingState.adminId.map { adminId in
+            deduplicatedPeers().contains { $0.id == adminId }
+        } ?? false
+        let memberOnlineCount = pairingState.role == "member" && adminOnline
             ? groupMembers.filter { $0.online && $0.id != discoveryManager.deviceId }.count
             : 0
 
@@ -887,7 +890,7 @@ final class ClipShareViewModel: ObservableObject {
             lastDynamicIslandCallToken = nil
             refreshNotificationState(announceToIsland: true)
         } else if !IosDynamicIslandManager.shared.supportedAndAuthorized {
-            showToast("Enable Live Activities in iPhone Settings > ClipShare")
+            showToast("Enable Live Activities in iPhone Settings > NearBind")
         } else {
             showToast("Dynamic Island Live Activity refreshed")
         }
@@ -920,10 +923,10 @@ final class ClipShareViewModel: ObservableObject {
                 let snap = self.pairingState
                 if snap.role == "member",
                    let adminId = snap.adminId,
-                   let adminPeer = self.deduplicatedPeers().first(where: { $0.id == adminId }) ?? self.storedAdminPeer() {
+                   let adminPeer = self.deduplicatedPeers().first(where: { $0.id == adminId }) {
                     let members = await self.syncEngine.fetchGroupDevices(adminPeer: adminPeer)
                     self.groupMembers = members.filter { $0.id != self.discoveryManager.deviceId }
-                } else if snap.role != "member" {
+                } else {
                     self.groupMembers = []
                 }
                 self.recomputeGroupConnectionState()

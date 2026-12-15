@@ -90,7 +90,7 @@ export const Hero: React.FC = () => {
               href="#download"
               className="signal-primary-cta group inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-electric px-7 py-3.5 text-sm font-semibold text-white shadow-[0_12px_34px_rgba(37,99,235,0.34)] transition hover:opacity-95 active:scale-[0.98]"
             >
-              <span>Download ClipShare</span>
+              <span>Download NearBind</span>
               <ArrowDownRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 group-hover:translate-y-0.5" />
             </a>
             <a
@@ -176,7 +176,7 @@ export const Hero: React.FC = () => {
                 </div>
                 <AndroidPhoneFrame
                   src="/assets/screenshots/android/android-app.png"
-                  alt="ClipShare Android app displaying connected MacBook Pro and Windows workstation"
+                  alt="NearBind Android app displaying connected MacBook Pro and Windows workstation"
                   priority
                 />
               </motion.div>
@@ -193,7 +193,7 @@ export const Hero: React.FC = () => {
                 </div>
                 <MacBookFrame
                   src="/assets/screenshots/macos/macos-dashboard.jpg"
-                  alt="ClipShare macOS Dynamic Island dashboard interface"
+                  alt="NearBind macOS Dynamic Island dashboard interface"
                   priority
                 />
               </motion.div>
@@ -210,7 +210,7 @@ export const Hero: React.FC = () => {
                 </div>
                 <WindowsLaptopFrame
                   src="/assets/screenshots/windows/windows-dashboard.png"
-                  alt="ClipShare Windows desktop companion interface"
+                  alt="NearBind Windows desktop companion interface"
                   priority
                 />
               </motion.div>
@@ -227,7 +227,7 @@ export const Hero: React.FC = () => {
                 </div>
                 <IPhoneFrame
                   src="/assets/screenshots/ios/ios-app.png"
-                  alt="ClipShare iOS interface running on iPhone"
+                  alt="NearBind iOS interface running on iPhone"
                   priority
                 />
               </motion.div>
@@ -241,7 +241,7 @@ export const Hero: React.FC = () => {
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyanAccent opacity-75" />
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-cyanAccent" />
               </span>
-              _clipshare._tcp.local
+              NearBind local discovery
             </span>
             <span className="opacity-25">|</span>
             <span>Port 52520 · Direct LAN Transfers</span>

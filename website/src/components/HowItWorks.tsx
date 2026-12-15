@@ -6,16 +6,16 @@ const STEPS = [
   {
     number: '01',
     icon: <Download className="h-5 w-5 text-electric" />,
-    title: 'Install ClipShare',
+    title: 'Install NearBind',
     description:
-      'Install ClipShare on your Mac, Windows PC, Android phone, or iPhone and choose one device as your local group admin.',
+      'Install NearBind on your Mac, Windows PC, Android phone, or iPhone and choose one device as your local group admin.',
   },
   {
     number: '02',
     icon: <Wifi className="h-5 w-5 text-cyanAccent" />,
     title: 'Connect to the Same Network',
     description:
-      'Put your devices on the same Wi-Fi network. ClipShare automatically advertises over mDNS (_clipshare._tcp) and pairs via 6-digit confirmation.',
+      'Put your devices on the same Wi-Fi network. NearBind automatically discovers nearby peers and pairs via 6-digit confirmation.',
   },
   {
     number: '03',
@@ -84,7 +84,7 @@ export const HowItWorks: React.FC = () => {
             <div className="lg:col-span-6">
               <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#080B14] p-2 shadow-xl">
                 <img
-                  src="/assets/animations/cross-device-flow.gif"
+                  src="/assets/animations/cross-device-flow-nearbind.png"
                   alt="Animated local Wi-Fi device sync diagram showing data pulses between macOS, Windows, Android and iOS"
                   loading="lazy"
                   className="w-full h-auto rounded-xl"

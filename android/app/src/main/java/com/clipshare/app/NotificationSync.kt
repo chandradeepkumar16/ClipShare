@@ -137,7 +137,7 @@ class ClipShareNotificationListener : NotificationListenerService() {
         val extras = notification.extras
         val privateContent = NotificationSyncPreferences.hideContent(this) || notification.visibility == Notification.VISIBILITY_SECRET
         val title = if (privateContent) "New notification" else extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().take(180)
-        val message = if (privateContent) "Content hidden by your ClipShare privacy setting" else listOf(
+        val message = if (privateContent) "Content hidden by your NearBind privacy setting" else listOf(
             extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
             extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         ).firstOrNull { !it.isNullOrBlank() }.orEmpty().take(1200)

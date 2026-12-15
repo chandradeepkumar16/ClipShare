@@ -12,7 +12,7 @@ const PRIVACY_PILLARS = [
     icon: <ServerOff className="h-5 w-5 text-cyanAccent" />,
     title: 'No Cloud Account or Storage',
     description:
-      'ClipShare requires zero sign-up, zero account tokens, and no third-party cloud buckets to sync clipboard items or files locally.',
+      'NearBind requires zero sign-up, zero account tokens, and no third-party cloud buckets to sync clipboard items or files locally.',
   },
   {
     icon: <KeyRound className="h-5 w-5 text-violetAccent" />,

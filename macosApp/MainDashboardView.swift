@@ -67,7 +67,7 @@ struct MainDashboardView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .alert("ClipShare trust request", isPresented: Binding(
+        .alert("NearBind trust request", isPresented: Binding(
             get: { vm.pairingState.role == "unpaired" && vm.pairingState.incoming?.code == nil &&
                 vm.pairingState.incoming != nil && vm.pairingState.incoming?.requestId != dismissedPairInviteId },
             set: { isPresented in
@@ -166,7 +166,7 @@ struct MainDashboardView: View {
                 .frame(width: 9, height: 9)
                 .shadow(color: connectionDotColor.opacity(0.7), radius: 5)
 
-            Text("ClipShare Dynamic Island")
+            Text("NearBind Dynamic Island")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
 
@@ -1094,7 +1094,7 @@ struct MainDashboardView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Connect to Device IP")
                 .font(.headline)
-            Text("Enter the IP address shown in ClipShare on your Android, iOS, or Windows device.")
+            Text("Enter the IP address shown in NearBind on your Android, iOS, or Windows device.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             TextField("192.168.1.19", text: $manualIpText)

@@ -60,7 +60,7 @@ export const CORE_FEATURES: ProductFeature[] = [
     iconName: 'sparkles',
     title: 'Dynamic Notch Experience',
     description:
-      'On macOS and Windows, ClipShare anchors cleanly to your top bezel—expanding smoothly on hover to drop files, preview clipboard clips, or view connected devices.',
+      'On macOS and Windows, NearBind anchors cleanly to your top bezel—expanding smoothly on hover to drop files, preview clipboard clips, or view connected devices.',
     badge: 'macOS & Windows',
   },
   {
@@ -83,33 +83,33 @@ export const CORE_FEATURES: ProductFeature[] = [
 
 export interface ComparisonRow {
   criterion: string;
-  clipshare: string;
+  nearbind: string;
   cloudTools: string;
   singleOsTools: string;
 }
 
-export const WHY_CLIPSHARE_ROWS: ComparisonRow[] = [
+export const WHY_NEARBIND_ROWS: ComparisonRow[] = [
   {
     criterion: 'Operating System Reach',
-    clipshare: 'Connects Android, Windows, macOS, and iOS together in one local group.',
+    nearbind: 'Connects Android, Windows, macOS, and iOS together in one local group.',
     cloudTools: 'Requires signing in with the same account on web or heavy Electron clients.',
     singleOsTools: 'Locked inside a single hardware vendor ecosystem (Apple-only or Android+Win).',
   },
   {
     criterion: 'Where Your Data Travels',
-    clipshare: 'Direct over local Wi-Fi / LAN between your devices without uploading files to external servers.',
+    nearbind: 'Direct over local Wi-Fi / LAN between your devices without uploading files to external servers.',
     cloudTools: 'Uploads clipboard snippets and files to remote cloud servers before downloading back.',
     singleOsTools: 'Mixes proprietary local radios with cloud account relays.',
   },
   {
     criterion: 'Account & Subscription Friction',
-    clipshare: 'No account, login wall, or file-size paywall required on your local network.',
+    nearbind: 'No account, login wall, or file-size paywall required on your local network.',
     cloudTools: 'Usually requires registration, cloud quotas, or paid tiers for larger PDFs and video.',
     singleOsTools: 'Tied to OS vendor ID login across every connected device.',
   },
   {
     criterion: 'Desktop Ergonomics',
-    clipshare: 'Dedicated Dynamic Notch HUD on macOS & Windows for drag-drop, media playback, and call banners.',
+    nearbind: 'Dedicated Dynamic Notch HUD on macOS & Windows for drag-drop, media playback, and call banners.',
     cloudTools: 'Lives buried in browser tabs or system tray popups without hardware notch integration.',
     singleOsTools: 'Limited to basic toast notifications without cross-platform notch controls.',
   },

@@ -40,7 +40,7 @@ export const MacBookFrame: React.FC<FrameProps> = ({
           <div className="pointer-events-none absolute left-1/2 top-0 z-10 w-[44%] -translate-x-1/2 overflow-hidden rounded-b-xl border-x border-b border-white/15 shadow-[0_18px_42px_rgba(0,0,0,0.85)]">
             <img
               src={notchOverlaySrc}
-              alt={notchOverlayAlt || 'ClipShare macOS Dynamic Notch overlay'}
+              alt={notchOverlayAlt || 'NearBind macOS Dynamic Notch overlay'}
               loading="lazy"
               className="w-full h-auto block"
             />

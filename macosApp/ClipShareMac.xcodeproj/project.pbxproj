@@ -27,12 +27,13 @@
 		2118 /* ClipShareUninstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2221 /* ClipShareUninstaller.swift */; };
 		2119 /* PairingManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2222 /* PairingManager.swift */; };
 		2120 /* MacGroupServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2223 /* MacGroupServices.swift */; };
+		2190 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2290 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		2201 /* ClipShareMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipShareMacApp.swift; sourceTree = "<group>"; };
 		2202 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		2203 /* ClipShare.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ClipShare.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		2203 /* ClipShare.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NearBind.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2204 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		2205 /* ActivityLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityLogger.swift; sourceTree = "<group>"; };
 		2206 /* PreferencesAndStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreferencesAndStorage.swift; sourceTree = "<group>"; };
@@ -53,6 +54,7 @@
 		2221 /* ClipShareUninstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipShareUninstaller.swift; sourceTree = "<group>"; };
 		2222 /* PairingManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../shared/PairingManager.swift; sourceTree = "<group>"; };
 		2223 /* MacGroupServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacGroupServices.swift; sourceTree = "<group>"; };
+		2290 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -90,6 +92,7 @@
 				2222 /* PairingManager.swift */,
 				2223 /* MacGroupServices.swift */,
 				2202 /* Info.plist */,
+				2290 /* Assets.xcassets */,
 				2217 /* ClipShareMac.entitlements */,
 				2402 /* Products */,
 			);
@@ -112,13 +115,14 @@
 			buildPhases = (
 				2801 /* Sources */,
 				2301 /* Frameworks */,
+				2390 /* Resources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
 			name = ClipShareMac;
-			productName = ClipShare;
+			productName = NearBind;
 			productReference = 2203 /* ClipShare.app */;
 			productType = "com.apple.product-type.application";
 		};
@@ -149,6 +153,7 @@
 		};
 /* End PBXProject section */
 
+		2390 /* Resources */ = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ( 2190 /* Assets.xcassets in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
 /* Begin PBXSourcesBuildPhase section */
 		2801 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -190,13 +195,14 @@
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = Info.plist;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.clipshare.macos;
-				PRODUCT_NAME = ClipShare;
+				PRODUCT_NAME = NearBind;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
 			};
@@ -212,13 +218,14 @@
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = Info.plist;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.clipshare.macos;
-				PRODUCT_NAME = ClipShare;
+				PRODUCT_NAME = NearBind;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
 			};

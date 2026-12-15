@@ -76,7 +76,7 @@ struct MainView: View {
             VStack(spacing: 14) {
                 topCapsuleHeader
 
-                Text("Keep ClipShare open to receive nearby clips. Use Paste and Send to share from iPhone.")
+                Text("Keep NearBind open to receive nearby clips. Use Paste and Send to share from iPhone.")
                     .font(.caption)
                     .foregroundStyle(secondaryText)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -150,7 +150,7 @@ struct MainView: View {
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("Enter the IP address of a ClipShare peer on your Wi-Fi network.")
+                    Text("Enter the IP address of a NearBind peer on your Wi-Fi network.")
                 }
         }
         .preferredColorScheme(.dark)
@@ -158,7 +158,7 @@ struct MainView: View {
             switch item {
             case .pairInvite(let requestId, let name):
                 return Alert(
-                    title: Text("ClipShare trust request"),
+                    title: Text("NearBind trust request"),
                     message: Text("\(name) wants to connect. Compare the code on both devices before the admin confirms."),
                     primaryButton: .default(Text("Trust and show code")) {
                         dismissedPairInviteId = requestId
@@ -172,7 +172,7 @@ struct MainView: View {
             case .photosPermission:
                 return Alert(
                     title: Text("Photos Permission Required"),
-                    message: Text("The received image was safely saved in ClipShare app storage. Grant Photos permission in Settings to also save images to your Photos library."),
+                    message: Text("The received image was safely saved in NearBind app storage. Grant Photos permission in Settings to also save images to your Photos library."),
                     primaryButton: .default(Text("Open Settings")) {
                         if let url = URL(string: UIApplication.openSettingsURLString) {
                             UIApplication.shared.open(url)
@@ -279,7 +279,7 @@ struct MainView: View {
                 .frame(width: 8, height: 8)
                 .shadow(color: connectionColor.opacity(0.6), radius: 4)
 
-            Text("ClipShare")
+            Text("NearBind")
                 .font(.system(size: 15.5, weight: .bold))
                 .foregroundStyle(.white)
                 .tracking(-0.3)
@@ -1204,12 +1204,12 @@ struct IosSettingsSheet: View {
                     Text("iOS receives mirrored notifications and call banners from paired Android or desktop devices, and lets you dismiss or trigger remote call actions. Apple iOS sandboxing prevents third-party apps from reading other apps' notifications or controlling cellular calls locally.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    Text("Screen sharing streams the active ClipShare screen using ReplayKit in-app capture (or app snapshot on Simulator) without requiring extra provisioning profiles.")
+                    Text("Screen sharing streams the active NearBind screen using ReplayKit in-app capture (or app snapshot on Simulator) without requiring extra provisioning profiles.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("ClipShare Settings")
+            .navigationTitle("NearBind Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

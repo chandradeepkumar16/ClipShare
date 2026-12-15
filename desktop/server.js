@@ -910,11 +910,11 @@ app.post('/api/devices/add', async (req, res) => {
 
 app.post('/api/ring', (req, res) => {
   console.log('🔔 Ping / Ring received from network peer!');
-  emitNotchActivity({ title: 'Ping Received', subtitle: 'Nearby ClipShare device pinged this PC', kind: 'info' });
+  emitNotchActivity({ title: 'Ping Received', subtitle: 'Nearby NearBind device pinged this PC', kind: 'info' });
   toastIfNotNotch({
     label: 'CLIPSHARE PING',
-    title: 'ClipShare',
-    body: 'A nearby ClipShare device pinged this PC.',
+    title: 'NearBind',
+    body: 'A nearby NearBind device pinged this PC.',
     glyph: 'E7E7',
     width: 380,
     height: 96,
@@ -1505,7 +1505,7 @@ app.post('/api/upload', checkDuplicateUploadTransfer, trackIncomingUploadProgres
       } catch (e) {}
       toastIfNotNotch({
         label: 'IMAGE RECEIVED',
-        title: 'ClipShare',
+        title: 'NearBind',
         body: `Received image "${saved.name}" from ${senderName}. Saved to Downloads.`,
         glyph: 'E722',
         width: 420,
@@ -2314,7 +2314,7 @@ public class W {
 "@
 $all = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
 foreach ($p in $all) {
-  if ($p.MainWindowTitle -match 'ClipShare') {
+  if ($p.MainWindowTitle -match 'NearBind') {
     [W]::ShowWindow($p.MainWindowHandle, 3) | Out-Null
     [W]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
   }
@@ -3010,10 +3010,13 @@ app.post('/api/recent-photos/clear', (req, res) => {
 });
 function launchNativeAppWindow() {
   const edgePath = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-  const appUrl = `http://127.0.0.1:${PORT}`;
+  const appUrl = `http://localhost:${PORT}`;
   
   if (fs.existsSync(edgePath)) {
-    const child = spawn(edgePath, ['--app=' + appUrl, '--window-size=820,680'], { detached: false, stdio: 'ignore' });
+    const edgeArgs = ['--app=' + appUrl, '--window-size=820,680'];
+    const iconPath = path.join(appDir, 'icon.ico');
+    if (fs.existsSync(iconPath)) edgeArgs.push('--app-icon=' + iconPath);
+    const child = spawn(edgePath, edgeArgs, { detached: false, stdio: 'ignore' });
 
   } else {
     exec(`start ${appUrl}`);
@@ -3149,7 +3152,7 @@ udpInputServer.bind(PORT, '0.0.0.0', () => {
 });
 
 const server = app.listen(PORT, '0.0.0.0', () => {
-  console.log(`🚀 ClipShare Native Window launched on http://127.0.0.1:${PORT}`);
+  console.log(`🚀 NearBind Native Window launched on http://127.0.0.1:${PORT}`);
   if (NOTCH_ON_STARTUP) {
     notchActive = true;
     ensureNotchReady().catch(error => {
@@ -3254,7 +3257,7 @@ function reportStartupFailure(message) {
   if (startupFailureShown) return;
   startupFailureShown = true;
   const safeMessage = String(message).replace(/'/g, "''");
-  execFile('powershell', ['-NoProfile', '-STA', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('${safeMessage}', 'ClipShare', 'OK', 'Error') | Out-Null`], { windowsHide: true }, () => {});
+  execFile('powershell', ['-NoProfile', '-STA', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('${safeMessage}', 'NearBind', 'OK', 'Error') | Out-Null`], { windowsHide: true }, () => {});
   setTimeout(() => shutdownClipShare(), 200);
 }
 

@@ -16,15 +16,15 @@ export const FinalCTA: React.FC = () => {
           className="surface-glass rounded-3xl px-6 py-12 sm:px-12 sm:py-16"
         >
           <img
-            src="/assets/logo/clipshare-icon.png"
-            alt="ClipShare icon"
+            src="/assets/logo/nearbind-icon.png"
+            alt="NearBind icon"
             className="mx-auto h-14 w-14 rounded-2xl shadow-lg ring-1 ring-hairline"
           />
           <h2 className="mt-6 text-3xl font-bold tracking-tight text-ink sm:text-4xl lg:text-5xl">
             Your devices are ready. Are you?
           </h2>
           <p className="mx-auto mt-4 max-w-xl text-base leading-relaxed text-mutedInk">
-            Bring your devices together with ClipShare. Download the application and experience
+            Bring your devices together with NearBind. Download the application and experience
             seamless sharing across macOS, Windows, Android, and iOS.
           </p>
 
@@ -33,7 +33,7 @@ export const FinalCTA: React.FC = () => {
               href="#download"
               className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-electric px-7 py-3.5 text-sm font-semibold text-white shadow-[0_10px_32px_rgba(37,99,235,0.34)] transition hover:opacity-90 active:scale-[0.98]"
             >
-              <span>Get ClipShare</span>
+              <span>Get NearBind</span>
               <ArrowDownRight className="h-4 w-4" />
             </a>
             <a

@@ -37,7 +37,7 @@ export const InteractiveNotchStudio: React.FC = () => {
             Built around the hardware notch. Alive with spring physics.
           </h2>
           <p className="mt-3 text-base text-mutedInk leading-relaxed">
-            Click through real states of the ClipShare macOS &amp; Windows Notch HUD or watch the
+            Click through real states of the NearBind macOS &amp; Windows Notch HUD or watch the
             live morphing animation below.
           </p>
         </div>
@@ -78,7 +78,7 @@ export const InteractiveNotchStudio: React.FC = () => {
           {/* Simulated Mac Menu Bar */}
           <div className="flex h-9 items-center justify-between border-b border-white/[0.06] bg-[#0D1323] px-5 text-[11px] font-medium text-white/75">
             <div className="flex items-center gap-4">
-              <span className="font-bold text-white">ClipShare</span>
+              <span className="font-bold text-white">NearBind</span>
               <span className="hidden sm:inline text-white/55">File</span>
               <span className="hidden sm:inline text-white/55">Sync</span>
               <span className="hidden sm:inline text-white/55">Notch</span>
@@ -101,7 +101,7 @@ export const InteractiveNotchStudio: React.FC = () => {
                 >
                   <img
                     src="/assets/animations/notch-sync-demo.gif"
-                    alt="Animated demonstration of ClipShare Liquid Glass Dynamic Notch expanding for clipboard sync and media playback"
+                    alt="Animated demonstration of NearBind Liquid Glass Dynamic Notch expanding for clipboard sync and media playback"
                     className="w-full max-w-[680px] rounded-2xl border border-white/10 shadow-2xl"
                   />
                   <p className="mt-3 text-center text-xs text-mutedGrey">
@@ -133,7 +133,7 @@ export const InteractiveNotchStudio: React.FC = () => {
                         <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
                         {mode !== 'collapsed' && (
                           <span className="text-[11px] font-semibold text-white/90">
-                            ClipShare
+                            NearBind
                           </span>
                         )}
                       </div>
@@ -246,7 +246,7 @@ export const InteractiveNotchStudio: React.FC = () => {
                   </motion.div>
 
                   <p className="mt-5 text-center text-xs text-mutedGrey">
-                    Real-time state preview of how ClipShare morphs inside your screen’s top bezel.
+                    Real-time state preview of how NearBind morphs inside your screen’s top bezel.
                   </p>
                 </motion.div>
               )}
