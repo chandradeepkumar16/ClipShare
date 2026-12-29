@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="icon" type="image/png" href="/icon.png?brand=nearbind">
-<title>Nearbind Phase 2 — 2.0.1</title>
+<title>Nearbind Phase 2 — 2.0.2</title>
 <style>
   [data-tab="notifications"], .guide-pill[onclick*="notifications"], #btnMinimize, #mediaIslandCard { display:none !important; }
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
@@ -284,7 +284,7 @@
 </style>
 </head>
 <body>
-<div id="releaseBuild" style="position:fixed;right:12px;bottom:4px;color:#aaa;font-size:11px;z-index:9999">Nearbind Phase 2 · 2.0.1 · files and PC control</div>
+<div id="releaseBuild" style="position:fixed;right:12px;bottom:4px;color:#aaa;font-size:11px;z-index:9999">Nearbind Phase 2 · 2.0.2 · files and PC control</div>
   <div class="island-wrap">
     <div class="island" id="mainIsland">
       <!-- Top header bar (macOS Liquid Glass parity) -->
@@ -300,16 +300,6 @@
           <button class="btn btn-ghost" id="btnMinimize" hidden disabled aria-hidden="true">Notch Mode</button>
           <button class="btn btn-ghost desktop-only" id="btnToggleTerminal" onclick="toggleTerminalDrawer()" title="Toggle Terminal Activity">Terminal</button>
         </div>
-      </div>
-
-      <!-- Quick Guidance & Capability Bar (macOS parity) -->
-      <div class="notch-guide-bar desktop-only" id="guideBar">
-        <div class="guide-pill" onclick="pasteQuickClip()"><span class="icon">📋</span> Paste from PC</div>
-        <div class="guide-pill" onclick="switchTab('photos')"><span class="icon">📸</span> Instant Photos</div>
-        <div class="guide-pill" onclick="switchTab('devices')"><span class="icon">📱</span> Connected Devices <span id="guideDevCount"></span></div>
-        <div class="guide-pill" onclick="switchTab('notifications')"><span class="icon">🔔</span> Notifications <span id="guideNotifCount"></span></div>
-        <div class="guide-pill" onclick="switchTab('transfers')"><span class="icon">📦</span> Transfers <span id="guideTransferCount"></span></div>
-        <div class="guide-pill" onclick="quickSendFile()"><span class="icon">📎</span> Quick Send File</div>
       </div>
 
       <!-- Active Call Banner -->
@@ -920,7 +910,7 @@
               const fBtn = document.createElement("button"); fBtn.className = "btn btn-ghost"; fBtn.style.cssText = "padding:3px 8px;font-size:11px;"; fBtn.textContent = "File";
               fBtn.onclick = () => pickAndSendFileToTarget({ targetId: m.id, name: m.name });
               p.append(tBtn, fBtn);
-              if (false) {
+              if (["android", "ios"].includes((m.os || "").toLowerCase())) {
                 const vBtn = document.createElement("button"); vBtn.className = "btn btn-ghost"; vBtn.style.cssText = "padding:3px 8px;font-size:11px;"; vBtn.textContent = "Screen";
                 vBtn.onclick = () => openPhoneMirror(m);
                 p.appendChild(vBtn);
@@ -1020,7 +1010,7 @@
           };
           actions.appendChild(sendFileBtn);
 
-          if (false) {
+          if (["android", "ios"].includes((d.os || "").toLowerCase())) {
             const mirror = document.createElement("button");
             mirror.className = "btn btn-ghost";
             mirror.textContent = "View phone screen";

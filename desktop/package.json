@@ -1,6 +1,6 @@
 {
   "name": "nearbind-phase2-desktop",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "NearBind desktop companion for local Wi-Fi clipboard and file sharing",
   "main": "server.js",
   "type": "commonjs",

@@ -16,13 +16,13 @@ This is an isolated candidate release workspace at `E:\NearBind\phase-2`, on bra
 - Windows screen viewing on Android, sensor orientation, trackpad, left/right click, scrolling and keyboard. Authenticated HTTP input replaces the previous UDP preference for consistent permission feedback. Windows approval is required and expires after five minutes. Both Windows and Android provide stop controls; closing the Android controller revokes the session.
 - Existing automatic camera-photo/screenshot consent and sharing remain in the Android source. Existing recent-photo preview/save/clear remains in the desktop source.
 
-Notification mirroring, calls, media controls, notch minimization and phone-to-PC screen projection remain gated. macOS, iOS and other platform source is retained as reference; those platforms were not built on this Windows host. Existing macOS clipboard and folder support is not a newly verified Phase 2 release.
+Phone-to-PC screen projection is enabled in 2.0.2, with Android capture consent and a foreground sharing notification. Notification mirroring, calls, media controls and notch minimization remain gated. macOS, iOS and other platform source is retained as reference; those platforms were not built on this Windows host. Existing macOS clipboard and folder support is not a newly verified Phase 2 release.
 
 ## Versions and identities
 
-- Android ID: `app.nearbind.phase1` (permanent). Version name `2.0`, version code `4`. Increment again if code 4 has already been uploaded in your Play account.
+- Android ID: `app.nearbind.phase1` (permanent). Version name `2.0`, version code `5`. Increment again if code 5 has already been uploaded in your Play account.
 - Android minimum SDK 26; target/compile SDK 36. Preserve the registered upload key and Play signing identity.
-- Desktop version `2.0.1`; MSIX version `2.0.1.0`, x64, existing Store identity and publisher retained.
+- Desktop version `2.0.2`; MSIX version `2.0.2.0`, x64, existing Store identity and publisher retained.
 - Store MSIX is unsigned for Microsoft ingestion. The NSIS EXE is a local installer, not a Store upload.
 - Signing passwords and keys stay outside Git. The build reads the existing protected key from Phase 1; it does not copy it into this repository.
 
@@ -48,8 +48,8 @@ Android release build and lint are required by the build script. Build success d
 ## Local test procedure
 
 1. Keep Phase 1 backups. Close its running Windows app before opening Phase 2; both use port 52520. Do not run two copies simultaneously.
-2. Install `artifacts/Nearbind-Setup-2.0.1.exe`, or test the packaged executable from the `desktop` folder with companion scripts present. This changes the installed app only when you choose to install; source Phase 1 stays isolated.
-3. Install `artifacts/Nearbind-Phase2-2.0.1.apk` on a physical phone. An older debug-signed or Play-signed install may require uninstalling before a locally upload-key-signed APK can install; preserve needed data first. The release key has not changed from the locally generated Phase 1 release key.
+2. Install `artifacts/Nearbind-Setup-2.0.2.exe`, or test the packaged executable from the `desktop` folder with companion scripts present. This changes the installed app only when you choose to install; source Phase 1 stays isolated.
+3. Install `artifacts/Nearbind-Phase2-2.0.2.apk` on a physical phone. An older debug-signed or Play-signed install may require uninstalling before a locally upload-key-signed APK can install; preserve needed data first. The release key has not changed from the locally generated Phase 1 release key.
 4. Connect to the same private Wi-Fi. Check retained direct trust. For a new group choose one admin, leave any existing admin/group role on the joining device, invite it and compare the six-digit code before confirming.
 5. Send text in both directions, paste on Windows, test camera-photo and screenshot sharing with consent off and on, and confirm reconnect after restart.
 6. Share a PDF and a non-image file using Android's share sheet; select multiple files inside Nearbind. Test one recipient and all trusted devices. Open the received Windows files from history.
@@ -61,3 +61,7 @@ Android release build and lint are required by the build script. Build success d
 ## Known bounds
 
 Generic Android receive is limited to 200 MiB per file; Windows upload parser is limited to 210 MiB including its current multipart limits. Multiple files are sequential per recipient, not resumable chunk sessions. Windows dispatch currently reads a complete file into memory. History removal does not purge retained outgoing temporary copies; OS temporary-storage cleanup still applies. Duplicate caches are runtime state and are not a cross-restart guarantee. Local transport remains HTTP: do not claim encrypted transfers.
+
+## UI refinements in 2.0.2
+
+Trackpad is fixed landscape with a compact close control, without the request-access text overlay. File-history Resend is integrated into each card and uses only the action label. Automatic photo/screenshot sharing has a stateful toggle: enable still requires disclosure and photo permission; disable takes effect immediately. Windows duplicate quick-shortcut row is removed. Phone screen sharing is available in Screens & input and on trusted-computer cards; Windows has View phone screen. Install both updated companions.

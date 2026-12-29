@@ -3,43 +3,44 @@
   "android_build": "assembleRelease + bundleRelease + lintRelease passed",
   "desktop_tests": "19 passed, 0 failed",
   "windows_source_and_packaged_live_API": "passed including native screen capture",
-  "edge_UI": "passed",
+  "edge_UI": "Packaged EXE passed, including removed guideBar",
   "physical_Android_and_three_device_groups": "NOT RUN: no connected ADB device or configured emulator",
   "apple_builds": "NOT RUN on Windows",
   "msix_identity": {
     "Name": "chandradeepkumar16.Nearbind",
     "Publisher": "CN=1FD0D602-BD9C-4687-BE2D-FDB171CB7140",
-    "Version": "2.0.1.0",
+    "Version": "2.0.2.0",
     "ProcessorArchitecture": "x64"
   },
   "artifacts": [
     {
-      "name": "Nearbind-Phase2-2.0.1.aab",
-      "bytes": 14251747,
-      "sha256": "a98b2add5569d067fa940c187a7705b4c6d5214758b82d19a3861b61f78129bd"
+      "name": "Nearbind-Phase2-2.0.2.aab",
+      "bytes": 14253755,
+      "sha256": "a62ea7c2708b4605ac9133c05f8d39bb2c591796867bcd963a945b740ff9b235"
     },
     {
-      "name": "Nearbind-Phase2-2.0.1.apk",
-      "bytes": 14567290,
-      "sha256": "3f584b203b5c5dc622f4d0c412ecf95d419087a008c8f7425e063f385ccc7918"
+      "name": "Nearbind-Phase2-2.0.2.apk",
+      "bytes": 14567402,
+      "sha256": "0d5c5bd987b390fee571afcfdb0ecaf2370351ccbb556584f48fa1dc070ed760"
     },
     {
       "name": "Nearbind-Phase2-Store-x64.msix",
-      "bytes": 16678314,
-      "sha256": "622be4b89a0f9bfe16588622e149cb06a063e5c01c7c27dc96d64f86076f1b4f"
+      "bytes": 16677716,
+      "sha256": "46f53c3829a340d855a86438cf8743148e2295d251b59f7c4a34d8db8f036f94"
     },
     {
-      "name": "Nearbind-Setup-2.0.1.exe",
-      "bytes": 16277273,
-      "sha256": "de6032f4f02161b0309224f4cfa0398b6a610343eb35f4d7353c58ec7d8ded6d"
+      "name": "Nearbind-Setup-2.0.2.exe",
+      "bytes": 16276975,
+      "sha256": "69752b305521fa8f8cbf99dc5e0aa72f5342ec4e268f71c55fe3ae251943eca0"
     },
     {
       "name": "Phase2-Windows-transfers.png",
-      "bytes": 84757,
-      "sha256": "88f27662aefa1c9f70c90584703bbed763408de8c5b6d230b0465f7e4abbe84c"
+      "bytes": 85465,
+      "sha256": "3889fdfbfb333bb0357892c2436c8ecb4b6cdb0d36b7ff777285b9618cd76d8a"
     }
   ],
-  "build": "phase2-2.0.1",
-  "android_versionCode": 4,
-  "deferred_feature_recheck": "Packaged UI: notch/media/notifications hidden; legacy notch query disabled; deferred endpoints return 404"
+  "build": "phase2-2.0.2",
+  "android_versionCode": 5,
+  "deferred_feature_recheck": "Notch/media/notifications remain hidden or blocked; phone projection enabled with paired-sender stream/stop API test",
+  "android_manifest_check": "Signed APK declares landscape-only TouchpadActivity and PhoneShareActivity/PhoneShareService (mediaProjection)"
 }

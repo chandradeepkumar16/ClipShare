@@ -14,6 +14,7 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
@@ -78,8 +79,10 @@
 
 
 
-        <activity android:name=".TouchpadActivity" android:configChanges="orientation|screenSize" android:exported="false" />
+        <activity android:name=".TouchpadActivity" android:screenOrientation="landscape" android:configChanges="orientation|screenSize" android:exported="false" />
         <activity android:name=".ScreenMirrorActivity" android:configChanges="orientation|screenSize" android:exported="false" />
+        <activity android:name=".PhoneShareActivity" android:exported="false" />
+        <service android:name=".PhoneShareService" android:foregroundServiceType="mediaProjection" android:exported="false" />
         <!-- Play Store Compliant Quick Settings Tile for 1-tap clipboard broadcast -->
         <service
             android:name=".ClipTileService"

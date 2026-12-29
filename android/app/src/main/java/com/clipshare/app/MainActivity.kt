@@ -173,6 +173,7 @@ class MainActivity : ComponentActivity() {
     private val _connectionState = MutableStateFlow(GroupConnectionState.DISCONNECTED)
     private val _mediaState = MutableStateFlow(MediaState())
     private var selectedMediaDesktopId: String? = null
+    private var automaticSharingEnabled by mutableStateOf(false)
     private var syncService: ClipSyncService? = null
     private var isBound = false
     private val clipboardManager by lazy { getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
@@ -185,12 +186,17 @@ class MainActivity : ComponentActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 102) {
             val granted = checkSelfPermission(mediaPermission()) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            MediaAutoShare.setEnabled(this, granted)
+            setAutomaticSharing(granted)
             if (!granted) android.widget.Toast.makeText(this,
                 "Automatic sharing requires access to all photos. Manual sharing remains available.",
                 android.widget.Toast.LENGTH_LONG).show()
         }
         SimCallMonitor.start(this)
+    }
+
+    private fun setAutomaticSharing(enabled: Boolean) {
+        MediaAutoShare.setEnabled(this, enabled)
+        automaticSharingEnabled = enabled
     }
 
     private fun mediaPermission(): String = if (Build.VERSION.SDK_INT >= 33)
@@ -202,12 +208,12 @@ class MainActivity : ComponentActivity() {
             .setTitle(if (enabled) "Automatic media sharing is on" else "Automatic media sharing")
             .setMessage("When enabled, Nearbind monitors new photos and screenshots in your media library and automatically sends them to your paired devices on the local network. This can include private images. Only enable it for devices you trust.")
         if (enabled) {
-            dialog.setPositiveButton("Turn off") { _, _ -> MediaAutoShare.setEnabled(this, false) }
+            dialog.setPositiveButton("Turn off") { _, _ -> setAutomaticSharing(false) }
                 .setNegativeButton("Cancel", null)
         } else {
             dialog.setPositiveButton("Enable") { _, _ ->
                 if (checkSelfPermission(mediaPermission()) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-                    MediaAutoShare.setEnabled(this, true)
+                    setAutomaticSharing(true)
                 else {
                     val permissions = if (Build.VERSION.SDK_INT >= 34)
                         arrayOf(mediaPermission(), android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
@@ -412,6 +418,8 @@ class MainActivity : ComponentActivity() {
                         notificationSyncEnabled = notificationSyncEnabledState,
                         notificationAccessGranted = notificationAccessGrantedState,
                         onOpenNotificationSettings = { startActivity(Intent(this@MainActivity, NotificationSyncSettingsActivity::class.java)) },
+                        automaticSharingEnabled = automaticSharingEnabled,
+                        onAutomaticSharingChange = { enabled -> if (enabled) showMediaAutoShareSettings() else setAutomaticSharing(false) },
                         onOpenMediaSettings = { showMediaAutoShareSettings() },
                         onOpenPrivacyPolicy = {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://chandradeepkumar16.github.io/NearBind/privacy.html"))
@@ -425,6 +433,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        automaticSharingEnabled = MediaAutoShare.enabled(this)
         notificationSyncEnabledState = NotificationSyncPreferences.enabled(this)
         notificationAccessGrantedState = NotificationSyncPreferences.listenerAllowed(this)
         clipboardManager.addPrimaryClipChangedListener(clipboardChangeListener)
@@ -816,6 +825,8 @@ fun ModernClipScreen(
     notificationSyncEnabled: Boolean,
     notificationAccessGranted: Boolean,
     onOpenNotificationSettings: () -> Unit,
+    automaticSharingEnabled: Boolean,
+    onAutomaticSharingChange: (Boolean) -> Unit,
     onOpenMediaSettings: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit
 ) {
@@ -951,7 +962,7 @@ fun ModernClipScreen(
                 ) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(connectionState.color))
                     Spacer(Modifier.width(10.dp))
-                    Text("Nearbind 2.0.1", fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                    Text("Nearbind 2.0.2", fontWeight = FontWeight.Bold, fontSize = 15.sp,
                         color = Color.White, letterSpacing = (-0.3).sp)
                     Spacer(Modifier.width(8.dp))
                     ConnectionSignalPill(
@@ -1217,7 +1228,7 @@ fun ModernClipScreen(
                         modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) {
                         Text("Trackpad", fontSize = 12.sp, maxLines = 1)
                     }
-                    if (false) Button(
+                    Button(
                         onClick = {
                             effectiveDesktop?.let { dest ->
                                 dest.directPeer?.let { onSharePhoneScreen(it, "", it.name) }
@@ -1290,8 +1301,16 @@ fun ModernClipScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            TextButton(onClick = onOpenMediaSettings) {
-                Text("Automatic photo & screenshot sharing", color = Color(0xFF0A84FF), fontSize = 12.sp)
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xFF11141B)).padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Automatic sharing", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("New photos & screenshots", color = Color(0xFF9699A3), fontSize = 12.sp)
+                }
+                Switch(checked = automaticSharingEnabled, onCheckedChange = onAutomaticSharingChange)
             }
             TextButton(onClick = onOpenPrivacyPolicy) {
                 Text("Privacy policy", color = Color(0xFF0A84FF), fontSize = 12.sp)
@@ -1411,10 +1430,10 @@ fun ModernClipScreen(
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                     fileHistory.forEach { record ->
-                        TextButton(onClick = { onResendHistoryFile(record) }) { Text("Resend ${record.fileName}") }
                         FileHistoryTile(
                             record = record,
                             onOpen = { onOpenHistoryFile(record) },
+                            onResend = { onResendHistoryFile(record) },
                             onDelete = { onDeleteHistoryFile(record) }
                         )
                     }
@@ -1528,7 +1547,7 @@ fun DeviceTile(
             }
             val peerOsLower = peer.os.lowercase()
             val peerIsDesktop = peerOsLower.contains("win") || peerOsLower.contains("mac") || peerOsLower.contains("darwin") || peerOsLower.contains("linux")
-            if (false && trusted && peerIsDesktop) Button(
+            if (trusted && peerIsDesktop) Button(
                 onClick = onSharePhoneScreen, modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(999.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF252A38)),
@@ -1550,6 +1569,7 @@ fun DeviceTile(
 fun FileHistoryTile(
     record: FileTransferRecord,
     onOpen: () -> Unit,
+    onResend: () -> Unit,
     onDelete: () -> Unit
 ) {
     val ext = record.fileName.substringAfterLast('.', "").lowercase()
@@ -1608,6 +1628,7 @@ fun FileHistoryTile(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     record.fileName,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.5.sp,
                     color = Color.White,
@@ -1621,6 +1642,9 @@ fun FileHistoryTile(
                 )
             }
 
+            TextButton(onClick = onResend, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("Resend", fontSize = 12.sp, color = Color(0xFF8CBFFF))
+            }
             IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
                 Icon(
                     Icons.Default.Delete,

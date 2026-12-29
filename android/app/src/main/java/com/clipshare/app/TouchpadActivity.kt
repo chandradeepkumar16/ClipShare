@@ -26,7 +26,6 @@ import java.net.URL
 
 class TouchpadActivity : Activity() {
 
-    private var connectionLabel: TextView? = null
     private var peerId: String = ""
     private var targetId: String = ""
     private var peerHost: String = ""
@@ -67,7 +66,7 @@ class TouchpadActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         peerId = intent.getStringExtra("peerId") ?: ""
@@ -79,7 +78,7 @@ class TouchpadActivity : Activity() {
         val root = LinearLayout(this)
         root.orientation = LinearLayout.HORIZONTAL
         root.setBackgroundColor(0xFF0F172A.toInt())
-        root.fitsSystemWindows = true
+        root.fitsSystemWindows = false
         root.setPadding(dp(12f), dp(6f), dp(48f), dp(6f))
 
         // ── LEFT: Trackpad + mouse buttons (38% width) ──
@@ -148,12 +147,11 @@ class TouchpadActivity : Activity() {
         root.addView(kbPanel, LinearLayout.LayoutParams(0, -1, 0.62f))
         val sessionRoot = FrameLayout(this)
         sessionRoot.addView(root, FrameLayout.LayoutParams(-1, -1))
-        connectionLabel = TextView(this).apply {
-            text = "Request access on Windows · Tap here to stop"; setTextColor(0xFFFFFFFF.toInt())
-            setBackgroundColor(0xDD172033.toInt()); textSize = 12f; setPadding(12,8,12,8)
-            setOnClickListener { finish() }
-        }
-        sessionRoot.addView(connectionLabel, FrameLayout.LayoutParams(-2,-2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        sessionRoot.fitsSystemWindows = true
+        val stopControl = makeBtn("×") { finish() }.apply { contentDescription = "Stop remote control"; textSize = 22f }
+        sessionRoot.addView(stopControl, FrameLayout.LayoutParams(dp(34f),dp(34f), Gravity.TOP or Gravity.RIGHT).apply {
+            setMargins(0,dp(6f),dp(6f),0)
+        })
         setContentView(sessionRoot)
     }
 
@@ -161,7 +159,7 @@ class TouchpadActivity : Activity() {
 
     private fun makeBtn(label: String, onClick: () -> Unit): TextView {
         return TextView(this).apply {
-            text = label; gravity = Gravity.CENTER; textSize = 11f
+            text = label; gravity = Gravity.CENTER; textSize = 11f; isSingleLine = true
             setTextColor(0xFFE2E8F0.toInt()); typeface = Typeface.DEFAULT_BOLD
             background = GradientDrawable().apply { setColor(0xFF334155.toInt()); cornerRadius = dp(8f).toFloat() }
             setOnClickListener { onClick() }
@@ -267,7 +265,6 @@ class TouchpadActivity : Activity() {
                 conn.readTimeout = 500
                 conn.outputStream.use { it.write(jsonPayload.toByteArray(Charsets.UTF_8)) }
                 val responseStatus = conn.responseCode
-                runOnUiThread { connectionLabel?.text = if (responseStatus == 200) "Connected · Tap to stop" else "Awaiting Windows approval or access stopped · Tap to close" }
                 if (responseStatus == 200) conn.inputStream.use { it.readBytes() }
                 conn.disconnect()
             } catch (_: Exception) {}

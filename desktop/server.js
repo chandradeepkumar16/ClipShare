@@ -42,7 +42,7 @@ const { NotificationStore, NotificationRelayQueue } = require('./notification-st
 const { EXTENSION_ROUTES, isLocalHost, originPolicy, validToken } = require('./local-auth');
 
 const PORT = Number(process.env.NEARBIND_PORT || 52520);
-const BUILD_ID = 'phase2-2.0.1';
+const BUILD_ID = 'phase2-2.0.2';
 const NOTCH_ON_STARTUP = false; // Not part of the Phase 2 release.
 const LOCAL_SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
 
@@ -233,7 +233,7 @@ app.use(express.json({ limit: '10mb', verify: (req, res, buffer) => {
 app.use('/api/phone-mirror/frame', express.raw({ type: 'image/jpeg', limit: '3mb' }));
 
 // Phase 2 enables files, groups and approved PC control. Other capabilities remain deferred.
-const PHASE_TWO_BLOCKED = /^\/api\/(?:media(?:\/|$)|phone-mirror(?:\/|$)|notifications(?:\/|$)|call(?:\/|$)|window\/minimize$)/;
+const PHASE_TWO_BLOCKED = /^\/api\/(?:media(?:\/|$)|notifications(?:\/|$)|call(?:\/|$)|window\/minimize$)/;
 app.use((req, res, next) => PHASE_TWO_BLOCKED.test(req.path) ? res.status(404).json({ error: 'Coming in Nearbind' }) : next());
 
 function isLocalRequest(req) {
@@ -657,9 +657,9 @@ app.get('/api/ping', (req, res) => {
     port: PORT,
     localIp: getLocalIPv4(),
     version: 1,
-    appVersion: '2.0.1',
+    appVersion: '2.0.2',
     buildId: BUILD_ID,
-    capabilities: { files: true, groups: true, pcScreen: true, pcInput: true, notch: false, mediaControl: false, notifications: false, phoneProjection: false }
+    capabilities: { files: true, groups: true, pcScreen: true, pcInput: true, notch: false, mediaControl: false, notifications: false, phoneProjection: true }
   });
 });
 
@@ -3287,11 +3287,11 @@ function handlePortInUse() {
       let isClipShare = false;
       try { const ping = JSON.parse(body); isClipShare = res.statusCode === 200 && ping.status === 'ok' && Number(ping.port) === PORT && ping.buildId === BUILD_ID; } catch (e) {}
       if (isClipShare && !NOTCH_ON_STARTUP) launchNativeAppWindow();
-      else reportStartupFailure('Another Nearbind build or application is using port 52520. Quit the running app completely, then start Nearbind Phase 2 version 2.0.1 again.');
+      else reportStartupFailure('Another Nearbind build or application is using port 52520. Quit the running app completely, then start Nearbind Phase 2 version 2.0.2 again.');
       setTimeout(() => shutdownClipShare(), 200);
     });
   });
-  req.on('error', () => reportStartupFailure('Another Nearbind build or application is using port 52520. Quit the running app completely, then start Nearbind Phase 2 version 2.0.1 again.'));
+  req.on('error', () => reportStartupFailure('Another Nearbind build or application is using port 52520. Quit the running app completely, then start Nearbind Phase 2 version 2.0.2 again.'));
   req.on('timeout', () => req.destroy());
 }
 
