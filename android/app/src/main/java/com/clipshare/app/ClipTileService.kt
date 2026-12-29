@@ -18,6 +18,7 @@ class ClipTileService : TileService() {
             )
             startActivityAndCollapse(pending)
         } else {
+            @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
             @Suppress("DEPRECATION")
             startActivityAndCollapse(intent)
         }

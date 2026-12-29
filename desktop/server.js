@@ -41,12 +41,12 @@ const { getGroupConnectionState: resolveGroupConnectionState } = require('./grou
 const { NotificationStore, NotificationRelayQueue } = require('./notification-store');
 const { EXTENSION_ROUTES, isLocalHost, originPolicy, validToken } = require('./local-auth');
 
-const PORT = 52520;
+const PORT = Number(process.env.NEARBIND_PORT || 52520);
 const NOTCH_ON_STARTUP = process.argv.includes('--notch-on-startup');
 const LOCAL_SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
 
 // Persistent Device ID
-const CONFIG_PATH = path.join(os.homedir(), '.clipshare_id');
+const CONFIG_PATH = path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), '.clipshare_id');
 let DEVICE_ID;
 try {
   if (fs.existsSync(CONFIG_PATH)) {
@@ -61,9 +61,9 @@ try {
 
 const DEVICE_NAME = os.hostname() + " (PC)";
 const OS_TYPE = 'windows';
-const pairing = new PairingManager(path.join(os.homedir(), '.nearbind_phase1_pairing.json'), DEVICE_ID, DEVICE_NAME, PORT);
-const notificationStore = new NotificationStore(path.join(os.homedir(), '.clipshare_notifications.json'));
-const notificationRelayQueue = new NotificationRelayQueue(path.join(os.homedir(), '.clipshare_notification_delivery.json'));
+const pairing = new PairingManager(path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), '.nearbind_phase1_pairing.json'), DEVICE_ID, DEVICE_NAME, PORT);
+const notificationStore = new NotificationStore(path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), '.clipshare_notifications.json'));
+const notificationRelayQueue = new NotificationRelayQueue(path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), '.clipshare_notification_delivery.json'));
 const remoteSessions = new RemoteSessions({ onRequest: pending => {
   console.log(`[remote] approval requested peer=${pending.peerId}`);
   showNativeToast({ label: 'REMOTE CONTROL REQUEST', title: pending.name,
@@ -80,8 +80,8 @@ let latestClipboardText = "";
 let latestClipboardSource = "This PC";
 
 // Persistent trusted screenshot senders & transfer history for notch parity
-const TRUSTED_SENDERS_FILE = path.join(os.homedir(), '.clipshare_trusted.json');
-const TRANSFERS_HISTORY_FILE = path.join(os.homedir(), '.clipshare_transfers.json');
+const TRUSTED_SENDERS_FILE = path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), '.clipshare_trusted.json');
+const TRANSFERS_HISTORY_FILE = path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), '.clipshare_transfers.json');
 const trustedSenders = new Set();
 let transferHistory = [];
 const activeTransfers = new Map();
@@ -123,6 +123,7 @@ function recordTransfer(entry) {
     direction: entry.direction || 'RECEIVED',
     peerName: entry.peerName || 'Network Peer',
     localPath: entry.localPath || null,
+    targetId: entry.targetId || '',
     byteCount: Number(entry.byteCount) || 0,
     timestamp: entry.timestamp || Date.now(),
     status: entry.status || 'COMPLETED',
@@ -230,22 +231,21 @@ app.use(express.json({ limit: '10mb', verify: (req, res, buffer) => {
 } }));
 app.use('/api/phone-mirror/frame', express.raw({ type: 'image/jpeg', limit: '3mb' }));
 
-// Phase 1 ships sharing only. Keep later capabilities unreachable even if an
-// older companion or browser extension calls their legacy endpoints.
-const PHASE_ONE_BLOCKED = /^\/api\/(?:media(?:\/|$)|screen-frame$|screen-info$|input$|phone-mirror(?:\/|$)|remote(?:\/|$)|notifications(?:\/|$)|call(?:\/|$)|window\/minimize$|group(?:\/|$)|send-all$)/;
-app.use((req, res, next) => PHASE_ONE_BLOCKED.test(req.path) ? res.status(404).json({ error: 'Coming in Nearbind' }) : next());
+// Phase 2 enables files, groups and approved PC control. Other capabilities remain deferred.
+const PHASE_TWO_BLOCKED = /^\/api\/(?:media(?:\/|$)|phone-mirror(?:\/|$)|notifications(?:\/|$)|call(?:\/|$)|window\/minimize$)/;
+app.use((req, res, next) => PHASE_TWO_BLOCKED.test(req.path) ? res.status(404).json({ error: 'Coming in Nearbind' }) : next());
 
 function isLocalRequest(req) {
   return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
 }
 const LOCAL_PAIR_ROUTES = new Set(['/api/pair/state', '/api/pair/admin', '/api/pair/relinquish-admin', '/api/pair/invite',
   '/api/pair/respond', '/api/pair/confirm']);
-const REMOTE_ROUTES = new Set(['/api/devices', '/api/ring', '/api/clipboard', '/api/upload',
+const REMOTE_ROUTES = new Set(['/api/remote/session/stop','/api/devices', '/api/ring', '/api/clipboard', '/api/upload',
   '/api/group/devices', '/api/upload-screenshot', '/api/media', '/api/media/control', '/api/screen-frame',
   '/api/screen-info', '/api/input', '/api/pc-clipboard', '/api/pair/revoke',
   '/api/phone-mirror/frame', '/api/phone-mirror/stop', '/api/notifications/event', '/api/notifications/dismiss', '/api/call/action']);
 const REMOTE_CONTROL_ROUTES = new Set(['/api/screen-frame', '/api/screen-info', '/api/input']);
-const TARGET_RELAY_ROUTES = new Set(['/api/media', '/api/media/control', '/api/screen-frame', '/api/screen-info',
+const TARGET_RELAY_ROUTES = new Set(['/api/remote/session/stop','/api/media', '/api/media/control', '/api/screen-frame', '/api/screen-info',
   '/api/input', '/api/phone-mirror/frame', '/api/phone-mirror/stop', '/api/ring']);
 app.use('/api', (req, res, next) => {
   const route = req.originalUrl.split('?')[0];
@@ -317,6 +317,7 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+app.post('/api/remote/session/stop', (req,res)=>{ remoteSessions.revoke(req.pairedDeviceId || '');res.json({status:'stopped'}); });
 app.get('/api/remote/session', (req, res) => res.json(remoteSessions.snapshot()));
 app.post('/api/remote/session/decide', (req, res) => {
   const decision = remoteSessions.decide(String(req.body?.id || ''), req.body?.accept === true);
@@ -1109,12 +1110,12 @@ app.post('/api/input', (req, res) => {
     sendInputCmd('move ' + (dx || 0) + ' ' + (dy || 0));
   } else if (type === 'click') {
     sendInputCmd('click ' + (button || 'left'));
-  } else if (type === 'mousedown') {
+  } else if (type === 'mousedown' || type === 'mdown') {
     sendInputCmd('mdown ' + (button || 'left'));
-  } else if (type === 'mouseup') {
+  } else if (type === 'mouseup' || type === 'mup') {
     sendInputCmd('mup ' + (button || 'left'));
   } else if (type === 'scroll') {
-    sendInputCmd('scroll ' + ((dy || 0) * 120));
+    sendInputCmd('scroll ' + (dy || 0));
   } else if (type === 'setpos') {
     sendInputCmd('setpos ' + Math.round(req.body.x || 0) + ' ' + Math.round(req.body.y || 0));
   } else if (type === 'setpos_norm') {
@@ -1282,7 +1283,7 @@ function showMirroredNotification(item) {
     if (item.appIcon) {
       const bytes = Buffer.from(item.appIcon, 'base64');
       if (bytes.length > 0 && bytes.length <= 80 * 1024 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
-        const iconDir = path.join(os.homedir(), '.clipshare_notification_icons');
+        const iconDir = path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), '.clipshare_notification_icons');
         fs.mkdirSync(iconDir, { recursive: true });
         const iconPath = path.join(iconDir, `${crypto.createHash('sha256').update(item.packageName).digest('hex').slice(0, 20)}.png`);
         if (!fs.existsSync(iconPath)) fs.writeFileSync(iconPath, bytes, { mode: 0o600 });
@@ -1343,8 +1344,8 @@ async function relayGroupUpload(filePath, fileName, senderName, senderId, screen
 }
 
 const multer = require('multer');
-const downloadsDir = path.join(os.homedir(), 'Downloads');
-const tempDir = path.join(os.tmpdir(), 'clipshare_pending');
+const downloadsDir = path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), 'Downloads');
+const tempDir = path.join(process.env.NEARBIND_DATA_DIR || os.tmpdir(), 'nearbind_pending');
 try { if (!fs.existsSync(tempDir)) fs.mkdirSync(tempDir, { recursive: true }); } catch (e) {}
 
 const storage = multer.diskStorage({
@@ -1370,7 +1371,7 @@ function receiveSingleFile(middleware) {
 let pendingScreenshots = [];
 
 // Shared, persistent history used by both dashboard and notch.
-const clipboardHistory = new HistoryStore(path.join(os.homedir(), '.clipshare_history.json'));
+const clipboardHistory = new HistoryStore(path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), '.clipshare_history.json'));
 
 // Purge pending screenshots older than 10 minutes to prevent unbounded growth.
 setInterval(() => {
@@ -1386,25 +1387,19 @@ setInterval(() => {
   if (removed > 0) console.log(`🧹 Purged ${removed} stale pending screenshot(s)`);
 }, 60000);
 
-const completedTransfers = new Map();
-const inFlightTransfers = new Set();
-
-function checkDuplicateUploadTransfer(req, res, next) {
-  const transferId = String(req.headers['x-clipshare-transfer-id'] || '').trim();
-  if (transferId) {
-    const existing = completedTransfers.get(transferId);
-    if (existing) {
-      console.log(`🔁 Duplicate transfer ignored (transferId=${transferId})`);
-      return res.json({ status: 'saved', file: existing.file || '', duplicate: true });
-    }
-    if (inFlightTransfers.has(transferId)) {
-      return res.json({ status: 'saved', file: '', duplicate: true });
-    }
-    inFlightTransfers.add(transferId);
-    const release = () => inFlightTransfers.delete(transferId);
-    res.once('finish', release);
-    res.once('close', release);
-  }
+const { TransferDedup } = require('./transfer-dedup');
+const transferDedup = new TransferDedup();
+const completedTransfers = transferDedup.completed;
+function checkDuplicateUploadTransfer(req,res,next) {
+  const id=String(req.headers['x-clipshare-transfer-id']||'').trim();
+  req.transferKey=transferDedup.key(`${req.pairedDeviceId||'local'}:${req.path}`,id);
+  const state=transferDedup.start(req.transferKey);
+  if(state==='completed')return res.json({status:'saved',...completedTransfers.get(req.transferKey),duplicate:true});
+  if(state==='pending')return res.status(409).json({status:'pending',error:'Transfer is still in progress; retry later'});
+  const json=res.json.bind(res);
+  res.json=(body)=>{if(res.statusCode<300 && ['saved','pending'].includes(body.status))transferDedup.finish(req.transferKey,{file:body.file||'',status:body.status});return json(body);};
+  res.once('close',()=>transferDedup.release(req.transferKey));
+  res.once('finish',()=>transferDedup.release(req.transferKey));
   next();
 }
 
@@ -1456,7 +1451,6 @@ app.post('/api/upload', checkDuplicateUploadTransfer, trackIncomingUploadProgres
       const results = await relayGroupUpload(req.file.path, req.file.originalname, senderName, req.pairedDeviceId,
         false, targetId, transferId);
       await fs.promises.unlink(req.file.path).catch(() => {});
-      completedTransfers.set(transferId || crypto.randomUUID(), { file: req.file.originalname, time: Date.now() });
       return res.status(results.some(Boolean) ? 200 : 502).json({ status: results.some(Boolean) ? 'saved' : 'failed', relayed: true });
     }
     let saved;
@@ -1469,13 +1463,12 @@ app.post('/api/upload', checkDuplicateUploadTransfer, trackIncomingUploadProgres
       await fs.promises.unlink(req.file.path).catch(() => {});
     }
     if (transferId) {
-      completedTransfers.set(transferId, { file: saved.name, time: Date.now() });
       if (completedTransfers.size > 500) {
         const firstKey = completedTransfers.keys().next().value;
         completedTransfers.delete(firstKey);
       }
     }
-    if (false && !relayed && !targetId && pairing.role === 'admin' && req.pairedDeviceId) {
+    if (!relayed && !targetId && pairing.role === 'admin' && req.pairedDeviceId) {
       relayGroupUpload(saved.path, saved.name, senderName, req.pairedDeviceId, false, '', transferId)
         .catch(error => console.warn(`[group] upload relay failed: ${error.message}`));
     }
@@ -1545,12 +1538,11 @@ app.post('/api/upload-screenshot', checkDuplicateUploadTransfer, receiveSingleFi
     const transferId = String(req.headers['x-clipshare-transfer-id'] || '').trim();
     const targetId = String(req.headers['x-clipshare-target-id'] || '').trim();
     const relayed = Boolean(req.headers['x-clipshare-group-relay']);
-    if (transferId && completedTransfers.has(transferId)) {
+    if (transferId && completedTransfers.has(req.transferKey)) {
       await fs.promises.unlink(req.file.path).catch(() => {});
       return res.json({ status: 'saved', duplicate: true });
     }
     if (transferId) {
-      completedTransfers.set(transferId, { file: req.file.originalname, time: Date.now() });
       if (completedTransfers.size > 500) completedTransfers.delete(completedTransfers.keys().next().value);
     }
     if (targetId && targetId !== DEVICE_ID) {
@@ -1584,7 +1576,7 @@ app.post('/api/upload-screenshot', checkDuplicateUploadTransfer, receiveSingleFi
           localPath: saved.path
         });
         console.log(`📸 Auto-saved trusted screenshot from ${senderName} to ${saved.path}`);
-        if (false && !relayed && !targetId && pairing.role === 'admin' && senderId) relayGroupUpload(saved.path, saved.name, senderName, senderId, true, '', transferId)
+        if (!relayed && !targetId && pairing.role === 'admin' && senderId) relayGroupUpload(saved.path, saved.name, senderName, senderId, true, '', transferId)
           .catch(error => console.warn(`[group] screenshot relay failed: ${error.message}`));
         return res.json({ status: 'saved', id, file: saved.name, trusted: true, bytes: saved.size, sha256: saved.sha256 });
       } catch (error) {
@@ -1602,7 +1594,7 @@ app.post('/api/upload-screenshot', checkDuplicateUploadTransfer, receiveSingleFi
     };
     pendingScreenshots.push(item);
     console.log(`📸 Received pending screenshot from ${item.senderName}: "${item.originalName}"`);
-    if (false && !relayed && !targetId && pairing.role === 'admin' && senderId) {
+    if (!relayed && !targetId && pairing.role === 'admin' && senderId) {
       await relayGroupUpload(item.tempPath, item.originalName, senderName, senderId, true, '', transferId)
         .catch(error => console.warn(`[group] screenshot relay failed: ${error.message}`));
     }
@@ -1675,6 +1667,31 @@ app.post('/api/scan', (req, res) => {
   const started = !scanInProgress && Date.now() - lastSubnetScan >= 15000;
   if (started) scanLocalSubnet(true);
   res.json({ status: started ? 'scanning' : 'already_running_or_recent' });
+});
+
+// History removal never deletes the user's original document.
+app.post('/api/transfers/remove', (req,res) => {
+  const index=transferHistory.findIndex(item=>item.id===String(req.body?.id||''));
+  if(index<0)return res.status(404).json({error:'History record not found'});
+  const item=transferHistory[index];
+  if(req.body?.deleteFile===true){
+    if(item.direction!=='RECEIVED' || !item.localPath)return res.status(400).json({error:'Only received files may be deleted'});
+    try {
+      if(fs.existsSync(item.localPath)){
+        const actual=fs.realpathSync(item.localPath), allowed=fs.realpathSync(downloadsDir)+path.sep;
+        if(!actual.toLowerCase().startsWith(allowed.toLowerCase()))return res.status(403).json({error:'File is outside Downloads'});
+        fs.unlinkSync(actual);
+      }
+    }catch(error){return res.status(409).json({error:error.message});}
+  }
+  transferHistory.splice(index,1);saveTransferHistory();res.json({status:'removed'});
+});
+app.post('/api/transfers/clear', (req,res)=>{transferHistory=[];saveTransferHistory();res.json({status:'cleared'});});
+app.post('/api/transfers/resend', async(req,res)=>{
+  const item=transferHistory.find(item=>item.id===String(req.body?.id||''));
+  if(!item?.localPath || !fs.existsSync(item.localPath))return res.status(404).json({error:'Original file unavailable; select it again'});
+  const result=await dispatchFileAsync(item.localPath,item.fileName,'',PORT,false,String(req.body?.targetId||''));
+  res.status(result.okCount>0?200:502).json(result);
 });
 
 // Endpoint to send a local file/image/pdf from PC to connected devices (broadcasts to all if no address specified)
@@ -1836,7 +1853,7 @@ function sendChunkedHttpUpload(target, body, fileName, transferId) {
 async function dispatchFileAsync(absPath, originalName, targetAddress, targetPort, shouldDelete, targetId = '') {
   const targets = resolveDispatchTargets(targetAddress, targetPort, targetId);
   if (targets.length === 0) {
-    if (shouldDelete) try { fs.unlinkSync(absPath); } catch (e) {}
+    // Outgoing source retained for explicit resend; clear cached copies through management controls.
     return { status: 'no_targets', okCount: 0, targetCount: 0, error: 'No connected devices found on Wi-Fi' };
   }
 
@@ -1865,7 +1882,8 @@ async function dispatchFileAsync(absPath, originalName, targetAddress, targetPor
         fileName: originalName,
         direction: 'SENT',
         peerName: t.name || t.address,
-        localPath: shouldDelete ? null : absPath,
+        localPath: absPath,
+        targetId: t.targetId || t.id,
         byteCount: fileData.length,
         status: resInfo.ok ? 'COMPLETED' : 'FAILED',
         statusMessage: resInfo.ok ? `Sent to ${t.name || t.address}` : resInfo.error
@@ -1873,7 +1891,7 @@ async function dispatchFileAsync(absPath, originalName, targetAddress, targetPor
       if (resInfo.ok) okCount++;
     }
 
-    if (shouldDelete) try { fs.unlinkSync(absPath); } catch (e) {}
+    // Outgoing source retained for explicit resend; clear cached copies through management controls.
 
     if (okCount > 0) {
       emitNotchActivity({
@@ -1890,7 +1908,7 @@ async function dispatchFileAsync(absPath, originalName, targetAddress, targetPor
     }
     return { status: okCount > 0 ? 'ok' : 'failed', okCount, targetCount: targets.length };
   } catch (err) {
-    if (shouldDelete) try { fs.unlinkSync(absPath); } catch (e) {}
+    // Outgoing source retained for explicit resend; clear cached copies through management controls.
     emitNotchActivity({ title: 'Send Failed', subtitle: err.message, kind: 'error' });
     return { status: 'error', okCount: 0, targetCount: targets.length, error: err.message };
   }
@@ -1904,7 +1922,7 @@ function dispatchFile(absPath, originalName, targetAddress, targetPort, res, sho
     if (result.status === 'error') {
       return res.status(500).json({ error: result.error });
     }
-    res.json({ status: 'ok', file: originalName, targetCount: result.targetCount, okCount: result.okCount });
+    res.status(result.okCount > 0 ? 200 : 502).json({ ...result, file: originalName });
   });
 }
 
@@ -2809,12 +2827,12 @@ function broadcastScreenshotToPeers(filePath, fileName, contentHash) {
 }
 
 // Watch default Windows screenshot folders (Pictures\Screenshots and OneDrive\Pictures\Screenshots)
-const winScreenshotsDir1 = path.join(os.homedir(), 'Pictures', 'Screenshots');
-const winScreenshotsDir2 = path.join(os.homedir(), 'OneDrive', 'Pictures', 'Screenshots');
+const winScreenshotsDir1 = path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), 'Pictures', 'Screenshots');
+const winScreenshotsDir2 = path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), 'OneDrive', 'Pictures', 'Screenshots');
 let lastSeenWinScreenshot = "";
 
 // Persist broadcast state across restarts to prevent re-sending old screenshots
-const SCREENSHOT_STATE_FILE = path.join(os.homedir(), '.clipshare_ss_state.json');
+const SCREENSHOT_STATE_FILE = path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), '.clipshare_ss_state.json');
 try {
   if (fs.existsSync(SCREENSHOT_STATE_FILE)) {
     const saved = JSON.parse(fs.readFileSync(SCREENSHOT_STATE_FILE, 'utf8'));
@@ -2920,12 +2938,12 @@ setInterval(checkClipboardForImage, 2500);
 const RECENT_PHOTO_WINDOW_MS = 5 * 60 * 1000;
 const PHOTO_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.heic', '.heif', '.tiff', '.tif']);
 let recentPhotos = [];
-const dismissedPhotos = new PhotoDismissals(path.join(os.homedir(), '.clipshare_photo_dismissals.json'), RECENT_PHOTO_WINDOW_MS);
+const dismissedPhotos = new PhotoDismissals(path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), '.clipshare_photo_dismissals.json'), RECENT_PHOTO_WINDOW_MS);
 let recentPhotoIdCounter = 0;
 
 function getPhotoDirectories() {
   const dirs = [];
-  const home = os.homedir();
+  const home = (process.env.NEARBIND_DATA_DIR || os.homedir());
   const candidates = [
     path.join(os.tmpdir(), 'clipshare_pending'),
     path.join(home, 'Pictures'),
@@ -2992,7 +3010,7 @@ app.get('/api/recent-photos/:id/preview', (req, res) => {
 app.post('/api/recent-photos/:id/save', (req, res) => {
   const p = recentPhotos.find(x => x.id === req.params.id);
   if (!p || !fs.existsSync(p.path)) return res.status(404).json({ error: 'Not found' });
-  const destDir = (req.body && req.body.destDir) || path.join(os.homedir(), 'Downloads');
+  const destDir = (req.body && req.body.destDir) || path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), 'Downloads');
   try {
     if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
     const dest = path.join(destDir, p.name);
@@ -3155,9 +3173,9 @@ udpInputServer.bind(PORT, '0.0.0.0', () => {
 
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`🚀 NearBind Native Window launched on http://127.0.0.1:${PORT}`);
-  launchNativeAppWindow();
+  if (process.env.NEARBIND_HEADLESS !== '1') launchNativeAppWindow();
   startBonjourDiscovery();
-  startClipboardMonitor();
+  if (process.env.NEARBIND_HEADLESS !== '1') startClipboardMonitor();
   console.log('[discovery] manager initialized; mDNS active, subnet fallback every 300s');
   scanLocalSubnet();
   setInterval(() => scanLocalSubnet(), SUBNET_SCAN_INTERVAL);

@@ -35,3 +35,25 @@ macosApp/dist/
 xcuserdata/
 *.xcuserstate
 DerivedData/
+
+# Phase 2 private and generated outputs
+private-signing/
+artifacts/
+.work/
+*.jks
+*.pfx
+*.keystore
+*.exe
+*.msix
+*.cer
+*.pdf
+integration.diff
+
+msix/stage/
+website/dist/
+test-results.json
+
+
+*.zip
+
+.kotlin/

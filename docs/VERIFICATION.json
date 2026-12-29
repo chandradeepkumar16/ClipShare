@@ -1,0 +1,42 @@
+{
+  "branch": "phase-2",
+  "android_build": "assembleRelease + bundleRelease + lintRelease passed",
+  "desktop_tests": "19 passed, 0 failed",
+  "windows_source_and_packaged_live_API": "passed including native screen capture",
+  "edge_UI": "passed",
+  "physical_Android_and_three_device_groups": "NOT RUN: no connected ADB device or configured emulator",
+  "apple_builds": "NOT RUN on Windows",
+  "msix_identity": {
+    "Name": "chandradeepkumar16.Nearbind",
+    "Publisher": "CN=1FD0D602-BD9C-4687-BE2D-FDB171CB7140",
+    "Version": "2.0.0.0",
+    "ProcessorArchitecture": "x64"
+  },
+  "artifacts": [
+    {
+      "name": "Nearbind-Phase2-2.0.aab",
+      "bytes": 14251749,
+      "sha256": "97e8dfefa40d7533b88e276640ee325b5b72fb8fa8c2cbf7ce2d7b49c4e72ff7"
+    },
+    {
+      "name": "Nearbind-Phase2-2.0.apk",
+      "bytes": 14567290,
+      "sha256": "fe6a95c171121ca08886f6d3c8547778c9a01336c56cad815f8d4508722f646e"
+    },
+    {
+      "name": "Nearbind-Phase2-Store-x64.msix",
+      "bytes": 16109560,
+      "sha256": "75fac373490d91f3ea85fe72045d9e37094efecd4d61abec8451fa4b1951ab54"
+    },
+    {
+      "name": "Nearbind-Setup-2.0.0.exe",
+      "bytes": 15724103,
+      "sha256": "ff20e6e984f6ecd4349a39074e00ab3f434b0f7e0c9e024fbfc7afe204472ceb"
+    },
+    {
+      "name": "Phase2-Windows-transfers.png",
+      "bytes": 82535,
+      "sha256": "5b04e478803e6390acfbc88a6ba8fd3e23af1f23134b16868ddffaa30fb714ea"
+    }
+  ]
+}

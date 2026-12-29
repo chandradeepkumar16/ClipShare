@@ -344,6 +344,7 @@ class ClipShareNotificationListener : NotificationListenerService() {
         }
     }
 
+    @android.annotation.SuppressLint("MissingPermission") // Permission checked before the call.
     private fun acceptCarrierRingingCall(context: Context): Boolean {
         if (context.checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "Accept call requires ANSWER_PHONE_CALLS permission")
@@ -361,7 +362,9 @@ class ClipShareNotificationListener : NotificationListenerService() {
         }
     }
 
+    @android.annotation.SuppressLint("MissingPermission") // Permission checked before the call.
     private fun endCarrierCall(context: Context): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 28) return false
         if (context.checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "End call requires ANSWER_PHONE_CALLS permission")
             return false
@@ -1001,6 +1004,7 @@ object SimCallMonitor {
             ?: directFallbackAction(context, action)
     }
 
+    @android.annotation.SuppressLint("MissingPermission") // Permission checked before the calls.
     private fun directFallbackAction(context: Context, action: String): Boolean {
         return when (action) {
             "answer" -> {
@@ -1012,7 +1016,8 @@ object SimCallMonitor {
                 }.getOrDefault(false)
             }
             "decline", "end" -> {
-                if (context.checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) false
+                if (android.os.Build.VERSION.SDK_INT < 28) false
+                else if (context.checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) false
                 else runCatching {
                     (context.getSystemService(Context.TELECOM_SERVICE) as android.telecom.TelecomManager).endCall()
                 }.getOrDefault(false)

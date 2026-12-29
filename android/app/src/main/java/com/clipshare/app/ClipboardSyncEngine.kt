@@ -452,7 +452,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                             Log.w(TAG, "Incoming clipboard event queue is full; source=$effectiveSenderName bytes=$utf8Bytes")
                         }
                         call.respond(ClipboardResponse("received", utf8Bytes))
-                        val others = if (false && !groupRelay && targetId.isEmpty() && PairingManager.state.value.role == "admin") PairingManager.trustedPeers(
+                        val others = if (!groupRelay && targetId.isEmpty() && PairingManager.state.value.role == "admin") PairingManager.trustedPeers(
                             ClipSyncService.instance?.discoveryManager?.peersList?.value ?: emptyList()
                         ).filter { it.id != payload.senderId } else emptyList()
                         others.forEach { peer -> sendTextToPeer(payload.text, peer, deviceId, effectiveSenderName, {}, groupRelay = true) }
@@ -468,8 +468,9 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                         }
                         val transferId = call.request.headers["X-ClipShare-Transfer-Id"]?.trim()
                         if (!transferId.isNullOrEmpty()) {
-                            val prev = transferStates.putIfAbsent(transferId, "PROCESSING")
+                            val prev = transferStates.putIfAbsent("$sourceId:$transferId", "PROCESSING")
                             if (prev != null) {
+                                if (prev == "PROCESSING") { call.respond(HttpStatusCode.Conflict, ApiStatusResponse(status = "pending")); return@post }
                                 val existingFile = prev.removePrefix("COMPLETED:")
                                 Log.d(TAG, "Duplicate transfer ignored (transferId=$transferId)")
                                 call.respond(ApiStatusResponse(status = "saved", file = existingFile, duplicate = "true"))
@@ -481,7 +482,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                         var savedFileName = ""
                         var savedDestFile: File? = null
                         var senderName = call.request.headers["X-ClipShare-Sender-Name"]?.trim().orEmpty()
-                        val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                        val downloadsDir = File(this@ClipboardSyncEngine.context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: this@ClipboardSyncEngine.context.filesDir, "NearBind")
                         if (!downloadsDir.exists()) downloadsDir.mkdirs()
 
                         try {
@@ -517,8 +518,9 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                                     return@post
                                 }
                                 if (!transferId.isNullOrEmpty()) {
-                                    transferStates[transferId] = "COMPLETED:$savedFileName"
+                                    transferStates["$sourceId:$transferId"] = "COMPLETED:$savedFileName"
                                 }
+                                val publicUri = DownloadPublisher.publish(this@ClipboardSyncEngine.context, savedDestFile!!)
                                 val displaySender = senderName.ifBlank {
                                     call.request.headers["X-ClipShare-Origin-Name"]?.trim().orEmpty()
                                 }
@@ -527,11 +529,12 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                                     direction = "RECEIVED",
                                     peerName = displaySender,
                                     filePath = savedDestFile!!.absolutePath,
+                                    uriString = publicUri?.toString(),
                                     byteCount = savedDestFile!!.length(),
                                     statusMessage = if (displaySender.isNotEmpty()) "From $displaySender" else "Saved in Downloads"
                                 )
                                 _incomingFiles.tryEmit(savedFileName)
-                                if (false && !isRelay && targetId.isEmpty() && PairingManager.state.value.role == "admin" && sourceId.isNotBlank()) {
+                                if (!isRelay && targetId.isEmpty() && PairingManager.state.value.role == "admin" && sourceId.isNotBlank()) {
                                     relayGroupFile(savedDestFile!!, savedFileName, displaySender, sourceId, deviceId, null, transferId.orEmpty(), false)
                                 }
                                 val ext = savedFileName.substringAfterLast('.', "").lowercase()
@@ -549,12 +552,12 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                                 ClipSyncService.instance?.showNotchEvent(label, sub, 5200L, badge = badge)
                                 call.respond(ApiStatusResponse(status = "saved", file = savedFileName))
                             } else {
-                                if (!transferId.isNullOrEmpty()) transferStates.remove(transferId)
+                                if (!transferId.isNullOrEmpty()) transferStates.remove("$sourceId:$transferId")
                                 call.respond(HttpStatusCode.BadRequest, ApiStatusResponse(status = "failed"))
                             }
                         } catch (e: Exception) {
                             Log.w(TAG, "Incoming file rejected: ${e.message}")
-                            if (!transferId.isNullOrEmpty()) transferStates.remove(transferId)
+                            if (!transferId.isNullOrEmpty()) transferStates.remove("$sourceId:$transferId")
                             call.respond(HttpStatusCode.BadRequest, ApiStatusResponse(status = "failed", error = e.message))
                         }
                     }
@@ -563,18 +566,18 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                         val isRelay = call.request.headers["X-ClipShare-Group-Relay"] != null
                         val sourceId = call.request.headers["X-ClipShare-Id"].orEmpty()
                         val transferId = call.request.headers["X-ClipShare-Transfer-Id"].orEmpty()
-                        if (transferId.isNotBlank() && transferStates.containsKey(transferId)) {
-                            call.respond(ApiStatusResponse(status = "saved", duplicate = "true"))
-                            return@post
-                        }
                         if (targetId.isNotEmpty() && targetId != deviceId &&
                             (PairingManager.state.value.role != "admin" || targetId == sourceId || !PairingManager.isTrusted(targetId))) {
                             call.respond(HttpStatusCode.Forbidden, ApiErrorResponse("Invalid group destination", status = "failed"))
                             return@post
                         }
-                        if (transferId.isNotBlank() && transferStates.putIfAbsent(transferId, "PROCESSING") != null) {
-                            call.respond(ApiStatusResponse(status = "saved", duplicate = "true"))
-                            return@post
+                        if (transferId.isNotBlank()) {
+                            val previous = transferStates.putIfAbsent("$sourceId:$transferId", "PROCESSING")
+                            if (previous != null) {
+                                if (previous == "PROCESSING") call.respond(HttpStatusCode.Conflict, ApiStatusResponse(status = "pending"))
+                                else call.respond(ApiStatusResponse(status = "saved", duplicate = "true"))
+                                return@post
+                            }
                         }
                         val multipart = call.receiveMultipart()
                         var tempFile: File? = null
@@ -606,19 +609,19 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                                 val target = resolveTargetPeer(targetId)
                                 val relayed = target != null && relayGroupFile(tempFile!!, fileName, senderName, sourceId, deviceId, target, transferId, true)
                                 tempFile!!.delete()
-                                if (transferId.isNotBlank()) transferStates[transferId] = "COMPLETED:$fileName"
+                                if (transferId.isNotBlank()) transferStates["$sourceId:$transferId"] = "COMPLETED:$fileName"
                                 if (relayed) call.respond(ApiStatusResponse(status = "saved", relayed = true))
                                 else call.respond(HttpStatusCode.BadGateway, ApiStatusResponse(status = "failed"))
                                 return@post
                             }
-                            if (false && !isRelay && targetId.isEmpty() && PairingManager.state.value.role == "admin" && sourceId.isNotBlank()) {
+                            if (!isRelay && targetId.isEmpty() && PairingManager.state.value.role == "admin" && sourceId.isNotBlank()) {
                                 relayGroupFile(tempFile!!, fileName, senderName, sourceId, deviceId, null, transferId, true)
                             }
-                            if (transferId.isNotBlank()) transferStates[transferId] = "COMPLETED:$fileName"
+                            if (transferId.isNotBlank()) transferStates["$sourceId:$transferId"] = "COMPLETED:$fileName"
                             ClipSyncService.instance?.showIncomingScreenshotNotification(senderName, fileName, tempFile!!.absolutePath, contentHash)
                             call.respond(ApiStatusResponse(status = "pending", file = fileName))
                         } else {
-                            if (transferId.isNotBlank()) transferStates.remove(transferId)
+                            if (transferId.isNotBlank()) transferStates.remove("$sourceId:$transferId")
                             call.respond(HttpStatusCode.BadRequest, ApiStatusResponse(status = "failed"))
                         }
                     }

@@ -7,18 +7,33 @@ plugins {
 
 android {
     namespace = "com.clipshare.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "app.nearbind.phase1"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        targetSdk = 36
+        versionCode = 3
+        versionName = "2.0"
     }
 
+    val uploadStoreFile = System.getenv("NEARBIND_UPLOAD_STORE")
+    val uploadStorePassword = System.getenv("NEARBIND_UPLOAD_PASSWORD")
+    if (uploadStoreFile != null && uploadStorePassword != null) {
+        signingConfigs {
+            create("playUpload") {
+                storeFile = file(uploadStoreFile)
+                storePassword = uploadStorePassword
+                keyAlias = "nearbind-upload"
+                keyPassword = uploadStorePassword
+            }
+        }
+    }
     buildTypes {
         release {
+            if (uploadStoreFile != null && uploadStorePassword != null) {
+                signingConfig = signingConfigs.getByName("playUpload")
+            }
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

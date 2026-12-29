@@ -183,7 +183,40 @@ class MainActivity : ComponentActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 102) {
+            val granted = checkSelfPermission(mediaPermission()) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            MediaAutoShare.setEnabled(this, granted)
+            if (!granted) android.widget.Toast.makeText(this,
+                "Automatic sharing requires access to all photos. Manual sharing remains available.",
+                android.widget.Toast.LENGTH_LONG).show()
+        }
         SimCallMonitor.start(this)
+    }
+
+    private fun mediaPermission(): String = if (Build.VERSION.SDK_INT >= 33)
+        android.Manifest.permission.READ_MEDIA_IMAGES else android.Manifest.permission.READ_EXTERNAL_STORAGE
+
+    private fun showMediaAutoShareSettings() {
+        val enabled = MediaAutoShare.enabled(this)
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle(if (enabled) "Automatic media sharing is on" else "Automatic media sharing")
+            .setMessage("When enabled, Nearbind monitors new photos and screenshots in your media library and automatically sends them to your paired devices on the local network. This can include private images. Only enable it for devices you trust.")
+        if (enabled) {
+            dialog.setPositiveButton("Turn off") { _, _ -> MediaAutoShare.setEnabled(this, false) }
+                .setNegativeButton("Cancel", null)
+        } else {
+            dialog.setPositiveButton("Enable") { _, _ ->
+                if (checkSelfPermission(mediaPermission()) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    MediaAutoShare.setEnabled(this, true)
+                else {
+                    val permissions = if (Build.VERSION.SDK_INT >= 34)
+                        arrayOf(mediaPermission(), android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+                    else arrayOf(mediaPermission())
+                    requestPermissions(permissions, 102)
+                }
+            }.setNegativeButton("Cancel", null)
+        }
+        dialog.show()
     }
 
     private val connection = object : ServiceConnection {
@@ -217,8 +250,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val quitFilter = IntentFilter(ClipSyncService.ACTION_QUIT)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(quitReceiver, quitFilter, Context.RECEIVER_NOT_EXPORTED)
-        else registerReceiver(quitReceiver, quitFilter)
+        androidx.core.content.ContextCompat.registerReceiver(
+            this, quitReceiver, quitFilter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
         // Poll media state from selected/available desktop (direct or Admin-relayed) every 2.5s
         if (false) lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -257,16 +291,6 @@ class MainActivity : ComponentActivity() {
             if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 permissionsToRequest.add(android.Manifest.permission.POST_NOTIFICATIONS)
             }
-            if (checkSelfPermission(android.Manifest.permission.READ_MEDIA_IMAGES) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                permissionsToRequest.add(android.Manifest.permission.READ_MEDIA_IMAGES)
-            }
-        } else {
-            if (checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                permissionsToRequest.add(android.Manifest.permission.READ_EXTERNAL_STORAGE)
-            }
-        }
-        if (checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            permissionsToRequest.add(android.Manifest.permission.READ_PHONE_STATE)
         }
         if (permissionsToRequest.isNotEmpty()) {
             requestPermissions(permissionsToRequest.toTypedArray(), 101)
@@ -362,12 +386,37 @@ class MainActivity : ComponentActivity() {
                         onSelectMediaDesktop = { id -> selectedMediaDesktopId = id },
                         onMediaControl = { act -> controlMedia(act) },
                         onOpenHistoryFile = { record -> openHistoryFile(record) },
-                        onDeleteHistoryFile = { record -> FileHistoryStore.getInstance(this@MainActivity).removeRecord(record.id) },
+                        onDeleteHistoryFile = { record ->
+                            val builder = android.app.AlertDialog.Builder(this@MainActivity)
+                                .setTitle("Manage ${record.fileName}")
+                                .setMessage("Remove history keeps the file. Delete received file removes the received copy.")
+                                .setNegativeButton("Cancel", null)
+                                .setNeutralButton("Remove history") { _, _ -> FileHistoryStore.getInstance(this@MainActivity).removeRecord(record.id) }
+                            if (record.direction == "RECEIVED") builder.setPositiveButton("Delete received file") { _, _ ->
+                                runCatching {
+                                    record.uriString?.let { contentResolver.delete(Uri.parse(it), null, null) }
+                                    record.filePath?.let { File(it).delete() }
+                                    FileHistoryStore.getInstance(this@MainActivity).removeRecord(record.id)
+                                }.onFailure { ClipSyncService.publishNotchEvent(this@MainActivity, "Could not delete file", it.message ?: "Try again") }
+                            }
+                            builder.show()
+                        },
+                        onResendHistoryFile = { record ->
+                            val uri = record.uriString?.let(Uri::parse) ?: record.filePath?.let { Uri.fromFile(File(it)) }
+                            if (uri != null) startActivity(Intent(this@MainActivity, ShareReceiveActivity::class.java).apply {
+                                action = Intent.ACTION_SEND; type = "*/*"; putExtra(Intent.EXTRA_STREAM, uri)
+                            })
+                        },
                         onClearFileHistory = { FileHistoryStore.getInstance(this@MainActivity).clearHistory() },
                         onRescan = { syncService?.discoveryManager?.rescan() },
                         notificationSyncEnabled = notificationSyncEnabledState,
                         notificationAccessGranted = notificationAccessGrantedState,
-                        onOpenNotificationSettings = { startActivity(Intent(this@MainActivity, NotificationSyncSettingsActivity::class.java)) }
+                        onOpenNotificationSettings = { startActivity(Intent(this@MainActivity, NotificationSyncSettingsActivity::class.java)) },
+                        onOpenMediaSettings = { showMediaAutoShareSettings() },
+                        onOpenPrivacyPolicy = {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://chandradeepkumar16.github.io/NearBind/privacy.html"))
+                            runCatching { startActivity(intent) }
+                        }
                     )
                 }
             }
@@ -761,11 +810,14 @@ fun ModernClipScreen(
     onMediaControl: (String) -> Unit,
     onOpenHistoryFile: (FileTransferRecord) -> Unit,
     onDeleteHistoryFile: (FileTransferRecord) -> Unit,
+    onResendHistoryFile: (FileTransferRecord) -> Unit,
     onClearFileHistory: () -> Unit,
     onRescan: () -> Unit,
     notificationSyncEnabled: Boolean,
     notificationAccessGranted: Boolean,
-    onOpenNotificationSettings: () -> Unit
+    onOpenNotificationSettings: () -> Unit,
+    onOpenMediaSettings: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit
 ) {
     var textInput by remember { mutableStateOf(initialText) }
     var showIpDialog by remember { mutableStateOf(false) }
@@ -1112,16 +1164,17 @@ fun ModernClipScreen(
                 }
             }
 
+            TextButton(onClick = { onBroadcast(textInput) }, enabled = textInput.isNotBlank()) { Text("Send text to all trusted devices") }
             Spacer(modifier = Modifier.height(16.dp))
 
-            if (false) HomeSectionHeader(
+            HomeSectionHeader(
                 title = "Screens & input",
                 subtitle = if (effectiveDesktop == null) "Connect a computer to mirror or control it" else "${effectiveDesktop.name} · mirroring and trackpad",
                 icon = Icons.Default.Computer,
                 expanded = showScreenControls,
                 onClick = { showScreenControls = !showScreenControls }
             )
-            AnimatedVisibility(visible = false) {
+            AnimatedVisibility(visible = showScreenControls) {
                 Column {
                     Spacer(Modifier.height(8.dp))
 
@@ -1132,7 +1185,7 @@ fun ModernClipScreen(
                     .padding(14.dp)
             ) {
                 Text("Screen mirroring", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                Text("Share with or view any Mac or Windows PC in your group", color = Color(0xFF86868B), fontSize = 12.sp)
+                Text("View and control your paired Windows PC after approval", color = Color(0xFF86868B), fontSize = 12.sp)
                 if (desktopOptions.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     Row(
@@ -1164,7 +1217,7 @@ fun ModernClipScreen(
                         modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 6.dp)) {
                         Text("Trackpad", fontSize = 12.sp, maxLines = 1)
                     }
-                    Button(
+                    if (false) Button(
                         onClick = {
                             effectiveDesktop?.let { dest ->
                                 dest.directPeer?.let { onSharePhoneScreen(it, "", it.name) }
@@ -1187,63 +1240,61 @@ fun ModernClipScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (false) HomeSectionHeader(
-                title = "Notch & notifications",
-                subtitle = if (notificationSyncEnabled && notificationAccessGranted) "Notch and notification sync controls" else "Customize alerts and the top capsule",
-                icon = Icons.Default.Notifications,
-                expanded = showPreferences,
-                onClick = { showPreferences = !showPreferences }
+            HomeSectionHeader(
+                title = "Private group",
+                subtitle = when (pairing.role) {
+                    "admin" -> "This device is the admin"
+                    "member" -> "Connected to admin"
+                    else -> "Set up a private group"
+                },
+                icon = Icons.Default.Devices,
+                expanded = showGroupControls,
+                onClick = { showGroupControls = !showGroupControls }
             )
-            AnimatedVisibility(visible = false) {
+            AnimatedVisibility(visible = showGroupControls || pairing.incoming != null || pairing.outgoing.isNotEmpty()) {
                 Column {
                     Spacer(Modifier.height(8.dp))
-                    Column(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                            .background(Color(0xFF14141C)).border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(18.dp)).padding(14.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Live Dynamic Notch", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                                Text("Show clipboard, files, calls & alerts in the top capsule",
-                                    color = Color(0xFF9699A3), fontSize = 11.sp)
-                            }
-                            Switch(checked = dynamicNotchEnabled, onCheckedChange = onToggleDynamicNotch)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Notification sync", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                                Text(if (!notificationSyncEnabled) "Off · choose what to share" else if (notificationAccessGranted) "On · private notifications are filtered" else "Setup required · grant notification access",
-                                    color = Color(0xFF9699A3), fontSize = 11.sp)
-                            }
-                            TextButton(onClick = onOpenNotificationSettings) {
-                                Text(if (notificationSyncEnabled && notificationAccessGranted) "Manage" else "Set up", color = Color(0xFF0A84FF))
-                            }
+
+            Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF14141C)).padding(12.dp)) {
+                Text(when (pairing.role) {
+                    "admin" -> "Admin device · private sync"
+                    "member" -> "Connected to admin · private sync"
+                    else -> "Private sync is off"
+                }, color = Color.White, fontWeight = FontWeight.SemiBold)
+                if (pairing.role == "unpaired") {
+                    TextButton(onClick = onBecomeAdmin) { Text("Make this device admin") }
+                    pairing.incoming?.let { invite ->
+                        Text(if (invite.code == null) "${invite.name} wants to connect. Trust this device?"
+                            else "Compare code ${invite.code} on both devices. Waiting for admin confirmation.",
+                            color = Color.White)
+                        if (invite.code == null) Row {
+                            TextButton(onClick = onAcceptInvite) { Text("Trust") }
+                            TextButton(onClick = onDeclineInvite) { Text("Decline") }
                         }
                     }
+                } else if (pairing.role == "member") {
+                    TextButton(onClick = { pairing.adminId?.let(onRevoke) }) { Text("Leave group") }
+                } else {
+                    TextButton(onClick = onRelinquishAdmin) { Text("Remove admin role") }
+                    pairing.outgoing.forEach { pending ->
+                        Text("${pending.name}: ${pending.code ?: "waiting for approval"}", color = Color.White)
+                        if (pending.code != null) TextButton(onClick = { onConfirmInvite(pending.requestId) }) {
+                            Text("Codes match · connect")
+                        }
+                    }
+                }
+            }
                 }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            AnimatedVisibility(visible = pairing.incoming != null || pairing.outgoing.isNotEmpty()) {
-                Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFF14141C)).padding(12.dp)) {
-                    pairing.incoming?.let { invite ->
-                        Text(if (invite.code == null) "${invite.name} wants to pair. Trust this device?"
-                            else "Pairing code ${invite.code} · compare it on both devices", color = Color.White)
-                        if (invite.code == null) Row {
-                            TextButton(onClick = onAcceptInvite) { Text("Accept pairing") }
-                            TextButton(onClick = onDeclineInvite) { Text("Decline") }
-                        }
-                    }
-                    pairing.outgoing.forEach { pending ->
-                        Text("${pending.name}: ${pending.code ?: "waiting for approval"}", color = Color.White)
-                        if (pending.code != null) TextButton(onClick = { onConfirmInvite(pending.requestId) }) {
-                            Text("Confirm pairing")
-                        }
-                    }
-                }
+            TextButton(onClick = onOpenMediaSettings) {
+                Text("Automatic photo & screenshot sharing", color = Color(0xFF0A84FF), fontSize = 12.sp)
+            }
+            TextButton(onClick = onOpenPrivacyPolicy) {
+                Text("Privacy policy", color = Color(0xFF0A84FF), fontSize = 12.sp)
             }
             // Nearby devices header
             Row(
@@ -1300,7 +1351,7 @@ fun ModernClipScreen(
                                 onSendFile = {
                                     selectedMemberForFile = null
                                     selectedPeerForFile = peer
-                                    filePicker.launch("image/*")
+                                    filePicker.launch("*/*")
                                 },
                                 onPing = { onPingPeer(peer) },
                                 onViewDesktop = { onOpenMirror(peer.id) },
@@ -1320,7 +1371,7 @@ fun ModernClipScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Notifications (${mirroredNotifications.size})", fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp, color = Color(0xFFF5F5F7), modifier = Modifier.weight(1f))
-                        TextButton(onClick = onClearMirroredNotifications) { Text("Clear", color = Color(0xFF0A84FF), fontSize = 12.sp) }
+                        TextButton(onClick = onClearMirroredNotifications) { Text("Clear history", color = Color(0xFF0A84FF), fontSize = 12.sp) }
                     }
                     mirroredNotifications.forEach { item ->
                         Row(
@@ -1356,10 +1407,11 @@ fun ModernClipScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("File History (${fileHistory.size})", fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp, color = Color(0xFFF5F5F7), modifier = Modifier.weight(1f))
-                            TextButton(onClick = onClearFileHistory) { Text("Clear", color = Color(0xFF0A84FF), fontSize = 12.sp) }
+                            TextButton(onClick = onClearFileHistory) { Text("Clear history", color = Color(0xFF0A84FF), fontSize = 12.sp) }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                     fileHistory.forEach { record ->
+                        TextButton(onClick = { onResendHistoryFile(record) }) { Text("Resend ${record.fileName}") }
                         FileHistoryTile(
                             record = record,
                             onOpen = { onOpenHistoryFile(record) },
@@ -1486,8 +1538,8 @@ fun DeviceTile(
         if (trusted) Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             val peerOsLower = peer.os.lowercase()
             val peerIsDesktop = peerOsLower.contains("win") || peerOsLower.contains("mac") || peerOsLower.contains("darwin") || peerOsLower.contains("linux")
-            if (false && peerIsDesktop) TextButton(onClick = onViewDesktop) { Text("View", fontSize = 12.sp) }
-            TextButton(onClick = onSendFile) { Text("Send image", fontSize = 12.sp) }
+            if (peerIsDesktop) TextButton(onClick = onViewDesktop) { Text("View", fontSize = 12.sp) }
+            TextButton(onClick = onSendFile) { Text("Send files", fontSize = 12.sp) }
             TextButton(onClick = onPing) { Text("Ping", fontSize = 12.sp) }
             TextButton(onClick = onRevoke) { Text("Remove", fontSize = 12.sp) }
         }

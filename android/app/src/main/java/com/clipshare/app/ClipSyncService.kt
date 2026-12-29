@@ -285,6 +285,7 @@ class ClipSyncService : Service() {
     }
 
     private fun checkForNewScreenshot() {
+        if (!MediaAutoShare.enabled(this)) return
         val now = System.currentTimeMillis()
         if (now - lastScreenshotTime < 1500) return
         lastScreenshotTime = now

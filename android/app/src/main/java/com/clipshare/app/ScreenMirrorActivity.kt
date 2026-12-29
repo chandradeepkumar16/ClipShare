@@ -36,6 +36,7 @@ import java.net.URL
 
 class ScreenMirrorActivity : Activity() {
 
+    private var connectionLabel: TextView? = null
     private var peerId: String = ""
     private var targetId: String = ""
     private var peerName: String = ""
@@ -76,7 +77,7 @@ class ScreenMirrorActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         peerId = intent.getStringExtra("peerId") ?: ""
@@ -229,7 +230,15 @@ class ScreenMirrorActivity : Activity() {
         }
         mainContainer.addView(notchLayout, notchLp)
 
-        setContentView(mainContainer)
+        val sessionRoot = FrameLayout(this)
+        sessionRoot.addView(mainContainer, FrameLayout.LayoutParams(-1, -1))
+        connectionLabel = TextView(this).apply {
+            text = "Request access on Windows · Tap here to stop"; setTextColor(0xFFFFFFFF.toInt())
+            setBackgroundColor(0xDD172033.toInt()); textSize = 12f; setPadding(12,8,12,8)
+            setOnClickListener { finish() }
+        }
+        sessionRoot.addView(connectionLabel, FrameLayout.LayoutParams(-2,-2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        setContentView(sessionRoot)
         startScreenStream()
     }
 
@@ -339,7 +348,9 @@ class ScreenMirrorActivity : Activity() {
                     if (targetId.isNotEmpty()) conn.setRequestProperty("X-ClipShare-Target-Id", targetId)
                     conn.connectTimeout = 1500
                     conn.readTimeout = 1500
-                    if (conn.responseCode == 200) {
+                    val responseStatus = conn.responseCode
+                    runOnUiThread { connectionLabel?.text = if (responseStatus == 200) "Viewing Windows · Tap to stop" else "Awaiting Windows approval or disconnected · Tap to close" }
+                    if (responseStatus == 200) {
                         val bytes = conn.inputStream.use { it.readBytes() }
                         val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                         if (bmp != null) {
@@ -461,7 +472,9 @@ class ScreenMirrorActivity : Activity() {
                 conn.connectTimeout = 500
                 conn.readTimeout = 500
                 conn.outputStream.use { it.write(jsonPayload.toByteArray(Charsets.UTF_8)) }
-                conn.inputStream.use { it.readBytes() }
+                val responseStatus = conn.responseCode
+                runOnUiThread { connectionLabel?.text = if (responseStatus == 200) "Connected · Tap to stop" else "Awaiting Windows approval or access stopped · Tap to close" }
+                if (responseStatus == 200) conn.inputStream.use { it.readBytes() }
                 conn.disconnect()
             } catch (_: Exception) {}
         }
@@ -470,7 +483,7 @@ class ScreenMirrorActivity : Activity() {
     private fun sendKeyCmd(s: String) {
         val cmd = "key $s"
         val sock = udpSocket; val addr = peerAddress
-        if (targetId.isEmpty() && sock != null && addr != null) {
+        if (false && targetId.isEmpty() && sock != null && addr != null) {
             CoroutineScope(Dispatchers.IO).launch {
                 try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(Charsets.UTF_8); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {}
             }
@@ -482,7 +495,7 @@ class ScreenMirrorActivity : Activity() {
     private fun sendInputDirect(type: String, x: Int, y: Int) {
         val cmd = "$type $x $y"
         val sock = udpSocket; val addr = peerAddress
-        if (targetId.isEmpty() && sock != null && addr != null) {
+        if (false && targetId.isEmpty() && sock != null && addr != null) {
             CoroutineScope(Dispatchers.IO).launch {
                 try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(Charsets.UTF_8); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {}
             }
@@ -495,7 +508,7 @@ class ScreenMirrorActivity : Activity() {
         val cmd = when (type) { "move" -> "move $dx $dy"; "click" -> "click $button"; "mdown" -> "mdown $button"; "mup" -> "mup $button"; "scroll" -> "scroll ${dy * 120}"; else -> "" }
         if (cmd.isEmpty()) return
         val sock = udpSocket; val addr = peerAddress
-        if (targetId.isEmpty() && sock != null && addr != null) {
+        if (false && targetId.isEmpty() && sock != null && addr != null) {
             CoroutineScope(Dispatchers.IO).launch { try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {} }
             return
         }
@@ -517,6 +530,15 @@ class ScreenMirrorActivity : Activity() {
     private fun initUdp() { if (targetId.isNotEmpty()) return; CoroutineScope(Dispatchers.IO).launch { try { if (udpSocket == null || udpSocket?.isClosed == true) udpSocket = DatagramSocket(); if (peerHost.isNotEmpty() && peerAddress == null) peerAddress = InetAddress.getByName(peerHost) } catch (_: Exception) {} } }
 
     override fun onDestroy() {
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching {
+                val c = URL("http://${PairingManager.formatUrlHost(peerHost)}:$peerPort/api/remote/session/stop").openConnection() as HttpURLConnection
+                if (targetId.isNotEmpty()) c.setRequestProperty("X-ClipShare-Target-Id", targetId)
+                c.requestMethod = "POST"; c.connectTimeout = 1500; c.readTimeout = 1500
+                signHttpHeaders("POST", "/api/remote/session/stop")?.forEach { (k,v) -> c.setRequestProperty(k,v) }
+                c.responseCode; c.disconnect()
+            }
+        }
         super.onDestroy()
         stopScreenStream()
         try { udpSocket?.close() } catch (_: Exception) {}

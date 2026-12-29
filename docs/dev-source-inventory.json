@@ -1,0 +1,1700 @@
+[
+  {
+    "path": ".gitignore",
+    "metadata": "100644 blob 475ff2c466520bbd74526f57702c489f64ecb448     501",
+    "bytes_read": 501,
+    "lines": 37
+  },
+  {
+    "path": "README.md",
+    "metadata": "100644 blob 66c68bb1f6bdf99c83e81a6bbf5077012baf531e    4958",
+    "bytes_read": 4958,
+    "lines": 78
+  },
+  {
+    "path": "android/app/build.gradle.kts",
+    "metadata": "100644 blob 5bade7a144bb1404a73ea175b9668474565a83e6    2303",
+    "bytes_read": 2303,
+    "lines": 71
+  },
+  {
+    "path": "android/app/src/main/AndroidManifest.xml",
+    "metadata": "100644 blob b13f7586ab04e3308bc3649174c5c3a189c322cb    6046",
+    "bytes_read": 6046,
+    "lines": 135
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/ClipSyncService.kt",
+    "metadata": "100644 blob ec44a6ae346b192522f85013fd200e1c0cde7cf6   44094",
+    "bytes_read": 44094,
+    "lines": 888
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/ClipTileService.kt",
+    "metadata": "100644 blob 88c65800dfbe0e70a5cb3f368ead62b75e4dcb4b     899",
+    "bytes_read": 899,
+    "lines": 25
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/ClipboardSyncEngine.kt",
+    "metadata": "100644 blob ae1e2802880ff3501063cefb420f90265166398c   58106",
+    "bytes_read": 58106,
+    "lines": 997
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/FileHistoryStore.kt",
+    "metadata": "100644 blob 68a83a580f6f4841797eb5c80f2219a40c396ea0    2837",
+    "bytes_read": 2837,
+    "lines": 91
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/IncomingFiles.kt",
+    "metadata": "100644 blob b09772ed1021d338a8ceceac498bfa54a0795b8a    2180",
+    "bytes_read": 2180,
+    "lines": 57
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/MainActivity.kt",
+    "metadata": "100644 blob 1556bab168919cde2e91acb8ab9febe66d4fc350   83717",
+    "bytes_read": 83717,
+    "lines": 1681
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/Models.kt",
+    "metadata": "100644 blob 07eaf2682d8c040afc11d8bf40fb77aa3a044925    2497",
+    "bytes_read": 2497,
+    "lines": 115
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/NetworkDiscoveryManager.kt",
+    "metadata": "100644 blob 36ece5ce8469d5b177d410fce483ef72ed788599   17944",
+    "bytes_read": 17944,
+    "lines": 444
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/NotificationSync.kt",
+    "metadata": "100644 blob e9122a8e46099fea48f53380c69c255954c5835f   65011",
+    "bytes_read": 65011,
+    "lines": 1165
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/NotificationSyncSettingsActivity.kt",
+    "metadata": "100644 blob a4c32f16be4967c593c0b28bc8fddb67d6075c51   19871",
+    "bytes_read": 19871,
+    "lines": 287
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/PairingManager.kt",
+    "metadata": "100644 blob 5a1bd64891e7d9ce5452e662fda5b2f827c22a06   19181",
+    "bytes_read": 19181,
+    "lines": 329
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/PhoneShareActivity.kt",
+    "metadata": "100644 blob 0aedaadb1abefdf82c4eb0dd8a4cfa95c389dd44    5830",
+    "bytes_read": 5830,
+    "lines": 108
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/PhoneShareService.kt",
+    "metadata": "100644 blob 70e24553d12a67c44b7e67b98e935c81e53268ef    9976",
+    "bytes_read": 9976,
+    "lines": 178
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/QuickSyncActivity.kt",
+    "metadata": "100644 blob 7eaad2ba8e7c35516f60f12ac8519979180e3d73    2840",
+    "bytes_read": 2840,
+    "lines": 71
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/ScreenMirrorActivity.kt",
+    "metadata": "100644 blob 904c0ad2fab9b08062197a12c0e1de1a857ff122   24986",
+    "bytes_read": 24986,
+    "lines": 563
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/ScreenshotDialogActivity.kt",
+    "metadata": "100644 blob 64203a9e46e7ca04defe55274be6fb9ac823828a    3834",
+    "bytes_read": 3834,
+    "lines": 95
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/ShareReceiveActivity.kt",
+    "metadata": "100644 blob 7d7b254fc634c6786379c3dffdbbcd85f8895d8a   12051",
+    "bytes_read": 12051,
+    "lines": 223
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/TouchpadActivity.kt",
+    "metadata": "100644 blob 878391a80960b402a4b86b655dc09113d13d57da   16800",
+    "bytes_read": 16800,
+    "lines": 349
+  },
+  {
+    "path": "android/app/src/main/java/com/clipshare/app/TrustStore.kt",
+    "metadata": "100644 blob 9ecf296620fdbafa828b71f66ea28ef19124f447     935",
+    "bytes_read": 935,
+    "lines": 28
+  },
+  {
+    "path": "android/app/src/main/res/drawable-nodpi/ic_clipshare_app.png",
+    "metadata": "100644 blob 938c777f2bce00ce66b19069310b674ba984597d   13481",
+    "bytes_read": 13481
+  },
+  {
+    "path": "android/app/src/main/res/drawable-nodpi/ic_nearbind_foreground.png",
+    "metadata": "100644 blob 6f469e4e70f39b8025305e1dc1fb6799bdc74795   19906",
+    "bytes_read": 19906
+  },
+  {
+    "path": "android/app/src/main/res/drawable/ic_clipshare_status.xml",
+    "metadata": "100644 blob fa622f9b2b2368bf4ec02797d05e4c3ad34e8fd6     502",
+    "bytes_read": 502,
+    "lines": 7
+  },
+  {
+    "path": "android/app/src/main/res/drawable/ic_launcher_background.xml",
+    "metadata": "100644 blob e8029d53229556269f16fcc0b8c4975374bddfa0     254",
+    "bytes_read": 254,
+    "lines": 1
+  },
+  {
+    "path": "android/app/src/main/res/drawable/ic_launcher_foreground.xml",
+    "metadata": "100644 blob dd1692c312c3f2881e04bc46448ebda7c2ee5ddf     582",
+    "bytes_read": 582,
+    "lines": 1
+  },
+  {
+    "path": "android/app/src/main/res/drawable/ic_launcher_monochrome.xml",
+    "metadata": "100644 blob ce23916691d10095839a78114ddeaaf575264e87     274",
+    "bytes_read": 274,
+    "lines": 1
+  },
+  {
+    "path": "android/app/src/main/res/drawable/ic_nearbind_status.xml",
+    "metadata": "100644 blob 41a1c114f29e84eef294892c5d90a345ecf26df2     406",
+    "bytes_read": 406,
+    "lines": 6
+  },
+  {
+    "path": "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml",
+    "metadata": "100644 blob 9304edf46d19d2889cd2febc010c7578a6c1d01b     285",
+    "bytes_read": 285,
+    "lines": 1
+  },
+  {
+    "path": "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml",
+    "metadata": "100644 blob 9304edf46d19d2889cd2febc010c7578a6c1d01b     285",
+    "bytes_read": 285,
+    "lines": 1
+  },
+  {
+    "path": "android/app/src/main/res/mipmap-hdpi/ic_launcher.png",
+    "metadata": "100644 blob 4ce718396184353775ae503cbd9099612843d5df    2914",
+    "bytes_read": 2914
+  },
+  {
+    "path": "android/app/src/main/res/mipmap-hdpi/ic_launcher_round.png",
+    "metadata": "100644 blob 4ce718396184353775ae503cbd9099612843d5df    2914",
+    "bytes_read": 2914
+  },
+  {
+    "path": "android/app/src/main/res/mipmap-mdpi/ic_launcher.png",
+    "metadata": "100644 blob 2aa7a4b0443431b5f582239017a925c398ad1c23    1820",
+    "bytes_read": 1820
+  },
+  {
+    "path": "android/app/src/main/res/mipmap-mdpi/ic_launcher_round.png",
+    "metadata": "100644 blob 2aa7a4b0443431b5f582239017a925c398ad1c23    1820",
+    "bytes_read": 1820
+  },
+  {
+    "path": "android/app/src/main/res/mipmap-xhdpi/ic_launcher.png",
+    "metadata": "100644 blob 3e980eabe6d9cec9807e41bb5d11fa5407b07a49    4010",
+    "bytes_read": 4010
+  },
+  {
+    "path": "android/app/src/main/res/mipmap-xhdpi/ic_launcher_round.png",
+    "metadata": "100644 blob 3e980eabe6d9cec9807e41bb5d11fa5407b07a49    4010",
+    "bytes_read": 4010
+  },
+  {
+    "path": "android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png",
+    "metadata": "100644 blob 236b10d0c61995ead90bf1bf9bcb32726d238a79    6851",
+    "bytes_read": 6851
+  },
+  {
+    "path": "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png",
+    "metadata": "100644 blob 236b10d0c61995ead90bf1bf9bcb32726d238a79    6851",
+    "bytes_read": 6851
+  },
+  {
+    "path": "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+    "metadata": "100644 blob b48dba980ee96061f6034683c01952edc633bf30    9689",
+    "bytes_read": 9689
+  },
+  {
+    "path": "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png",
+    "metadata": "100644 blob b48dba980ee96061f6034683c01952edc633bf30    9689",
+    "bytes_read": 9689
+  },
+  {
+    "path": "android/app/src/main/res/values/strings.xml",
+    "metadata": "100644 blob 586d976f5918339af1e5cd0b36eb9ac7da239af4     264",
+    "bytes_read": 264,
+    "lines": 5
+  },
+  {
+    "path": "android/app/src/main/res/xml/accessibility_service_config.xml",
+    "metadata": "100644 blob 74a3542f4aaa059f123b394bef46aaa27257cabb     438",
+    "bytes_read": 438,
+    "lines": 7
+  },
+  {
+    "path": "android/app/src/main/res/xml/file_paths.xml",
+    "metadata": "100644 blob 9e77c94acede1fedc8f5751c5719aa1a21b5453c     165",
+    "bytes_read": 165,
+    "lines": 5
+  },
+  {
+    "path": "android/build.gradle",
+    "metadata": "100644 blob c4860fa81ca6ee2123d2d9dd507107ee167b4ebe     452",
+    "bytes_read": 452,
+    "lines": 11
+  },
+  {
+    "path": "android/build.gradle.kts",
+    "metadata": "100644 blob 03050315a7203baef03df192fd97ec83425354c3     502",
+    "bytes_read": 502,
+    "lines": 12
+  },
+  {
+    "path": "android/gradle.properties",
+    "metadata": "100644 blob 8f2e28c0655d17adb1aad1549f28c6dee75a8090     136",
+    "bytes_read": 136,
+    "lines": 4
+  },
+  {
+    "path": "android/gradle/wrapper/gradle-wrapper.jar",
+    "metadata": "100644 blob 8bdaf60c75ab801e22807dde59e12a8735a34077   45457",
+    "bytes_read": 45457
+  },
+  {
+    "path": "android/gradle/wrapper/gradle-wrapper.properties",
+    "metadata": "100644 blob b59cf3b612ea32178fe2efbbab179067ce081526     282",
+    "bytes_read": 282,
+    "lines": 8
+  },
+  {
+    "path": "android/gradlew",
+    "metadata": "100644 blob ef07e0162b183eb9d19a2c9ba7035c283af9f8dd    8728",
+    "bytes_read": 8728,
+    "lines": 251
+  },
+  {
+    "path": "android/gradlew.bat",
+    "metadata": "100644 blob db3a6ac207e507b0bc1635a9f2c18d3b174e682e    2843",
+    "bytes_read": 2843,
+    "lines": 94
+  },
+  {
+    "path": "android/settings.gradle.kts",
+    "metadata": "100644 blob cbe5054fd4c0355665b462d776a988fc378be524     790",
+    "bytes_read": 790,
+    "lines": 26
+  },
+  {
+    "path": "assets/brand/nearbind-icon.svg",
+    "metadata": "100644 blob 574ef3070358658e2436ebfa282ccb504f3a0359     919",
+    "bytes_read": 919,
+    "lines": 1
+  },
+  {
+    "path": "assets/brand/nearbind-tray.svg",
+    "metadata": "100644 blob 0230317cd2b1e62f8415caf1da1c2f066b4da3e9     624",
+    "bytes_read": 624,
+    "lines": 1
+  },
+  {
+    "path": "browser-extension/README.txt",
+    "metadata": "100644 blob f842ddcf40f763185fdeedf028a25425adc65ca7     807",
+    "bytes_read": 807,
+    "lines": 17
+  },
+  {
+    "path": "browser-extension/background.js",
+    "metadata": "100644 blob af341c47604d623fd37b45cad9ec3802cd5f2277   12698",
+    "bytes_read": 12698,
+    "lines": 414
+  },
+  {
+    "path": "browser-extension/content.js",
+    "metadata": "100644 blob cef4d20b67533c984f8a2e960e228615fa7cd970   14054",
+    "bytes_read": 14054,
+    "lines": 422
+  },
+  {
+    "path": "browser-extension/icons/icon-128.png",
+    "metadata": "100644 blob 299bb87e64e0bfabc459e3dadf89f1a33ed4335c    5829",
+    "bytes_read": 5829
+  },
+  {
+    "path": "browser-extension/icons/icon-16.png",
+    "metadata": "100644 blob 941238f3c9091d325eb9acb950baef6420cd545c     528",
+    "bytes_read": 528
+  },
+  {
+    "path": "browser-extension/icons/icon-32.png",
+    "metadata": "100644 blob 3be8a25492a35d6a3d6b3fd5b39bb61fb9e22b22    1157",
+    "bytes_read": 1157
+  },
+  {
+    "path": "browser-extension/icons/icon-48.png",
+    "metadata": "100644 blob 2aa7a4b0443431b5f582239017a925c398ad1c23    1820",
+    "bytes_read": 1820
+  },
+  {
+    "path": "browser-extension/manifest.firefox.json",
+    "metadata": "100644 blob 94f310759aa53bb668dfa77f5fc258b26a3ce4ed    1119",
+    "bytes_read": 1119,
+    "lines": 46
+  },
+  {
+    "path": "browser-extension/manifest.json",
+    "metadata": "100644 blob 80466a11420146be23548a5eca62d8c1ec24940a     975",
+    "bytes_read": 975,
+    "lines": 38
+  },
+  {
+    "path": "browser-extension/popup.html",
+    "metadata": "100644 blob be5974c1990ad1f8af0c953eb6aa1a3a9091ef46    1294",
+    "bytes_read": 1294,
+    "lines": 38
+  },
+  {
+    "path": "browser-extension/popup.js",
+    "metadata": "100644 blob f22f1f6a62f2c6850b76fe654f73eeb411a78ce5    1238",
+    "bytes_read": 1238,
+    "lines": 37
+  },
+  {
+    "path": "desktop-kmp/bin/main/com/clipshare/desktop/Main.kt",
+    "metadata": "100644 blob 144f4f17bf8c6e74aa652adc3e8aa4e9a756b90d   17511",
+    "bytes_read": 17511,
+    "lines": 396
+  },
+  {
+    "path": "desktop-kmp/build.gradle.kts",
+    "metadata": "100644 blob ea4725a4eb05e9db1470d5877600d51178e7a870    1339",
+    "bytes_read": 1339,
+    "lines": 39
+  },
+  {
+    "path": "desktop-kmp/src/main/kotlin/com/clipshare/desktop/Main.kt",
+    "metadata": "100644 blob 293c2336de49d4701fa30b22e5ec985237e56c60   21729",
+    "bytes_read": 21729,
+    "lines": 470
+  },
+  {
+    "path": "desktop-kmp/src/main/kotlin/com/clipshare/desktop/Uninstaller.kt",
+    "metadata": "100644 blob 51719b849c03b8f555ee719b2840c18ec548a47e    6975",
+    "bytes_read": 6975,
+    "lines": 141
+  },
+  {
+    "path": "desktop/ClipShare-Setup-1.0.0.exe",
+    "metadata": "100644 blob 86ce24dafa794e5d2968ed77003de79fbee08ba4 15762345",
+    "bytes_read": 15762345
+  },
+  {
+    "path": "desktop/Launch-ClipShare-Notch.bat",
+    "metadata": "100644 blob 006d229dc6297fc5296384576b3ff00e9ee0a28d     190",
+    "bytes_read": 190,
+    "lines": 9
+  },
+  {
+    "path": "desktop/Launch-ClipShare.bat",
+    "metadata": "100644 blob ab471956aef3cfae857ccf462a619625254da49f     189",
+    "bytes_read": 189,
+    "lines": 9
+  },
+  {
+    "path": "desktop/NearBind-Setup-1.0.0.exe",
+    "metadata": "100644 blob edc4222805fefe30332fbce39fbe6f043a02814b 15775077",
+    "bytes_read": 15775077
+  },
+  {
+    "path": "desktop/NearBind.exe",
+    "metadata": "100644 blob ab39d7c5c02abc811372c6fb4d69cee5a293f8da 40825430",
+    "bytes_read": 40825430
+  },
+  {
+    "path": "desktop/Run-Silent.vbs",
+    "metadata": "100644 blob 53ecc455478bade4a0ce3eb93b0ef9812f15fcf6     587",
+    "bytes_read": 587,
+    "lines": 13
+  },
+  {
+    "path": "desktop/Uninstall-ClipShare.bat",
+    "metadata": "100644 blob 9a1bd7cb49e1549f7f42140598802848c3a9d8b0     422",
+    "bytes_read": 422,
+    "lines": 15
+  },
+  {
+    "path": "desktop/browser-extension/README.txt",
+    "metadata": "100644 blob f842ddcf40f763185fdeedf028a25425adc65ca7     807",
+    "bytes_read": 807,
+    "lines": 17
+  },
+  {
+    "path": "desktop/browser-extension/background.js",
+    "metadata": "100644 blob af341c47604d623fd37b45cad9ec3802cd5f2277   12698",
+    "bytes_read": 12698,
+    "lines": 414
+  },
+  {
+    "path": "desktop/browser-extension/content.js",
+    "metadata": "100644 blob cef4d20b67533c984f8a2e960e228615fa7cd970   14054",
+    "bytes_read": 14054,
+    "lines": 422
+  },
+  {
+    "path": "desktop/browser-extension/icons/icon-128.png",
+    "metadata": "100644 blob 299bb87e64e0bfabc459e3dadf89f1a33ed4335c    5829",
+    "bytes_read": 5829
+  },
+  {
+    "path": "desktop/browser-extension/icons/icon-16.png",
+    "metadata": "100644 blob 941238f3c9091d325eb9acb950baef6420cd545c     528",
+    "bytes_read": 528
+  },
+  {
+    "path": "desktop/browser-extension/icons/icon-32.png",
+    "metadata": "100644 blob 3be8a25492a35d6a3d6b3fd5b39bb61fb9e22b22    1157",
+    "bytes_read": 1157
+  },
+  {
+    "path": "desktop/browser-extension/icons/icon-48.png",
+    "metadata": "100644 blob 2aa7a4b0443431b5f582239017a925c398ad1c23    1820",
+    "bytes_read": 1820
+  },
+  {
+    "path": "desktop/browser-extension/manifest.firefox.json",
+    "metadata": "100644 blob 94f310759aa53bb668dfa77f5fc258b26a3ce4ed    1119",
+    "bytes_read": 1119,
+    "lines": 46
+  },
+  {
+    "path": "desktop/browser-extension/manifest.json",
+    "metadata": "100644 blob 80466a11420146be23548a5eca62d8c1ec24940a     975",
+    "bytes_read": 975,
+    "lines": 38
+  },
+  {
+    "path": "desktop/browser-extension/popup.html",
+    "metadata": "100644 blob be5974c1990ad1f8af0c953eb6aa1a3a9091ef46    1294",
+    "bytes_read": 1294,
+    "lines": 38
+  },
+  {
+    "path": "desktop/browser-extension/popup.js",
+    "metadata": "100644 blob f22f1f6a62f2c6850b76fe654f73eeb411a78ce5    1238",
+    "bytes_read": 1238,
+    "lines": 37
+  },
+  {
+    "path": "desktop/build.bat",
+    "metadata": "100644 blob 6ea8b937847c829d2a9120f1dadffbf3aaba356b    1173",
+    "bytes_read": 1173,
+    "lines": 35
+  },
+  {
+    "path": "desktop/clipboard_monitor.ps1",
+    "metadata": "100644 blob 0f7c23f5177fda2596306e5f1723c991c7d88504     878",
+    "bytes_read": 878,
+    "lines": 26
+  },
+  {
+    "path": "desktop/device-registry.js",
+    "metadata": "100644 blob 5614e573a8efb5fe376ebaa8d15fa8261d7f5c7f     287",
+    "bytes_read": 287,
+    "lines": 10
+  },
+  {
+    "path": "desktop/finalize-pkg-exe.js",
+    "metadata": "100644 blob 623dcc34092b075e265d04493679164c89012ae5    2545",
+    "bytes_read": 2545,
+    "lines": 65
+  },
+  {
+    "path": "desktop/group-connection-state.js",
+    "metadata": "100644 blob 6185ca7db0ca0550c1f41387a2056eaca0775d8e     839",
+    "bytes_read": 839,
+    "lines": 24
+  },
+  {
+    "path": "desktop/history-store.js",
+    "metadata": "100644 blob e09222109f638c23849afc871543e5c35b70de6c    2331",
+    "bytes_read": 2331,
+    "lines": 73
+  },
+  {
+    "path": "desktop/icon.ico",
+    "metadata": "100644 blob adb6fb670ea220cfe97e30a181a6a95a9550efa2   26259",
+    "bytes_read": 26259
+  },
+  {
+    "path": "desktop/installer/ClipShare-Silent.vbs",
+    "metadata": "100644 blob 5ce74d6dc56e725f08133114df40f8c5796a4d74     440",
+    "bytes_read": 440,
+    "lines": 8
+  },
+  {
+    "path": "desktop/installer/clipshare.nsi",
+    "metadata": "100644 blob b2f5316208771563ab9ffa3915353f747a93ff97    5790",
+    "bytes_read": 5790,
+    "lines": 121
+  },
+  {
+    "path": "desktop/local-auth.js",
+    "metadata": "100644 blob 139fbff36bb43868a101c65c31c3dd5c906d4ec2    1242",
+    "bytes_read": 1242,
+    "lines": 27
+  },
+  {
+    "path": "desktop/media_control.ps1",
+    "metadata": "100644 blob acdbfc2f20bd69d6b57e21763855dbfb061ba5f1   17203",
+    "bytes_read": 17203,
+    "lines": 447
+  },
+  {
+    "path": "desktop/native-notification.ps1",
+    "metadata": "100644 blob 1de752f206f8fbc4964ca64264db9f252941d142    1637",
+    "bytes_read": 1637,
+    "lines": 29
+  },
+  {
+    "path": "desktop/notch.ps1",
+    "metadata": "100644 blob b4e340f196a824fe50b11695fb1834a44b9c5695  148840",
+    "bytes_read": 148840,
+    "lines": 2961
+  },
+  {
+    "path": "desktop/notification-event-order.js",
+    "metadata": "100644 blob 21aedeb191d3fb7d5d2d12af9d6710011e0b2a3c     684",
+    "bytes_read": 684,
+    "lines": 15
+  },
+  {
+    "path": "desktop/notification-store.js",
+    "metadata": "100644 blob 65d548beca455d37ae82b35e770368fc6ca7aa12    3049",
+    "bytes_read": 3049,
+    "lines": 84
+  },
+  {
+    "path": "desktop/package-lock.json",
+    "metadata": "100644 blob f7834fec29c2ec81616af6376d4f3d7ede87267c  106744",
+    "bytes_read": 106744,
+    "lines": 3018
+  },
+  {
+    "path": "desktop/package.json",
+    "metadata": "100644 blob 0d9638aa25176695b2440d58055665f22a78c7c5    1166",
+    "bytes_read": 1166,
+    "lines": 40
+  },
+  {
+    "path": "desktop/pairing.js",
+    "metadata": "100644 blob c7b58dfb51162812d932ab952b972a0873a812b8   13899",
+    "bytes_read": 13899,
+    "lines": 283
+  },
+  {
+    "path": "desktop/photo-dismissals.js",
+    "metadata": "100644 blob bc868cac3af4dd654a3626bf3276a804c4666672    1308",
+    "bytes_read": 1308,
+    "lines": 40
+  },
+  {
+    "path": "desktop/public/icon.png",
+    "metadata": "100644 blob 938c777f2bce00ce66b19069310b674ba984597d   13481",
+    "bytes_read": 13481
+  },
+  {
+    "path": "desktop/public/index.html",
+    "metadata": "100644 blob af4e2b759ef61568495cb5f0c0980564c93868c0   96158",
+    "bytes_read": 96158,
+    "lines": 1649
+  },
+  {
+    "path": "desktop/public/index.html.bak",
+    "metadata": "100644 blob 98ded1bd001cf45bf26c486f63e9951878e98caa   18294",
+    "bytes_read": 18294,
+    "lines": 156
+  },
+  {
+    "path": "desktop/public/nearbind-16.png",
+    "metadata": "100644 blob ea0a468b58345ba51965469211225238846a99f0     564",
+    "bytes_read": 564
+  },
+  {
+    "path": "desktop/public/nearbind-32.png",
+    "metadata": "100644 blob a260214845e31dfb1eb780b10c68afd46e52ede9    1156",
+    "bytes_read": 1156
+  },
+  {
+    "path": "desktop/public/nearbind-64.png",
+    "metadata": "100644 blob ffee2a26568b0b9f3a94fef3d041a70054ff2b9a    2636",
+    "bytes_read": 2636
+  },
+  {
+    "path": "desktop/public/nearbind-tray-16.png",
+    "metadata": "100644 blob 096985d352c5a8e10d017af6cc5abaa60031ef86     174",
+    "bytes_read": 174
+  },
+  {
+    "path": "desktop/public/nearbind-tray-32.png",
+    "metadata": "100644 blob 9b56d417a3e14a6f3f198527ae9a4219b62b19f0     259",
+    "bytes_read": 259
+  },
+  {
+    "path": "desktop/public/nearbind-tray-64.png",
+    "metadata": "100644 blob 7710a4109d754173ff8a8ef757999a5adfbb575c     391",
+    "bytes_read": 391
+  },
+  {
+    "path": "desktop/received-file.js",
+    "metadata": "100644 blob bf3531f532e66533274c923c0ff9285a6f8d468a    1925",
+    "bytes_read": 1925,
+    "lines": 48
+  },
+  {
+    "path": "desktop/register-notification-app.ps1",
+    "metadata": "100644 blob 550501698084acadbf9ed5fff881c65ee6593a33    2180",
+    "bytes_read": 2180,
+    "lines": 29
+  },
+  {
+    "path": "desktop/remote-sessions.js",
+    "metadata": "100644 blob c7b31e795efbfb260667ac271a33a9697d99cc4e    2741",
+    "bytes_read": 2741,
+    "lines": 73
+  },
+  {
+    "path": "desktop/screen-info.js",
+    "metadata": "100644 blob f908e6c96c18d7be9f88e4a2b51e37d0bcc1de4e     392",
+    "bytes_read": 392,
+    "lines": 9
+  },
+  {
+    "path": "desktop/server.js",
+    "metadata": "100644 blob e719519910a9034ea32ca67eef5af74f9769dad3  145125",
+    "bytes_read": 145125,
+    "lines": 3287
+  },
+  {
+    "path": "desktop/set-app-resources.js",
+    "metadata": "100644 blob 845671e099e55c5bbf9a060beabb0bf33cce6cd2     892",
+    "bytes_read": 892,
+    "lines": 26
+  },
+  {
+    "path": "desktop/set-gui-subsystem.js",
+    "metadata": "100644 blob 8c827dfacc26d32cee063b3eb3e2463e3b30240e    1126",
+    "bytes_read": 1126,
+    "lines": 24
+  },
+  {
+    "path": "desktop/sync-browser-extension.js",
+    "metadata": "100644 blob 722900a48ddb3b53d656d341485bb2d6124b5d87    1217",
+    "bytes_read": 1217,
+    "lines": 24
+  },
+  {
+    "path": "desktop/test-device-pagination.js",
+    "metadata": "100644 blob bb13b4d227cba3e831970291452773b47a59908e    2085",
+    "bytes_read": 2085,
+    "lines": 44
+  },
+  {
+    "path": "desktop/test-device-registry.js",
+    "metadata": "100644 blob 77e01065c4561455a3f10809a6503f3d148c4ff9     687",
+    "bytes_read": 687,
+    "lines": 13
+  },
+  {
+    "path": "desktop/test-group-connection-state.js",
+    "metadata": "100644 blob f4382e5fae11b43dc9fe3956036f204165ac7fed    1106",
+    "bytes_read": 1106,
+    "lines": 27
+  },
+  {
+    "path": "desktop/test-history-store.js",
+    "metadata": "100644 blob 931b116d59d5b82bae63618f1a87f60c83710377    1134",
+    "bytes_read": 1134,
+    "lines": 26
+  },
+  {
+    "path": "desktop/test-local-auth.js",
+    "metadata": "100644 blob aea0291f63bdf292e9c41aaee7a76f235da728c2     988",
+    "bytes_read": 988,
+    "lines": 16
+  },
+  {
+    "path": "desktop/test-notch-layout.ps1",
+    "metadata": "100644 blob 112cb2400ac08dc55898d57fb2a99854304c5232    3669",
+    "bytes_read": 3669,
+    "lines": 59
+  },
+  {
+    "path": "desktop/test-notification-event-order.js",
+    "metadata": "100644 blob abd4efa4e9bc3b8411f284bc182eadccc6ccb80b     685",
+    "bytes_read": 685,
+    "lines": 11
+  },
+  {
+    "path": "desktop/test-notification-store.js",
+    "metadata": "100644 blob cb994b4e5996e4b3ea8e92193cfeb653083dbc45    3094",
+    "bytes_read": 3094,
+    "lines": 47
+  },
+  {
+    "path": "desktop/test-pairing.js",
+    "metadata": "100644 blob 66158a750aa8d0eb9b16b72a26f8fa7549d1be56    5533",
+    "bytes_read": 5533,
+    "lines": 104
+  },
+  {
+    "path": "desktop/test-photo-dismissals.js",
+    "metadata": "100644 blob 588eff04b334ada2b6788d612e2c1010fd78ec85     915",
+    "bytes_read": 915,
+    "lines": 22
+  },
+  {
+    "path": "desktop/test-received-file.js",
+    "metadata": "100644 blob 67fef1d43ecb6e43b75894ce5e045af1c395a350    1565",
+    "bytes_read": 1565,
+    "lines": 30
+  },
+  {
+    "path": "desktop/test-remote-sessions.js",
+    "metadata": "100644 blob ad51d6da7e1616854b63af4faf21e10611a2ef44    1003",
+    "bytes_read": 1003,
+    "lines": 22
+  },
+  {
+    "path": "desktop/test-screen-info.js",
+    "metadata": "100644 blob 66ebd8ff84af932fe21a5df3258415a096f18c7c     523",
+    "bytes_read": 523,
+    "lines": 11
+  },
+  {
+    "path": "desktop/toast.ps1",
+    "metadata": "100644 blob c95540e49e0ae7b4a0152f5c00ead294168847e1   10997",
+    "bytes_read": 10997,
+    "lines": 267
+  },
+  {
+    "path": "desktop/ui.js",
+    "metadata": "100644 blob 5ff9defd7c4f8f76cded4710aee21c4ac8ae5577   31737",
+    "bytes_read": 31737,
+    "lines": 1
+  },
+  {
+    "path": "desktop/uninstall.ps1",
+    "metadata": "100644 blob c3c4a385542674397ebdd1c47039a9699e72d5ba   19565",
+    "bytes_read": 19565,
+    "lines": 485
+  },
+  {
+    "path": "docs/critical-regression-report.md",
+    "metadata": "100644 blob 86be96e3657e3ce6effe239ed2c00a5d5faea45b    7057",
+    "bytes_read": 7057,
+    "lines": 56
+  },
+  {
+    "path": "docs/macos-vs-windows-audit.md",
+    "metadata": "100644 blob 572097b4847d5f27a305160b5070b3b70ab55802    6491",
+    "bytes_read": 6491,
+    "lines": 25
+  },
+  {
+    "path": "docs/macos-windows-parity.md",
+    "metadata": "100644 blob 394e07abf9fd99e8c40198d2f460c6be1c28f473    2610",
+    "bytes_read": 2610,
+    "lines": 19
+  },
+  {
+    "path": "docs/pairing-protocol.md",
+    "metadata": "100644 blob 3e23433aed18fe716437daa026239d25103b94d1    3720",
+    "bytes_read": 3720,
+    "lines": 25
+  },
+  {
+    "path": "ios/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+    "metadata": "100644 blob 1e27a836dff06311074b0e74275a473a16e211cf   68688",
+    "bytes_read": 68688
+  },
+  {
+    "path": "ios/Assets.xcassets/AppIcon.appiconset/Contents.json",
+    "metadata": "100644 blob d01153774e6598b4cfdc1dabbd2afbea38f86b11     207",
+    "bytes_read": 207,
+    "lines": 14
+  },
+  {
+    "path": "ios/ClipShare.xcodeproj/project.pbxproj",
+    "metadata": "100644 blob 62765089fa8806bd80359b4de51dd56b447283ed   19980",
+    "bytes_read": 19980,
+    "lines": 426
+  },
+  {
+    "path": "ios/ClipShare.xcodeproj/xcshareddata/xcschemes/ClipShare.xcscheme",
+    "metadata": "100644 blob 0308b04cdf6202a45677a03221a8bcd46c0de23f    3404",
+    "bytes_read": 3404,
+    "lines": 91
+  },
+  {
+    "path": "ios/ClipShareApp.swift",
+    "metadata": "100644 blob 17dc433ea2770e6a145f9f77fdb1f9b60b23d882     637",
+    "bytes_read": 637,
+    "lines": 24
+  },
+  {
+    "path": "ios/ClipShareLiveActivityAttributes.swift",
+    "metadata": "100644 blob 680e56eecf0de48f30279af7ce064ce10af92f49     489",
+    "bytes_read": 489,
+    "lines": 20
+  },
+  {
+    "path": "ios/ClipShareViewModel.swift",
+    "metadata": "100644 blob 567f5dd1d562b4bc6e230618a29fb6aada1d8fde   41255",
+    "bytes_read": 41255,
+    "lines": 1012
+  },
+  {
+    "path": "ios/ClipboardSyncEngine.swift",
+    "metadata": "100644 blob 5a80b25018822c23c718a9ad6d9547a0ef6f4695   67601",
+    "bytes_read": 67601,
+    "lines": 1416
+  },
+  {
+    "path": "ios/DocumentStorageService.swift",
+    "metadata": "100644 blob df32049d93590a1eae1342179dedcbe17582153d    4956",
+    "bytes_read": 4956,
+    "lines": 144
+  },
+  {
+    "path": "ios/FilePreviewAndExport.swift",
+    "metadata": "100644 blob 725ff18855601b1fec58f7fa5e5bf400be41636a    5269",
+    "bytes_read": 5269,
+    "lines": 149
+  },
+  {
+    "path": "ios/FileValidationService.swift",
+    "metadata": "100644 blob b48077f1985be2b9aee4cfae8d01fba9679205b1    9451",
+    "bytes_read": 9451,
+    "lines": 230
+  },
+  {
+    "path": "ios/IncomingFileHandler.swift",
+    "metadata": "100644 blob 62ab51ee24bb42f811e47f30335ca876c1c71ba1    6317",
+    "bytes_read": 6317,
+    "lines": 148
+  },
+  {
+    "path": "ios/Info.plist",
+    "metadata": "100644 blob b68fabfdc80d37013e280a557f0376660b277512    1976",
+    "bytes_read": 1976,
+    "lines": 64
+  },
+  {
+    "path": "ios/IosDynamicIslandManager.swift",
+    "metadata": "100644 blob 9433f391b421af61915ffd2d3f5ea9e96af84292    7261",
+    "bytes_read": 7261,
+    "lines": 213
+  },
+  {
+    "path": "ios/IosGroupServices.swift",
+    "metadata": "100644 blob 9c058497d32e442f8c263252f4263cc2114eaa43   13059",
+    "bytes_read": 13059,
+    "lines": 345
+  },
+  {
+    "path": "ios/LiveActivityWidget/ClipShareDynamicIslandWidget.swift",
+    "metadata": "100644 blob 781e91220bffaa65d466eecbe40fcdf903e0358c    7810",
+    "bytes_read": 7810,
+    "lines": 179
+  },
+  {
+    "path": "ios/LiveActivityWidget/ClipShareLiveActivityBundle.swift",
+    "metadata": "100644 blob 2d78c848d6619f7fed5f3a390a9bc9f6ff72be59     165",
+    "bytes_read": 165,
+    "lines": 9
+  },
+  {
+    "path": "ios/LiveActivityWidget/Info.plist",
+    "metadata": "100644 blob 38282586ca2efdd71e9d3243e1b500fe7a8987d2     887",
+    "bytes_read": 887,
+    "lines": 29
+  },
+  {
+    "path": "ios/MainView.swift",
+    "metadata": "100644 blob c04725c35e127283649beafa4a9900806ff42bb2   52855",
+    "bytes_read": 52855,
+    "lines": 1222
+  },
+  {
+    "path": "ios/Models.swift",
+    "metadata": "100644 blob 83666a67f0a336ad0a4382478e98c7e14c2b6e2d   10363",
+    "bytes_read": 10363,
+    "lines": 278
+  },
+  {
+    "path": "ios/NetworkDiscoveryManager.swift",
+    "metadata": "100644 blob deba331c0d7f554b3cbcd331f42c1b66f43414f2   15145",
+    "bytes_read": 15145,
+    "lines": 387
+  },
+  {
+    "path": "ios/PhoneScreenShareService.swift",
+    "metadata": "100644 blob 5d47998b0ede3eaecbe1fa2e9baf121988994515    8089",
+    "bytes_read": 8089,
+    "lines": 199
+  },
+  {
+    "path": "ios/PhotoLibraryService.swift",
+    "metadata": "100644 blob 414c69779526d259c4d899f1e7657d67379a6cf8    3532",
+    "bytes_read": 3532,
+    "lines": 90
+  },
+  {
+    "path": "ios/PhotosPickerView.swift",
+    "metadata": "100644 blob 663612d120de97c86ee8428b9f6433fce8dca2b7    1205",
+    "bytes_read": 1205,
+    "lines": 35
+  },
+  {
+    "path": "ios/PreferencesAndTrustStore.swift",
+    "metadata": "100644 blob d00fbd3dad093c6e70598d3d10f682fe641565cc    2902",
+    "bytes_read": 2902,
+    "lines": 81
+  },
+  {
+    "path": "ios/RemoteInputClient.swift",
+    "metadata": "100644 blob ebeb16dc101b6d15989b76e3f34b3119f174ed0d    4264",
+    "bytes_read": 4264,
+    "lines": 114
+  },
+  {
+    "path": "ios/ScreenMirrorView.swift",
+    "metadata": "100644 blob 1bc63e594953b41d85039be0b95a832957690353   16984",
+    "bytes_read": 16984,
+    "lines": 386
+  },
+  {
+    "path": "ios/TouchpadView.swift",
+    "metadata": "100644 blob e385bfe8c6000c065f16dded13103d568138b0ca   12741",
+    "bytes_read": 12741,
+    "lines": 332
+  },
+  {
+    "path": "ios/UploadStagingService.swift",
+    "metadata": "100644 blob 11cabc0cad7cb0f6e53ae071c9058aace987550f    9191",
+    "bytes_read": 9191,
+    "lines": 224
+  },
+  {
+    "path": "ios/dist/ClipShare-iOS-1.0.0.ipa",
+    "metadata": "100644 blob 30c8587bbc18bce1c36e949817605f39a01913fe  901542",
+    "bytes_read": 901542
+  },
+  {
+    "path": "ios/dist/ClipShare.ipa",
+    "metadata": "100644 blob 58ec719a4e947884fdec9c8930906ce621ef6887  422344",
+    "bytes_read": 422344
+  },
+  {
+    "path": "macosApp/ActivityLogger.swift",
+    "metadata": "100644 blob a1d31d8fa7f1b49277d481c2aa7de29b778739b1     886",
+    "bytes_read": 886,
+    "lines": 34
+  },
+  {
+    "path": "macosApp/Assets.xcassets/AppIcon.appiconset/AppIcon-128x1.png",
+    "metadata": "100644 blob 299bb87e64e0bfabc459e3dadf89f1a33ed4335c    5829",
+    "bytes_read": 5829
+  },
+  {
+    "path": "macosApp/Assets.xcassets/AppIcon.appiconset/AppIcon-128x2.png",
+    "metadata": "100644 blob 938c777f2bce00ce66b19069310b674ba984597d   13481",
+    "bytes_read": 13481
+  },
+  {
+    "path": "macosApp/Assets.xcassets/AppIcon.appiconset/AppIcon-16x1.png",
+    "metadata": "100644 blob 941238f3c9091d325eb9acb950baef6420cd545c     528",
+    "bytes_read": 528
+  },
+  {
+    "path": "macosApp/Assets.xcassets/AppIcon.appiconset/AppIcon-16x2.png",
+    "metadata": "100644 blob 3be8a25492a35d6a3d6b3fd5b39bb61fb9e22b22    1157",
+    "bytes_read": 1157
+  },
+  {
+    "path": "macosApp/Assets.xcassets/AppIcon.appiconset/AppIcon-256x1.png",
+    "metadata": "100644 blob 938c777f2bce00ce66b19069310b674ba984597d   13481",
+    "bytes_read": 13481
+  },
+  {
+    "path": "macosApp/Assets.xcassets/AppIcon.appiconset/AppIcon-256x2.png",
+    "metadata": "100644 blob e72a8540313f7b13d9854cf104dc2994c11f8f61   32728",
+    "bytes_read": 32728
+  },
+  {
+    "path": "macosApp/Assets.xcassets/AppIcon.appiconset/AppIcon-32x1.png",
+    "metadata": "100644 blob 3be8a25492a35d6a3d6b3fd5b39bb61fb9e22b22    1157",
+    "bytes_read": 1157
+  },
+  {
+    "path": "macosApp/Assets.xcassets/AppIcon.appiconset/AppIcon-32x2.png",
+    "metadata": "100644 blob 54eded925af84f8444017ef822a3714f9ab70592    2487",
+    "bytes_read": 2487
+  },
+  {
+    "path": "macosApp/Assets.xcassets/AppIcon.appiconset/AppIcon-512x1.png",
+    "metadata": "100644 blob e72a8540313f7b13d9854cf104dc2994c11f8f61   32728",
+    "bytes_read": 32728
+  },
+  {
+    "path": "macosApp/Assets.xcassets/AppIcon.appiconset/AppIcon-512x2.png",
+    "metadata": "100644 blob 1e27a836dff06311074b0e74275a473a16e211cf   68688",
+    "bytes_read": 68688
+  },
+  {
+    "path": "macosApp/Assets.xcassets/AppIcon.appiconset/Contents.json",
+    "metadata": "100644 blob 14ff286a19253ae71a5fb6a89e12dd5db6a11186    1255",
+    "bytes_read": 1255,
+    "lines": 68
+  },
+  {
+    "path": "macosApp/Assets.xcassets/NearBindMenuIcon.imageset/Contents.json",
+    "metadata": "100644 blob d9c786afa88c654ab7bf38c37f43bc09c9b0b43f     333",
+    "bytes_read": 333,
+    "lines": 21
+  },
+  {
+    "path": "macosApp/Assets.xcassets/NearBindMenuIcon.imageset/icon-18.png",
+    "metadata": "100644 blob 87dd71e78e6665e7252ebb9841f80631066e685b     336",
+    "bytes_read": 336
+  },
+  {
+    "path": "macosApp/Assets.xcassets/NearBindMenuIcon.imageset/icon-36.png",
+    "metadata": "100644 blob 53fbc26482a3048836c04812e763b1bdf2d83dbd     650",
+    "bytes_read": 650
+  },
+  {
+    "path": "macosApp/ClipShareMac.entitlements",
+    "metadata": "100644 blob b092677d028a05a01cea98e26e43f8153e99956e     489",
+    "bytes_read": 489,
+    "lines": 16
+  },
+  {
+    "path": "macosApp/ClipShareMac.xcodeproj/project.pbxproj",
+    "metadata": "100644 blob d9f0c956adba48bb9185a464298721493e848dc5   13316",
+    "bytes_read": 13316,
+    "lines": 273
+  },
+  {
+    "path": "macosApp/ClipShareMacApp.swift",
+    "metadata": "100644 blob d5031abdc6ddbd422cb37da37ef6d6b4f1737efc    3306",
+    "bytes_read": 3306,
+    "lines": 93
+  },
+  {
+    "path": "macosApp/ClipShareMacViewModel.swift",
+    "metadata": "100644 blob a072a838b9a0a08380a776489e5c3bbd378cd902   63953",
+    "bytes_read": 63953,
+    "lines": 1592
+  },
+  {
+    "path": "macosApp/ClipShareUninstaller.swift",
+    "metadata": "100644 blob 1a81bab99b4d80eb7076f652cf0c3d0adcb281cf   29043",
+    "bytes_read": 29043,
+    "lines": 657
+  },
+  {
+    "path": "macosApp/FileValidationService.swift",
+    "metadata": "100644 blob 4f6003bf1f7fc4f1f6f74399198a62c7c0f51baa    7544",
+    "bytes_read": 7544,
+    "lines": 192
+  },
+  {
+    "path": "macosApp/Info.plist",
+    "metadata": "100644 blob 53f4f3d0e64f5dedf1e6a9fc74e36a0a1f144ed7    1347",
+    "bytes_read": 1347,
+    "lines": 36
+  },
+  {
+    "path": "macosApp/MacClipboardSyncEngine.swift",
+    "metadata": "100644 blob 2872cea351f229c69a2a5985436529596df54832  100556",
+    "bytes_read": 100556,
+    "lines": 2022
+  },
+  {
+    "path": "macosApp/MacFileStorageService.swift",
+    "metadata": "100644 blob a039dde25d5cbf1607eb154194d5c4acddb30685    9751",
+    "bytes_read": 9751,
+    "lines": 261
+  },
+  {
+    "path": "macosApp/MacGroupServices.swift",
+    "metadata": "100644 blob 8bb62270b4e76b84ceb27e1a24585e6d1b45f520   21965",
+    "bytes_read": 21965,
+    "lines": 640
+  },
+  {
+    "path": "macosApp/MacMediaAndInputService.swift",
+    "metadata": "100644 blob fdf190a11233c5c27f9c50d27c4cb6132d0bd3a6   79414",
+    "bytes_read": 79414,
+    "lines": 1869
+  },
+  {
+    "path": "macosApp/MacNetworkDiscoveryManager.swift",
+    "metadata": "100644 blob 4649751e4b3588272017e58cb0c7a4f1a87f48b0   17426",
+    "bytes_read": 17426,
+    "lines": 441
+  },
+  {
+    "path": "macosApp/MacNotchWindowController.swift",
+    "metadata": "100644 blob faaeb3fb170b99f6e4f636374407acbf7ad2b786   38717",
+    "bytes_read": 38717,
+    "lines": 1027
+  },
+  {
+    "path": "macosApp/MacNotificationsAndWatchers.swift",
+    "metadata": "100644 blob 9f0b752065ad3178825dd8f12916516821c02de7   15854",
+    "bytes_read": 15854,
+    "lines": 345
+  },
+  {
+    "path": "macosApp/MainDashboardView.swift",
+    "metadata": "100644 blob 8025fa8e07e053b4311ca2570e9ebcd275aa6250   69224",
+    "bytes_read": 69224,
+    "lines": 1659
+  },
+  {
+    "path": "macosApp/Models.swift",
+    "metadata": "100644 blob 71a1791968ff4f9961474ca3c0433ab8b5046b5e   12396",
+    "bytes_read": 12396,
+    "lines": 386
+  },
+  {
+    "path": "macosApp/NearbindMenuTemplate-18.png",
+    "metadata": "100644 blob 23db19e2d6b61eec1b405ad1c57bd83e69a01f69     184",
+    "bytes_read": 184
+  },
+  {
+    "path": "macosApp/NearbindMenuTemplate-36.png",
+    "metadata": "100644 blob 1d0e88cff5a48c870a1db53d3564f26b98fdfd42     261",
+    "bytes_read": 261
+  },
+  {
+    "path": "macosApp/NotchGeometryHelper.swift",
+    "metadata": "100644 blob bbdd605692da2fd5cd0480e5cb75601534207cc8   27541",
+    "bytes_read": 27541,
+    "lines": 636
+  },
+  {
+    "path": "macosApp/NotchOverlayView.swift",
+    "metadata": "100644 blob cb98e86f4f921d872493d297cf8f23c3fcd5d000   96627",
+    "bytes_read": 96627,
+    "lines": 2157
+  },
+  {
+    "path": "macosApp/PreferencesAndStorage.swift",
+    "metadata": "100644 blob a836bc38ddeb245674a4e6e23f924fbc71069cd1    8215",
+    "bytes_read": 8215,
+    "lines": 220
+  },
+  {
+    "path": "macosApp/SettingsView.swift",
+    "metadata": "100644 blob c15131226714daa8c51993e71c8db4ed3d341ad2    8027",
+    "bytes_read": 8027,
+    "lines": 200
+  },
+  {
+    "path": "macosApp/TransferDeduplicationService.swift",
+    "metadata": "100644 blob 022cf4198d5909951c591876489f43151bd63cfc    2805",
+    "bytes_read": 2805,
+    "lines": 86
+  },
+  {
+    "path": "macosApp/UninstallAppMain.swift",
+    "metadata": "100644 blob 1f2a0c1df87db4689d9f472f36c5fd1fdddc569d   15371",
+    "bytes_read": 15371,
+    "lines": 388
+  },
+  {
+    "path": "macosApp/package_macos.sh",
+    "metadata": "100644 blob 033da81aba19d259c771e34f919936aecc0e9a4b    3716",
+    "bytes_read": 3716,
+    "lines": 121
+  },
+  {
+    "path": "protocol/SPECIFICATION.md",
+    "metadata": "100644 blob ea27b9917fb62da73c4c3d69dfef4a3454881a10    3661",
+    "bytes_read": 3661,
+    "lines": 28
+  },
+  {
+    "path": "scripts/apply_nearbind_brand.py",
+    "metadata": "100644 blob cfb059e373a80c8377f63cedebff8be974a3f071    2048",
+    "bytes_read": 2048,
+    "lines": 41
+  },
+  {
+    "path": "scripts/generate_icons.py",
+    "metadata": "100644 blob 268a22fd1ced5ac7f63cd86634abff27318d39fb   13025",
+    "bytes_read": 13025,
+    "lines": 148
+  },
+  {
+    "path": "shared/PairingManager.swift",
+    "metadata": "100644 blob 2d2fc2c3c7b1a2f0d3209d72d764e7dc4b256e85   21468",
+    "bytes_read": 21468,
+    "lines": 397
+  },
+  {
+    "path": "website/README.md",
+    "metadata": "100644 blob 2a9b9b3937cfb50f000de52d43c28c4634f6958f    1236",
+    "bytes_read": 1236,
+    "lines": 31
+  },
+  {
+    "path": "website/dist/assets/animations/cross-device-flow-nearbind.png",
+    "metadata": "100644 blob 810e11b0e1a0005134b69a7bef41f5f9ae12364f  773572",
+    "bytes_read": 773572
+  },
+  {
+    "path": "website/dist/assets/animations/cross-device-flow.gif",
+    "metadata": "100644 blob 5f7066beb3e6a1b8c0ef1536b6476326299cecf4   67498",
+    "bytes_read": 67498
+  },
+  {
+    "path": "website/dist/assets/animations/cross-device-flow.png",
+    "metadata": "100644 blob 810e11b0e1a0005134b69a7bef41f5f9ae12364f  773572",
+    "bytes_read": 773572
+  },
+  {
+    "path": "website/dist/assets/animations/notch-sync-demo.gif",
+    "metadata": "100644 blob 7db489d75a6ff4a14995e7dda368aa5af49b3f8a   91769",
+    "bytes_read": 91769
+  },
+  {
+    "path": "website/dist/assets/index-BuD81GBD.css",
+    "metadata": "100644 blob 440bb9464b656958a091a6e86976bc6971ad2885   46926",
+    "bytes_read": 46926,
+    "lines": 1
+  },
+  {
+    "path": "website/dist/assets/index-clp9Lc46.js",
+    "metadata": "100644 blob c61eb93f57f323278d4b78c91a922111302d4a14  340273",
+    "bytes_read": 340273,
+    "lines": 233
+  },
+  {
+    "path": "website/dist/assets/logo/nearbind-icon.png",
+    "metadata": "100644 blob e72a8540313f7b13d9854cf104dc2994c11f8f61   32728",
+    "bytes_read": 32728
+  },
+  {
+    "path": "website/dist/assets/screenshots/android/android-app.png",
+    "metadata": "100644 blob 55c36d5fb60e395cd8f9330551e0e5c108b5d3ca 1097663",
+    "bytes_read": 1097663
+  },
+  {
+    "path": "website/dist/assets/screenshots/ios/ios-app.png",
+    "metadata": "100644 blob 228207ca813438eed4ce08a65ff4f9a3f99a9113  261236",
+    "bytes_read": 261236
+  },
+  {
+    "path": "website/dist/assets/screenshots/macos/macos-dashboard.jpg",
+    "metadata": "100644 blob 0c23f5d89f645c27de9996d20b6778dd14b33360 1342768",
+    "bytes_read": 1342768
+  },
+  {
+    "path": "website/dist/assets/screenshots/macos/macos-notch.png",
+    "metadata": "100644 blob 7a73b7766f1c7fcfe6450b1bc2c7c55124307ed6  125969",
+    "bytes_read": 125969
+  },
+  {
+    "path": "website/dist/assets/screenshots/windows/windows-dashboard.png",
+    "metadata": "100644 blob c019c3ed71fb3d4fbb9e2ffb3c5736d44d507ebc 1275696",
+    "bytes_read": 1275696
+  },
+  {
+    "path": "website/dist/downloads/NearBind-Setup-1.0.0.exe",
+    "metadata": "100644 blob edc4222805fefe30332fbce39fbe6f043a02814b 15775077",
+    "bytes_read": 15775077
+  },
+  {
+    "path": "website/dist/downloads/android/ClipShare.apk",
+    "metadata": "100644 blob da0c4932674fcdad3d65026aa9aaec409b1c0897 14430840",
+    "bytes_read": 14430840
+  },
+  {
+    "path": "website/dist/downloads/ios/ClipShare-iOS-1.0.0.ipa",
+    "metadata": "100644 blob 30c8587bbc18bce1c36e949817605f39a01913fe  901542",
+    "bytes_read": 901542
+  },
+  {
+    "path": "website/dist/downloads/macos/ClipShare-macOS-1.0.0.dmg",
+    "metadata": "100644 blob 37fd682413c305ed6fec6c680c4b4db236c7c3c0 2465502",
+    "bytes_read": 2465502
+  },
+  {
+    "path": "website/dist/downloads/macos/ClipShare-macOS-1.0.0.pkg",
+    "metadata": "100644 blob 4f04034446bcb2edda0f44ef5ae98a083d53ef40 1839694",
+    "bytes_read": 1839694
+  },
+  {
+    "path": "website/dist/downloads/macos/ClipShare-macOS-1.0.0.zip",
+    "metadata": "100644 blob 84b28926cbefbc778de3513f5d205bbfea8a5a68 1955878",
+    "bytes_read": 1955878
+  },
+  {
+    "path": "website/dist/downloads/windows/ClipShare-Setup-1.0.0.exe",
+    "metadata": "100644 blob e3a57a11f9970e19137bdf4bbb4325bd049afdc2 15747740",
+    "bytes_read": 15747740
+  },
+  {
+    "path": "website/dist/index.html",
+    "metadata": "100644 blob 571bd5ea1dc1d8c83a9395d9faf907fcedcdfc29    2289",
+    "bytes_read": 2289,
+    "lines": 45
+  },
+  {
+    "path": "website/dist/robots.txt",
+    "metadata": "100644 blob 10f29851c706870f01aa9eca907fbd94c54d5315     131",
+    "bytes_read": 131,
+    "lines": 5
+  },
+  {
+    "path": "website/dist/sitemap.xml",
+    "metadata": "100644 blob a75c609c15dd8a4741cd491c6bc7daa2847253a7     230",
+    "bytes_read": 230,
+    "lines": 8
+  },
+  {
+    "path": "website/index.html",
+    "metadata": "100644 blob d3aa361462abac325a1459fdb7164df3ed1ed543    2148",
+    "bytes_read": 2148,
+    "lines": 43
+  },
+  {
+    "path": "website/package-lock.json",
+    "metadata": "100644 blob 10d2ed30b00dfed5808767de23aa2ecb49e77581   94885",
+    "bytes_read": 94885,
+    "lines": 2827
+  },
+  {
+    "path": "website/package.json",
+    "metadata": "100644 blob f93853accc552b20e7cb3e2f03e7ffed81285091     869",
+    "bytes_read": 869,
+    "lines": 30
+  },
+  {
+    "path": "website/postcss.config.js",
+    "metadata": "100644 blob 2aa7205d4b402a1bdfbe07110c61df920b370066      81",
+    "bytes_read": 81,
+    "lines": 6
+  },
+  {
+    "path": "website/public/assets/animations/cross-device-flow-nearbind.png",
+    "metadata": "100644 blob 810e11b0e1a0005134b69a7bef41f5f9ae12364f  773572",
+    "bytes_read": 773572
+  },
+  {
+    "path": "website/public/assets/animations/cross-device-flow.gif",
+    "metadata": "100644 blob 5f7066beb3e6a1b8c0ef1536b6476326299cecf4   67498",
+    "bytes_read": 67498
+  },
+  {
+    "path": "website/public/assets/animations/cross-device-flow.png",
+    "metadata": "100644 blob 810e11b0e1a0005134b69a7bef41f5f9ae12364f  773572",
+    "bytes_read": 773572
+  },
+  {
+    "path": "website/public/assets/animations/notch-sync-demo.gif",
+    "metadata": "100644 blob 7db489d75a6ff4a14995e7dda368aa5af49b3f8a   91769",
+    "bytes_read": 91769
+  },
+  {
+    "path": "website/public/assets/logo/nearbind-icon.png",
+    "metadata": "100644 blob e72a8540313f7b13d9854cf104dc2994c11f8f61   32728",
+    "bytes_read": 32728
+  },
+  {
+    "path": "website/public/assets/screenshots/android/android-app.png",
+    "metadata": "100644 blob 55c36d5fb60e395cd8f9330551e0e5c108b5d3ca 1097663",
+    "bytes_read": 1097663
+  },
+  {
+    "path": "website/public/assets/screenshots/ios/ios-app.png",
+    "metadata": "100644 blob 228207ca813438eed4ce08a65ff4f9a3f99a9113  261236",
+    "bytes_read": 261236
+  },
+  {
+    "path": "website/public/assets/screenshots/macos/macos-dashboard.jpg",
+    "metadata": "100644 blob 0c23f5d89f645c27de9996d20b6778dd14b33360 1342768",
+    "bytes_read": 1342768
+  },
+  {
+    "path": "website/public/assets/screenshots/macos/macos-notch.png",
+    "metadata": "100644 blob 7a73b7766f1c7fcfe6450b1bc2c7c55124307ed6  125969",
+    "bytes_read": 125969
+  },
+  {
+    "path": "website/public/assets/screenshots/windows/windows-dashboard.png",
+    "metadata": "100644 blob c019c3ed71fb3d4fbb9e2ffb3c5736d44d507ebc 1275696",
+    "bytes_read": 1275696
+  },
+  {
+    "path": "website/public/downloads/NearBind-Setup-1.0.0.exe",
+    "metadata": "100644 blob edc4222805fefe30332fbce39fbe6f043a02814b 15775077",
+    "bytes_read": 15775077
+  },
+  {
+    "path": "website/public/downloads/android/ClipShare.apk",
+    "metadata": "100644 blob da0c4932674fcdad3d65026aa9aaec409b1c0897 14430840",
+    "bytes_read": 14430840
+  },
+  {
+    "path": "website/public/downloads/ios/ClipShare-iOS-1.0.0.ipa",
+    "metadata": "100644 blob 30c8587bbc18bce1c36e949817605f39a01913fe  901542",
+    "bytes_read": 901542
+  },
+  {
+    "path": "website/public/downloads/macos/ClipShare-macOS-1.0.0.dmg",
+    "metadata": "100644 blob 37fd682413c305ed6fec6c680c4b4db236c7c3c0 2465502",
+    "bytes_read": 2465502
+  },
+  {
+    "path": "website/public/downloads/macos/ClipShare-macOS-1.0.0.pkg",
+    "metadata": "100644 blob 4f04034446bcb2edda0f44ef5ae98a083d53ef40 1839694",
+    "bytes_read": 1839694
+  },
+  {
+    "path": "website/public/downloads/macos/ClipShare-macOS-1.0.0.zip",
+    "metadata": "100644 blob 84b28926cbefbc778de3513f5d205bbfea8a5a68 1955878",
+    "bytes_read": 1955878
+  },
+  {
+    "path": "website/public/downloads/windows/ClipShare-Setup-1.0.0.exe",
+    "metadata": "100644 blob e3a57a11f9970e19137bdf4bbb4325bd049afdc2 15747740",
+    "bytes_read": 15747740
+  },
+  {
+    "path": "website/public/downloads/windows/NearBind-Setup-1.0.0.exe",
+    "metadata": "100644 blob edc4222805fefe30332fbce39fbe6f043a02814b 15775077",
+    "bytes_read": 15775077
+  },
+  {
+    "path": "website/public/robots.txt",
+    "metadata": "100644 blob 10f29851c706870f01aa9eca907fbd94c54d5315     131",
+    "bytes_read": 131,
+    "lines": 5
+  },
+  {
+    "path": "website/public/sitemap.xml",
+    "metadata": "100644 blob a75c609c15dd8a4741cd491c6bc7daa2847253a7     230",
+    "bytes_read": 230,
+    "lines": 8
+  },
+  {
+    "path": "website/src/App.tsx",
+    "metadata": "100644 blob aff5ab947f9dc3181d561f44abb63f63b67a920d    2211",
+    "bytes_read": 2211,
+    "lines": 58
+  },
+  {
+    "path": "website/src/components/DeviceFrames.tsx",
+    "metadata": "100644 blob 244722896b305a3242699bb01a1f41cd85e24244    4565",
+    "bytes_read": 4565,
+    "lines": 121
+  },
+  {
+    "path": "website/src/components/DownloadCenter.tsx",
+    "metadata": "100644 blob 61dc1434abb18a28b8d3f6221e216ca3a3507b80   12525",
+    "bytes_read": 12525,
+    "lines": 244
+  },
+  {
+    "path": "website/src/components/DownloadToast.tsx",
+    "metadata": "100644 blob d07efbc28ae984f45de3f4f844dfcc8a3cdf6a8a    1952",
+    "bytes_read": 1952,
+    "lines": 54
+  },
+  {
+    "path": "website/src/components/FAQ.tsx",
+    "metadata": "100644 blob fee6f2684e4cd12111b34069bd1e980d2e1bd495    2888",
+    "bytes_read": 2888,
+    "lines": 70
+  },
+  {
+    "path": "website/src/components/FeatureGrid.tsx",
+    "metadata": "100644 blob 4c87f9b04b500a06cb6de5e2a4e079c9355d9e68    3334",
+    "bytes_read": 3334,
+    "lines": 79
+  },
+  {
+    "path": "website/src/components/FinalCTA.tsx",
+    "metadata": "100644 blob 1e8fbdd9e5714afde32d5ae759033f58bb74079c    2463",
+    "bytes_read": 2463,
+    "lines": 51
+  },
+  {
+    "path": "website/src/components/Footer.tsx",
+    "metadata": "100644 blob badb6c9593e53af6bcfeaae0ca4e0726122c7335    4205",
+    "bytes_read": 4205,
+    "lines": 112
+  },
+  {
+    "path": "website/src/components/Hero.tsx",
+    "metadata": "100644 blob 275af45d3e76af76faf1c96738e7325c32cec76c   12813",
+    "bytes_read": 12813,
+    "lines": 255
+  },
+  {
+    "path": "website/src/components/HowItWorks.tsx",
+    "metadata": "100644 blob 5d4070596ef3f9733996f1b13592d0a8a38af92e    6110",
+    "bytes_read": 6110,
+    "lines": 139
+  },
+  {
+    "path": "website/src/components/InteractiveNotchStudio.tsx",
+    "metadata": "100644 blob 5b16c0bc75b3ed39c51b3227f500b1f1eaf23c57   13308",
+    "bytes_read": 13308,
+    "lines": 259
+  },
+  {
+    "path": "website/src/components/Navbar.tsx",
+    "metadata": "100644 blob ed3f07399fe68a644af765988c4310f92ede563b    5962",
+    "bytes_read": 5962,
+    "lines": 140
+  },
+  {
+    "path": "website/src/components/PlatformCompatibility.tsx",
+    "metadata": "100644 blob 80a6ac54fb0fe3243b58adb13a651db5b826a37e    8047",
+    "bytes_read": 8047,
+    "lines": 185
+  },
+  {
+    "path": "website/src/components/PlatformShowcase.tsx",
+    "metadata": "100644 blob 160f76df8769f4e3124bdff898b1d6681e7a358b    8605",
+    "bytes_read": 8605,
+    "lines": 199
+  },
+  {
+    "path": "website/src/components/PrivacySection.tsx",
+    "metadata": "100644 blob 4023268e53697103eda5c842b45b8a231103ea79    3649",
+    "bytes_read": 3649,
+    "lines": 79
+  },
+  {
+    "path": "website/src/components/SignalCanvas.tsx",
+    "metadata": "100644 blob 66f8a76439e515a0b536a929c829abbbbe97492c    7027",
+    "bytes_read": 7027,
+    "lines": 72
+  },
+  {
+    "path": "website/src/components/WhyClipShare.tsx",
+    "metadata": "100644 blob a523944f9a0609031b782c33342cdc1a6e25af66    2353",
+    "bytes_read": 2353,
+    "lines": 50
+  },
+  {
+    "path": "website/src/config/faq.ts",
+    "metadata": "100644 blob 39f7df3b1f8bd1ab1a7c0080f2848fdd7b6c660c    3464",
+    "bytes_read": 3464,
+    "lines": 67
+  },
+  {
+    "path": "website/src/config/features.ts",
+    "metadata": "100644 blob c24f4a8f2cc2c143efd1a6b9bb0ea418578bf7d0    4345",
+    "bytes_read": 4345,
+    "lines": 116
+  },
+  {
+    "path": "website/src/config/platforms.ts",
+    "metadata": "100644 blob 1708fdbe397220b0a775bf612b48662f44eb3de8    8082",
+    "bytes_read": 8082,
+    "lines": 167
+  },
+  {
+    "path": "website/src/config/releases.ts",
+    "metadata": "100644 blob c54523e9443df9f226d27a9624293daec96eab7e    4553",
+    "bytes_read": 4553,
+    "lines": 138
+  },
+  {
+    "path": "website/src/config/site.ts",
+    "metadata": "100644 blob f484c74714e8de6659ac54a71057bd5e3582d831     570",
+    "bytes_read": 570,
+    "lines": 14
+  },
+  {
+    "path": "website/src/context/ThemeContext.tsx",
+    "metadata": "100644 blob dc2cc866b5d07ad3bbb8af378649dd563d3f5d12    1462",
+    "bytes_read": 1462,
+    "lines": 45
+  },
+  {
+    "path": "website/src/index.css",
+    "metadata": "100644 blob 1893fd7c605f7c7685e6dc0a540c12da3116071a    8508",
+    "bytes_read": 8508,
+    "lines": 145
+  },
+  {
+    "path": "website/src/main.tsx",
+    "metadata": "100644 blob 2339d59cf67910c2bd93c28509f754e71476374e     236",
+    "bytes_read": 236,
+    "lines": 10
+  },
+  {
+    "path": "website/src/utils/download.ts",
+    "metadata": "100644 blob 4299471b87fe8c83e8de77d69fca1eb77332b32b    2383",
+    "bytes_read": 2383,
+    "lines": 76
+  },
+  {
+    "path": "website/src/vite-env.d.ts",
+    "metadata": "100644 blob 11f02fe2a0061d6e6e1f271b21da95423b448b32      38",
+    "bytes_read": 38,
+    "lines": 1
+  },
+  {
+    "path": "website/tailwind.config.js",
+    "metadata": "100644 blob 86feaac681b6b8a2f7fe81aa523e0744dd9052a5    1308",
+    "bytes_read": 1308,
+    "lines": 50
+  },
+  {
+    "path": "website/tsconfig.json",
+    "metadata": "100644 blob c351008166aad83d8113977f73f8541482feb1ea     509",
+    "bytes_read": 509,
+    "lines": 20
+  },
+  {
+    "path": "website/tsconfig.tsbuildinfo",
+    "metadata": "100644 blob 98f13312c4d08d6dcbf093f3636d369505943b20     837",
+    "bytes_read": 837,
+    "lines": 1
+  },
+  {
+    "path": "website/vite.config.ts",
+    "metadata": "100644 blob bce3f38e343ec89fee455858f58bfea39dd456f8     437",
+    "bytes_read": 437,
+    "lines": 22
+  }
+]
