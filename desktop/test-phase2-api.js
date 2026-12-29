@@ -12,6 +12,9 @@ test('Phase 2 live HTTP: documents, binary data, dedup, history and gated capabi
   const headers={'X-ClipShare-Session':token};
   async function json(route,body){return fetch(base+route,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});}
   assert.equal((await fetch(base+'/api/notch-state')).status,403);
+  const ping=await(await fetch(base+'/api/ping')).json();assert.equal(ping.buildId,'phase2-2.0.1');assert.equal(ping.capabilities.notch,false);assert.equal(ping.capabilities.mediaControl,false);
+  for(const route of ['/api/media','/api/phone-mirror/status','/api/notifications'])assert.equal((await fetch(base+route,{headers})).status,404);
+  for(const route of ['/api/window/minimize','/api/media/control','/api/call/action'])assert.equal((await json(route,{})).status,404);
   for(const [name,bytes] of [['report.pdf',Buffer.from('%PDF-1.7\nNearbind test')],['data.bin',Buffer.from([0,255,127,1,0,23])],['notes.txt',Buffer.from('Unicode: café — hello')]]){
    const upload=()=>{const form=new FormData();form.append('senderName','API test');form.append('file',new Blob([bytes]),name);return fetch(base+'/api/upload',{method:'POST',headers:{...headers,'X-ClipShare-Transfer-Id':name},body:form});};
    const first=await upload();assert.equal(first.status,200);const saved=await first.json();assert.equal(saved.status,'saved');

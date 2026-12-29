@@ -20,9 +20,9 @@ Notification mirroring, calls, media controls, notch minimization and phone-to-P
 
 ## Versions and identities
 
-- Android ID: `app.nearbind.phase1` (permanent). Version name `2.0`, version code `3`. Increment again if code 3 has already been uploaded in your Play account.
+- Android ID: `app.nearbind.phase1` (permanent). Version name `2.0`, version code `4`. Increment again if code 4 has already been uploaded in your Play account.
 - Android minimum SDK 26; target/compile SDK 36. Preserve the registered upload key and Play signing identity.
-- Desktop version `2.0.0`; MSIX version `2.0.0.0`, x64, existing Store identity and publisher retained.
+- Desktop version `2.0.1`; MSIX version `2.0.1.0`, x64, existing Store identity and publisher retained.
 - Store MSIX is unsigned for Microsoft ingestion. The NSIS EXE is a local installer, not a Store upload.
 - Signing passwords and keys stay outside Git. The build reads the existing protected key from Phase 1; it does not copy it into this repository.
 
@@ -48,8 +48,8 @@ Android release build and lint are required by the build script. Build success d
 ## Local test procedure
 
 1. Keep Phase 1 backups. Close its running Windows app before opening Phase 2; both use port 52520. Do not run two copies simultaneously.
-2. Install `artifacts/Nearbind-Setup-2.0.0.exe`, or test the packaged executable from the `desktop` folder with companion scripts present. This changes the installed app only when you choose to install; source Phase 1 stays isolated.
-3. Install `artifacts/Nearbind-Phase2-2.0.apk` on a physical phone. An older debug-signed or Play-signed install may require uninstalling before a locally upload-key-signed APK can install; preserve needed data first. The release key has not changed from the locally generated Phase 1 release key.
+2. Install `artifacts/Nearbind-Setup-2.0.1.exe`, or test the packaged executable from the `desktop` folder with companion scripts present. This changes the installed app only when you choose to install; source Phase 1 stays isolated.
+3. Install `artifacts/Nearbind-Phase2-2.0.1.apk` on a physical phone. An older debug-signed or Play-signed install may require uninstalling before a locally upload-key-signed APK can install; preserve needed data first. The release key has not changed from the locally generated Phase 1 release key.
 4. Connect to the same private Wi-Fi. Check retained direct trust. For a new group choose one admin, leave any existing admin/group role on the joining device, invite it and compare the six-digit code before confirming.
 5. Send text in both directions, paste on Windows, test camera-photo and screenshot sharing with consent off and on, and confirm reconnect after restart.
 6. Share a PDF and a non-image file using Android's share sheet; select multiple files inside Nearbind. Test one recipient and all trusted devices. Open the received Windows files from history.

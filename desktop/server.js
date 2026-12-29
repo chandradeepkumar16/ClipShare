@@ -42,7 +42,8 @@ const { NotificationStore, NotificationRelayQueue } = require('./notification-st
 const { EXTENSION_ROUTES, isLocalHost, originPolicy, validToken } = require('./local-auth');
 
 const PORT = Number(process.env.NEARBIND_PORT || 52520);
-const NOTCH_ON_STARTUP = process.argv.includes('--notch-on-startup');
+const BUILD_ID = 'phase2-2.0.1';
+const NOTCH_ON_STARTUP = false; // Not part of the Phase 2 release.
 const LOCAL_SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
 
 // Persistent Device ID
@@ -388,7 +389,7 @@ app.post('/api/activity-logs/clear', (req, res) => {
 });
 
 const appDir = process.pkg ? path.dirname(process.execPath) : __dirname;
-const UI_HTML = fs.readFileSync(path.join(appDir, 'public', 'index.html'), 'utf8');
+const UI_HTML = fs.readFileSync(path.join(process.pkg ? __dirname : appDir, 'public', 'index.html'), 'utf8');
 
 // --- Native Windows toast (borderless WPF window, bottom-right) ---
 const TOAST_SCRIPT = path.join(appDir, 'toast.ps1');
@@ -655,7 +656,10 @@ app.get('/api/ping', (req, res) => {
     os: OS_TYPE,
     port: PORT,
     localIp: getLocalIPv4(),
-    version: 1
+    version: 1,
+    appVersion: '2.0.1',
+    buildId: BUILD_ID,
+    capabilities: { files: true, groups: true, pcScreen: true, pcInput: true, notch: false, mediaControl: false, notifications: false, phoneProjection: false }
   });
 });
 
@@ -3281,13 +3285,13 @@ function handlePortInUse() {
     res.on('data', chunk => body += chunk);
     res.on('end', () => {
       let isClipShare = false;
-      try { const ping = JSON.parse(body); isClipShare = res.statusCode === 200 && ping.status === 'ok' && Number(ping.port) === PORT; } catch (e) {}
+      try { const ping = JSON.parse(body); isClipShare = res.statusCode === 200 && ping.status === 'ok' && Number(ping.port) === PORT && ping.buildId === BUILD_ID; } catch (e) {}
       if (isClipShare && !NOTCH_ON_STARTUP) launchNativeAppWindow();
-      else reportStartupFailure('Port 52520 is already in use by another application. Close it and start Nearbind again.');
+      else reportStartupFailure('Another Nearbind build or application is using port 52520. Quit the running app completely, then start Nearbind Phase 2 version 2.0.1 again.');
       setTimeout(() => shutdownClipShare(), 200);
     });
   });
-  req.on('error', () => reportStartupFailure('Port 52520 is already in use by another application. Close it and start Nearbind again.'));
+  req.on('error', () => reportStartupFailure('Another Nearbind build or application is using port 52520. Quit the running app completely, then start Nearbind Phase 2 version 2.0.1 again.'));
   req.on('timeout', () => req.destroy());
 }
 

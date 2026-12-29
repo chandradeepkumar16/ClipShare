@@ -1,6 +1,6 @@
 {
   "name": "nearbind-phase2-desktop",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "NearBind desktop companion for local Wi-Fi clipboard and file sharing",
   "main": "server.js",
   "type": "commonjs",
@@ -20,7 +20,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "build:exe": "pkg server.js --targets node18-win-x64 --output NearBind.exe && node finalize-pkg-exe.js NearBind.exe && node set-gui-subsystem.js NearBind.exe",
+    "build:exe": "pkg . --targets node18-win-x64 --output NearBind.exe && node finalize-pkg-exe.js NearBind.exe && node set-gui-subsystem.js NearBind.exe",
     "build:installer": "build.bat"
   },
   "dependencies": {

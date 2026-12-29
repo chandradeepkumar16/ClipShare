@@ -9,34 +9,37 @@
   "msix_identity": {
     "Name": "chandradeepkumar16.Nearbind",
     "Publisher": "CN=1FD0D602-BD9C-4687-BE2D-FDB171CB7140",
-    "Version": "2.0.0.0",
+    "Version": "2.0.1.0",
     "ProcessorArchitecture": "x64"
   },
   "artifacts": [
     {
-      "name": "Nearbind-Phase2-2.0.aab",
-      "bytes": 14251749,
-      "sha256": "97e8dfefa40d7533b88e276640ee325b5b72fb8fa8c2cbf7ce2d7b49c4e72ff7"
+      "name": "Nearbind-Phase2-2.0.1.aab",
+      "bytes": 14251747,
+      "sha256": "a98b2add5569d067fa940c187a7705b4c6d5214758b82d19a3861b61f78129bd"
     },
     {
-      "name": "Nearbind-Phase2-2.0.apk",
+      "name": "Nearbind-Phase2-2.0.1.apk",
       "bytes": 14567290,
-      "sha256": "fe6a95c171121ca08886f6d3c8547778c9a01336c56cad815f8d4508722f646e"
+      "sha256": "3f584b203b5c5dc622f4d0c412ecf95d419087a008c8f7425e063f385ccc7918"
     },
     {
       "name": "Nearbind-Phase2-Store-x64.msix",
-      "bytes": 16109560,
-      "sha256": "75fac373490d91f3ea85fe72045d9e37094efecd4d61abec8451fa4b1951ab54"
+      "bytes": 16678314,
+      "sha256": "622be4b89a0f9bfe16588622e149cb06a063e5c01c7c27dc96d64f86076f1b4f"
     },
     {
-      "name": "Nearbind-Setup-2.0.0.exe",
-      "bytes": 15724103,
-      "sha256": "ff20e6e984f6ecd4349a39074e00ab3f434b0f7e0c9e024fbfc7afe204472ceb"
+      "name": "Nearbind-Setup-2.0.1.exe",
+      "bytes": 16277273,
+      "sha256": "de6032f4f02161b0309224f4cfa0398b6a610343eb35f4d7353c58ec7d8ded6d"
     },
     {
       "name": "Phase2-Windows-transfers.png",
-      "bytes": 82535,
-      "sha256": "5b04e478803e6390acfbc88a6ba8fd3e23af1f23134b16868ddffaa30fb714ea"
+      "bytes": 84757,
+      "sha256": "88f27662aefa1c9f70c90584703bbed763408de8c5b6d230b0465f7e4abbe84c"
     }
-  ]
+  ],
+  "build": "phase2-2.0.1",
+  "android_versionCode": 4,
+  "deferred_feature_recheck": "Packaged UI: notch/media/notifications hidden; legacy notch query disabled; deferred endpoints return 404"
 }
