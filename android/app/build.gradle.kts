@@ -13,8 +13,8 @@ android {
         applicationId = "app.nearbind.phase1"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "2.0.2"
+        versionCode = 6
+        versionName = "2.0.3"
     }
 
     val uploadStoreFile = System.getenv("NEARBIND_UPLOAD_STORE")

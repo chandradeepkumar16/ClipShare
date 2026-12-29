@@ -18,6 +18,11 @@ import android.widget.TextView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.asCoroutineDispatcher
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
@@ -26,6 +31,12 @@ import java.net.URL
 
 class TouchpadActivity : Activity() {
 
+    private val approvalScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inputDispatcher = java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val inputScope = CoroutineScope(SupervisorJob() + inputDispatcher)
+    @Volatile private var remoteReady = false
+    private var lastNoticeAt = 0L
+    private var maxPointerCount = 0
     private var peerId: String = ""
     private var targetId: String = ""
     private var peerHost: String = ""
@@ -68,6 +79,11 @@ class TouchpadActivity : Activity() {
         super.onCreate(savedInstanceState)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF0F172A.toInt()))
+        if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        applyFullscreen()
 
         peerId = intent.getStringExtra("peerId") ?: ""
         targetId = intent.getStringExtra("targetId") ?: ""
@@ -147,12 +163,56 @@ class TouchpadActivity : Activity() {
         root.addView(kbPanel, LinearLayout.LayoutParams(0, -1, 0.62f))
         val sessionRoot = FrameLayout(this)
         sessionRoot.addView(root, FrameLayout.LayoutParams(-1, -1))
-        sessionRoot.fitsSystemWindows = true
+        sessionRoot.setBackgroundColor(0xFF0F172A.toInt())
+        sessionRoot.fitsSystemWindows = false
         val stopControl = makeBtn("×") { finish() }.apply { contentDescription = "Stop remote control"; textSize = 22f }
         sessionRoot.addView(stopControl, FrameLayout.LayoutParams(dp(34f),dp(34f), Gravity.TOP or Gravity.RIGHT).apply {
             setMargins(0,dp(6f),dp(6f),0)
         })
         setContentView(sessionRoot)
+        requestApproval()
+    }
+
+    private fun applyFullscreen() {
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+            systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyFullscreen()
+    }
+
+    private fun notice(message: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastNoticeAt < 5000) return
+        lastNoticeAt = now
+        runOnUiThread { android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun requestApproval() {
+        approvalScope.launch {
+            while (isActive) {
+                var connection: HttpURLConnection? = null
+                try {
+                    connection = URL("http://${PairingManager.formatUrlHost(peerHost)}:$peerPort/api/screen-info").openConnection() as HttpURLConnection
+                    connection.connectTimeout = 1500; connection.readTimeout = 1500
+                    signHttpHeaders("GET", "/api/screen-info")?.forEach { (k,v) -> connection.setRequestProperty(k,v) }
+                    if (targetId.isNotEmpty()) connection.setRequestProperty("X-ClipShare-Target-Id", targetId)
+                    remoteReady = connection.responseCode == 200
+                    if (!remoteReady) notice("Approve remote control in Nearbind on Windows")
+                } catch (_: Exception) {
+                    remoteReady = false
+                    notice("Cannot reach Windows. Check Nearbind and the Wi-Fi connection")
+                } finally { connection?.disconnect() }
+                delay(2000)
+            }
+        }
     }
 
     private fun dp(v: Float): Int = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
@@ -252,7 +312,8 @@ class TouchpadActivity : Activity() {
 
     private fun postHttpInput(jsonPayload: String) {
         if (peerHost.isEmpty()) return
-        CoroutineScope(Dispatchers.IO).launch {
+        inputScope.launch {
+            if (!remoteReady) return@launch
             try {
                 val url = URL("http://${PairingManager.formatUrlHost(peerHost)}:$peerPort/api/input")
                 val conn = url.openConnection() as HttpURLConnection
@@ -261,32 +322,41 @@ class TouchpadActivity : Activity() {
                 signHttpHeaders("POST", "/api/input")?.forEach { (key, value) -> conn.setRequestProperty(key, value) }
                 if (targetId.isNotEmpty()) conn.setRequestProperty("X-ClipShare-Target-Id", targetId)
                 conn.doOutput = true
-                conn.connectTimeout = 500
-                conn.readTimeout = 500
+                conn.connectTimeout = 1500
+                conn.readTimeout = 1500
                 conn.outputStream.use { it.write(jsonPayload.toByteArray(Charsets.UTF_8)) }
                 val responseStatus = conn.responseCode
                 if (responseStatus == 200) conn.inputStream.use { it.readBytes() }
+                else { remoteReady = false; notice("Remote control stopped. Check approval on Windows") }
                 conn.disconnect()
-            } catch (_: Exception) {}
+            } catch (_: Exception) { remoteReady = false; notice("Input could not reach Windows") }
         }
     }
 
-    private fun sendKeyCmd(s: String) {
-        val cmd = "key $s"
-        val sock = udpSocket; val addr = peerAddress
-        if (false && targetId.isEmpty() && sock != null && addr != null) {
-            CoroutineScope(Dispatchers.IO).launch {
-                try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(Charsets.UTF_8); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {}
+    private fun dispatchRemoteInput(command: String, json: String) {
+        if (!remoteReady) return
+        val socket = udpSocket; val address = peerAddress
+        if (targetId.isEmpty() && socket != null && address != null) {
+            inputScope.launch {
+                if (!remoteReady) return@launch
+                try {
+                    val h = signHttpHeaders("UDP", command) ?: error("Device trust unavailable")
+                    val packet = "CS1|${h["X-ClipShare-Id"]}|${h["X-ClipShare-Time"]}|${h["X-ClipShare-Nonce"]}|$command:${h["X-ClipShare-Signature"]}"
+                    val bytes = packet.toByteArray(Charsets.UTF_8)
+                    socket.send(DatagramPacket(bytes, bytes.size, address, peerPort))
+                } catch (_: Exception) { peerAddress = null; postHttpInput(json) }
             }
-            return
-        }
-        postHttpInput("""{"type":"key","key":${org.json.JSONObject.quote(s)}}""")
+        } else postHttpInput(json)
+    }
+
+    private fun sendKeyCmd(s: String) {
+        dispatchRemoteInput("key $s", """{"type":"key","key":${org.json.JSONObject.quote(s)}}""")
     }
 
     private fun handleTouch(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                pointerCount = 1; downTime = System.currentTimeMillis()
+                pointerCount = 1; maxPointerCount = 1; downTime = System.currentTimeMillis()
                 downX = event.x; downY = event.y; lastX = event.x; lastY = event.y
                 moved = false; dragging = false
                 longPressRunnable = Runnable { if (!moved) { dragging = true; sendInput("mdown", "left") } }
@@ -294,6 +364,7 @@ class TouchpadActivity : Activity() {
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 pointerCount = event.pointerCount
+                maxPointerCount = maxOf(maxPointerCount, pointerCount)
                 if (pointerCount == 2) { lastY = (event.getY(0) + event.getY(1)) / 2f; longPressRunnable?.let { handler.removeCallbacks(it) } }
             }
             MotionEvent.ACTION_MOVE -> {
@@ -315,7 +386,7 @@ class TouchpadActivity : Activity() {
                 longPressRunnable?.let { handler.removeCallbacks(it) }; flushMove()
                 val dur = System.currentTimeMillis() - downTime
                 if (dragging) { sendInput("mup", "left"); dragging = false }
-                else if (!moved && dur < 300) { when { pointerCount <= 1 -> sendInput("click", "left"); pointerCount == 2 -> sendInput("click", "right"); else -> sendInput("click", "middle") } }
+                else if (!moved && dur < 300) { when { maxPointerCount <= 1 -> sendInput("click", "left"); maxPointerCount == 2 -> sendInput("click", "right"); else -> sendInput("click", "middle") } }
                 pointerCount = 0; moved = false
             }
             MotionEvent.ACTION_CANCEL -> { longPressRunnable?.let { handler.removeCallbacks(it) }; flushMove(); if (dragging) { sendInput("mup", "left"); dragging = false } }
@@ -331,25 +402,27 @@ class TouchpadActivity : Activity() {
     }
 
     private fun sendInput(type: String, button: String = "left", dx: Int = 0, dy: Int = 0) {
-        val cmd = when (type) { "move" -> "move $dx $dy"; "click" -> "click $button"; "mdown" -> "mdown $button"; "mup" -> "mup $button"; "scroll" -> "scroll ${dy * 120}"; else -> "" }
-        if (cmd.isEmpty()) return
-        val sock = udpSocket; val addr = peerAddress
-        if (false && targetId.isEmpty() && sock != null && addr != null) {
-            CoroutineScope(Dispatchers.IO).launch { try { val b = (PairingManager.signedUDP(peerHost, cmd) ?: return@launch).toByteArray(); sock.send(DatagramPacket(b, b.size, addr, peerPort)) } catch (_: Exception) {} }
-            return
+        val command = when (type) {
+            "move" -> "move $dx $dy"
+            "click", "mdown", "mup" -> "$type $button"
+            "scroll" -> "scroll ${dy * 120}"
+            else -> return
         }
         val json = when (type) {
             "move" -> """{"type":"move","dx":$dx,"dy":$dy}"""
             "click", "mdown", "mup" -> """{"type":"$type","button":"$button"}"""
-            "scroll" -> """{"type":"scroll","dy":${dy * 120}}"""
-            else -> ""
+            else -> """{"type":"scroll","dy":${dy * 120}}"""
         }
-        if (json.isNotEmpty()) postHttpInput(json)
+        dispatchRemoteInput(command, json)
     }
 
     override fun onResume() { super.onResume(); if (targetId.isEmpty() && (udpSocket == null || udpSocket?.isClosed == true || peerAddress == null)) initUdp() }
     private fun initUdp() { if (targetId.isNotEmpty()) return; CoroutineScope(Dispatchers.IO).launch { try { if (udpSocket == null || udpSocket?.isClosed == true) udpSocket = DatagramSocket(); if (peerHost.isNotEmpty() && peerAddress == null) peerAddress = InetAddress.getByName(peerHost) } catch (_: Exception) {} } }
     override fun onDestroy() {
+        remoteReady = false
+        approvalScope.cancel()
+        inputScope.cancel()
+        inputDispatcher.close()
         CoroutineScope(Dispatchers.IO).launch {
             runCatching {
                 val c = URL("http://${PairingManager.formatUrlHost(peerHost)}:$peerPort/api/remote/session/stop").openConnection() as HttpURLConnection

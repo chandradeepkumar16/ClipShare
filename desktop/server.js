@@ -42,7 +42,7 @@ const { NotificationStore, NotificationRelayQueue } = require('./notification-st
 const { EXTENSION_ROUTES, isLocalHost, originPolicy, validToken } = require('./local-auth');
 
 const PORT = Number(process.env.NEARBIND_PORT || 52520);
-const BUILD_ID = 'phase2-2.0.2';
+const BUILD_ID = 'phase2-2.0.3';
 const NOTCH_ON_STARTUP = false; // Not part of the Phase 2 release.
 const LOCAL_SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
 
@@ -308,6 +308,7 @@ app.use('/api', (req, res, next) => {
     const isRelayedOrigin = Boolean(req.headers['x-clipshare-group-relay'] && req.headers['x-clipshare-origin-id']);
     const requesterId = isRelayedOrigin ? String(req.headers['x-clipshare-origin-id']).trim() : req.pairedDeviceId;
     const peer = discoveredPeers.get(requesterId) || groupMembersCache.find(m => m.id === requesterId);
+    req.remoteRequesterId = requesterId;
     const requesterName = (isRelayedOrigin && req.headers['x-clipshare-origin-name']) || peer?.name || requesterId;
     const consent = remoteSessions.request(requesterId, requesterName);
     if (!consent.allowed) {
@@ -318,7 +319,7 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
-app.post('/api/remote/session/stop', (req,res)=>{ remoteSessions.revoke(req.pairedDeviceId || '');res.json({status:'stopped'}); });
+app.post('/api/remote/session/stop', (req,res)=>{ remoteSessions.end(req.pairedDeviceId || '');res.json({status:'stopped'}); });
 app.get('/api/remote/session', (req, res) => res.json(remoteSessions.snapshot()));
 app.post('/api/remote/session/decide', (req, res) => {
   const decision = remoteSessions.decide(String(req.body?.id || ''), req.body?.accept === true);
@@ -657,7 +658,7 @@ app.get('/api/ping', (req, res) => {
     port: PORT,
     localIp: getLocalIPv4(),
     version: 1,
-    appVersion: '2.0.2',
+    appVersion: '2.0.3',
     buildId: BUILD_ID,
     capabilities: { files: true, groups: true, pcScreen: true, pcInput: true, notch: false, mediaControl: false, notifications: false, phoneProjection: true }
   });
@@ -1109,6 +1110,7 @@ app.get('/api/screen-info', async (req, res) => {
 
 // Remote input: move/click/scroll the PC mouse cursor (low-latency via persistent PS process)
 app.post('/api/input', (req, res) => {
+  if (req.remoteRequesterId) remoteSessions.recordInput(req.remoteRequesterId, 'HTTP');
   const { type, dx, dy, button } = req.body || {};
   if (type === 'move') {
     sendInputCmd('move ' + (dx || 0) + ' ' + (dy || 0));
@@ -3164,6 +3166,7 @@ udpInputServer.on('message', (msg) => {
     if (!text) return;
     const peerId = packet.split('|', 3)[1];
     if (!remoteSessions.request(peerId, discoveredPeers.get(peerId)?.name || peerId).allowed) return;
+    remoteSessions.recordInput(peerId, 'UDP');
     sendInputCmd(text);
   } catch (e) {}
 });
@@ -3287,11 +3290,11 @@ function handlePortInUse() {
       let isClipShare = false;
       try { const ping = JSON.parse(body); isClipShare = res.statusCode === 200 && ping.status === 'ok' && Number(ping.port) === PORT && ping.buildId === BUILD_ID; } catch (e) {}
       if (isClipShare && !NOTCH_ON_STARTUP) launchNativeAppWindow();
-      else reportStartupFailure('Another Nearbind build or application is using port 52520. Quit the running app completely, then start Nearbind Phase 2 version 2.0.2 again.');
+      else reportStartupFailure('Another Nearbind build or application is using port 52520. Quit the running app completely, then start Nearbind Phase 2 version 2.0.3 again.');
       setTimeout(() => shutdownClipShare(), 200);
     });
   });
-  req.on('error', () => reportStartupFailure('Another Nearbind build or application is using port 52520. Quit the running app completely, then start Nearbind Phase 2 version 2.0.2 again.'));
+  req.on('error', () => reportStartupFailure('Another Nearbind build or application is using port 52520. Quit the running app completely, then start Nearbind Phase 2 version 2.0.3 again.'));
   req.on('timeout', () => req.destroy());
 }
 

@@ -8,8 +8,8 @@ test('Phase 2 live HTTP: documents, binary data, dedup, history and gated capabi
  fs.writeFileSync(path.join(dir,'.clipshare_id'),serverId);
  fs.writeFileSync(path.join(dir,'.nearbind_phase1_pairing.json'),JSON.stringify({role:'admin',peers:[{id:phoneId,name:'Test phone',host:'127.0.0.2',port:52521,key}]}));
  const phone=new PairingManager(path.join(dir,'phone.json'),phoneId,'Test phone',52521);phone.role='admin';phone.peers.set(serverId,{id:serverId,key});
- function phoneRequest(route,body,signed=true){return new Promise((resolve,reject)=>{
-  const q=http.request({hostname:'127.0.0.1',localAddress:'127.0.0.2',port,path:route,method:'POST',headers:{'Content-Type':'image/jpeg','Content-Length':body.length,...(signed?phone.sign(serverId,'POST',route):{})}},res=>{let text='';res.on('data',b=>text+=b);res.on('end',()=>resolve({status:res.statusCode,text}));});q.on('error',reject);q.end(body);
+ function phoneRequest(route,body,signed=true,method='POST'){return new Promise((resolve,reject)=>{
+  const q=http.request({hostname:'127.0.0.1',localAddress:'127.0.0.2',port,path:route,method,headers:{'Content-Type':'image/jpeg','Content-Length':body.length,...(signed?phone.sign(serverId,method,route):{})}},res=>{let text='';res.on('data',b=>text+=b);res.on('end',()=>resolve({status:res.statusCode,text}));});q.on('error',reject);q.end(body);
  });}
 
  const executable=process.env.NEARBIND_TEST_EXE || process.execPath;
@@ -21,8 +21,28 @@ test('Phase 2 live HTTP: documents, binary data, dedup, history and gated capabi
   const headers={'X-ClipShare-Session':token};
   async function json(route,body){return fetch(base+route,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});}
   assert.equal((await fetch(base+'/api/notch-state')).status,403);
-  const ping=await(await fetch(base+'/api/ping')).json();assert.equal(ping.buildId,'phase2-2.0.2');assert.equal(ping.capabilities.notch,false);assert.equal(ping.capabilities.mediaControl,false);assert.equal(ping.capabilities.phoneProjection,true);
+  const ping=await(await fetch(base+'/api/ping')).json();assert.equal(ping.buildId,'phase2-2.0.3');assert.equal(ping.capabilities.notch,false);assert.equal(ping.capabilities.mediaControl,false);assert.equal(ping.capabilities.phoneProjection,true);
   assert.equal((await fetch(base+'/api/phone-mirror/status',{headers})).status,200);
+  // Reopen must request fresh approval, not inherit the Windows-rejection cooldown.
+  let request=await phoneRequest('/api/screen-info',Buffer.alloc(0),true,'GET');assert.equal(request.status,403);
+  let remote=await(await fetch(base+'/api/remote/session',{headers})).json();assert.equal(remote.pending.length,1);
+  await json('/api/remote/session/decide',{id:remote.pending[0].id,accept:true});
+  assert.equal((await phoneRequest('/api/screen-info',Buffer.alloc(0),true,'GET')).status,200);
+  const udp=require('node:dgram').createSocket('udp4');
+  const command='move 0 0';const proof=phone.sign(serverId,'UDP',command);
+  const packet=Buffer.from(`CS1|${proof['X-ClipShare-Id']}|${proof['X-ClipShare-Time']}|${proof['X-ClipShare-Nonce']}|${command}:${proof['X-ClipShare-Signature']}`);
+  try { await new Promise((resolve,reject)=>udp.send(packet,port,'127.0.0.1',error=>error?reject(error):resolve())); }
+  finally {udp.close();}
+  for(let i=0;i<20;i++){
+    remote=await(await fetch(base+'/api/remote/session',{headers})).json();
+    if(remote.active[0]?.inputCount===1)break;await new Promise(r=>setTimeout(r,25));
+  }
+  assert.equal(remote.active[0].inputCount,1);assert.equal(remote.active[0].transport,'UDP');
+  assert.equal((await phoneRequest('/api/remote/session/stop',Buffer.alloc(0))).status,200);
+  request=await phoneRequest('/api/screen-info',Buffer.alloc(0),true,'GET');assert.equal(request.status,403);
+  assert.equal(JSON.parse(request.text).error,'remote_control_approval_required');
+  remote=await(await fetch(base+'/api/remote/session',{headers})).json();
+  await json('/api/remote/session/decide',{id:remote.pending[0].id,accept:true});
   const jpeg=Buffer.from([255,216,255,217]);
   assert.equal((await phoneRequest('/api/phone-mirror/frame',jpeg,false)).status,403);
   assert.equal((await phoneRequest('/api/phone-mirror/frame',jpeg)).status,200);

@@ -13,7 +13,7 @@ const {spawn}=require('node:child_process');const fs=require('node:fs');const pa
   assert.equal(await page.locator('#mediaIslandCard').isVisible(),false);
   assert.equal(await page.locator('[data-tab="notifications"]').isVisible(),false);
   assert.equal(await page.locator('#mainIsland').evaluate(el=>el.classList.contains('notch')),false);
-  assert.match(await page.locator('#releaseBuild').innerText(),/2.0.2/);
+  assert.match(await page.locator('#releaseBuild').innerText(),/2.0.3/);
   assert.equal(await page.locator('#guideBar').count(),0);await page.locator('[data-tab="devices"]').click();
   await page.locator('[data-tab="transfers"]').click();
   await page.evaluate(async()=>{const fd=new FormData();fd.append('file',new Blob(['%PDF-1.7 test']),'Browser-test.pdf');await fetch('/api/upload',{method:'POST',body:fd});});

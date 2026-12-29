@@ -962,7 +962,7 @@ fun ModernClipScreen(
                 ) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(connectionState.color))
                     Spacer(Modifier.width(10.dp))
-                    Text("Nearbind 2.0.2", fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                    Text("Nearbind 2.0.3", fontWeight = FontWeight.Bold, fontSize = 15.sp,
                         color = Color.White, letterSpacing = (-0.3).sp)
                     Spacer(Modifier.width(8.dp))
                     ConnectionSignalPill(

@@ -1,7 +1,7 @@
 {
   "branch": "phase-2",
   "android_build": "assembleRelease + bundleRelease + lintRelease passed",
-  "desktop_tests": "19 passed, 0 failed",
+  "desktop_tests": "20 passed, 0 failed",
   "windows_source_and_packaged_live_API": "passed including native screen capture",
   "edge_UI": "Packaged EXE passed, including removed guideBar",
   "physical_Android_and_three_device_groups": "NOT RUN: no connected ADB device or configured emulator",
@@ -9,38 +9,39 @@
   "msix_identity": {
     "Name": "chandradeepkumar16.Nearbind",
     "Publisher": "CN=1FD0D602-BD9C-4687-BE2D-FDB171CB7140",
-    "Version": "2.0.2.0",
+    "Version": "2.0.3.0",
     "ProcessorArchitecture": "x64"
   },
   "artifacts": [
     {
-      "name": "Nearbind-Phase2-2.0.2.aab",
-      "bytes": 14253755,
-      "sha256": "a62ea7c2708b4605ac9133c05f8d39bb2c591796867bcd963a945b740ff9b235"
+      "name": "Nearbind-Phase2-2.0.3.aab",
+      "bytes": 14256042,
+      "sha256": "c76f732cb0ac3e108f5db4b5eac10ebb099fe109422ffc2216c9978c103dfcf8"
     },
     {
-      "name": "Nearbind-Phase2-2.0.2.apk",
-      "bytes": 14567402,
-      "sha256": "0d5c5bd987b390fee571afcfdb0ecaf2370351ccbb556584f48fa1dc070ed760"
+      "name": "Nearbind-Phase2-2.0.3.apk",
+      "bytes": 14583930,
+      "sha256": "ff4600a999c781836597dc4046c2fce80f77ba0ce4397417c2c642d988ff90ec"
     },
     {
       "name": "Nearbind-Phase2-Store-x64.msix",
-      "bytes": 16677716,
-      "sha256": "46f53c3829a340d855a86438cf8743148e2295d251b59f7c4a34d8db8f036f94"
+      "bytes": 16678251,
+      "sha256": "bba0c94d87237b8d925543140f48a713e1b310802dd4363526c17ceb96b1fd6b"
     },
     {
-      "name": "Nearbind-Setup-2.0.2.exe",
-      "bytes": 16276975,
-      "sha256": "69752b305521fa8f8cbf99dc5e0aa72f5342ec4e268f71c55fe3ae251943eca0"
+      "name": "Nearbind-Setup-2.0.3.exe",
+      "bytes": 16277179,
+      "sha256": "8bde505b42ef9be7f62adaa5f92e0f44a7be2dc2fdbf76b7b555bca2977caf07"
     },
     {
       "name": "Phase2-Windows-transfers.png",
-      "bytes": 85465,
-      "sha256": "3889fdfbfb333bb0357892c2436c8ecb4b6cdb0d36b7ff777285b9618cd76d8a"
+      "bytes": 78418,
+      "sha256": "e8e8c55b056f98a24d834e06b692009e773eda89a0fc7d1c745af3b8d1f926c9"
     }
   ],
-  "build": "phase2-2.0.2",
-  "android_versionCode": 5,
+  "build": "phase2-2.0.3",
+  "android_versionCode": 6,
   "deferred_feature_recheck": "Notch/media/notifications remain hidden or blocked; phone projection enabled with paired-sender stream/stop API test",
-  "android_manifest_check": "Signed APK declares landscape-only TouchpadActivity and PhoneShareActivity/PhoneShareService (mediaProjection)"
+  "android_manifest_check": "Signed 2.0.3 APK: fixed landscape trackpad, dark fullscreen theme, phone projection components retained",
+  "trackpad_regression": "Packaged Windows: signed UDP input accepted after approval; normal close/reopen requests fresh approval, Windows rejection cooldown preserved"
 }

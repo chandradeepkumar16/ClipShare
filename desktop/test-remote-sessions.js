@@ -20,3 +20,9 @@ test('remote control requires approval, expires, and can be revoked', () => {
   clock += 101;
   assert.equal(sessions.request('phone-1').allowed, false);
 });
+
+test('normal controller close allows fresh approval while Windows stop remains denied',()=>{
+ const sessions=new RemoteSessions();const first=sessions.request('phone','Phone');sessions.decide(first.pending.id,true);
+ sessions.end('phone');const again=sessions.request('phone','Phone');assert.equal(again.allowed,false);assert.ok(again.pending);assert.equal(again.denied,undefined);
+ sessions.decide(again.pending.id,true);sessions.revoke('phone');assert.equal(sessions.request('phone').denied,true);
+});

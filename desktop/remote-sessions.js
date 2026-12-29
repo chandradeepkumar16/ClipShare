@@ -50,6 +50,21 @@ class RemoteSessions {
     return { ...entry, accepted: !!accept };
   }
 
+  recordInput(peerId, transport) {
+    const session = this.active.get(peerId);
+    if (session && session.expires > this.now()) {
+      session.inputCount = (session.inputCount || 0) + 1;
+      session.lastInputAt = this.now();
+      session.transport = transport;
+    }
+  }
+
+  end(peerId) {
+    // Closing the phone controller is not a Windows rejection. A new session still needs approval.
+    this.active.delete(peerId);
+    this.pending.delete(peerId);
+  }
+
   revoke(peerId) {
     if (peerId) {
       this.active.delete(peerId);

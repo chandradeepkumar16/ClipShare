@@ -24,12 +24,12 @@ if not defined MAKENSIS if exist "%ProgramFiles%\NSIS\makensis.exe" set "MAKENSI
 if not defined MAKENSIS for /f "delims=" %%P in ('where makensis 2^>nul') do set "MAKENSIS=%%P"
 
 if not defined MAKENSIS (
-    echo makensis not found in PATH. Install NSIS to build NearBind-Setup-2.0.2.exe.
+    echo makensis not found in PATH. Install NSIS to build NearBind-Setup-2.0.3.exe.
     exit /b 1
 )
 
 echo Building NSIS installer...
 "%MAKENSIS%" installer\nearbind-phase2.nsi
 if errorlevel 1 exit /b 1
-echo Build complete: NearBind.exe and Nearbind-Setup-2.0.2.exe
+echo Build complete: NearBind.exe and Nearbind-Setup-2.0.3.exe
 exit /b 0
