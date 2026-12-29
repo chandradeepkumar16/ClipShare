@@ -16,8 +16,8 @@ if(!$SkipAndroid){
  try {
   & .\gradlew.bat :app:assembleRelease :app:bundleRelease :app:lintRelease --console=plain
   if($LASTEXITCODE -ne 0){throw 'Android build or lint failed'}
-  Copy-Item 'app\build\outputs\apk\release\app-release.apk' (Join-Path $artifacts 'Nearbind-Phase2-2.0.3.apk') -Force
-  Copy-Item 'app\build\outputs\bundle\release\app-release.aab' (Join-Path $artifacts 'Nearbind-Phase2-2.0.3.aab') -Force
+  Copy-Item 'app\build\outputs\apk\release\app-release.apk' (Join-Path $artifacts 'Nearbind-Phase2-2.0.4.apk') -Force
+  Copy-Item 'app\build\outputs\bundle\release\app-release.aab' (Join-Path $artifacts 'Nearbind-Phase2-2.0.4.aab') -Force
  } finally {Pop-Location;Remove-Item Env:NEARBIND_UPLOAD_PASSWORD,Env:NEARBIND_UPLOAD_STORE -ErrorAction SilentlyContinue}
 }
 $stage=Join-Path $root 'msix\stage'

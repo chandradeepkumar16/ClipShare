@@ -80,7 +80,7 @@
 
 
         <activity android:name=".TouchpadActivity" android:theme="@style/NearbindTrackpadTheme" android:screenOrientation="landscape" android:configChanges="orientation|screenSize" android:exported="false" />
-        <activity android:name=".ScreenMirrorActivity" android:configChanges="orientation|screenSize" android:exported="false" />
+        <activity android:name=".ScreenMirrorActivity" android:screenOrientation="landscape" android:theme="@style/NearbindTrackpadTheme" android:configChanges="orientation|screenSize" android:exported="false" />
         <activity android:name=".PhoneShareActivity" android:exported="false" />
         <service android:name=".PhoneShareService" android:foregroundServiceType="mediaProjection" android:exported="false" />
         <!-- Play Store Compliant Quick Settings Tile for 1-tap clipboard broadcast -->

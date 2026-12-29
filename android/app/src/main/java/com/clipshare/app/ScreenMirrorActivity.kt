@@ -36,7 +36,6 @@ import java.net.URL
 
 class ScreenMirrorActivity : Activity() {
 
-    private var connectionLabel: TextView? = null
     private var peerId: String = ""
     private var targetId: String = ""
     private var peerName: String = ""
@@ -77,8 +76,13 @@ class ScreenMirrorActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF0F172A.toInt()))
+        if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        applyFullscreen()
 
         peerId = intent.getStringExtra("peerId") ?: ""
         targetId = intent.getStringExtra("targetId") ?: ""
@@ -92,7 +96,7 @@ class ScreenMirrorActivity : Activity() {
 
         val contentLayout = LinearLayout(this)
         contentLayout.orientation = LinearLayout.HORIZONTAL
-        contentLayout.fitsSystemWindows = true
+        contentLayout.fitsSystemWindows = false
         contentLayout.setPadding(dp(8f), dp(32f), dp(44f), dp(8f))
 
         // ══════════════════════════════════════════════════════════════
@@ -232,12 +236,14 @@ class ScreenMirrorActivity : Activity() {
 
         val sessionRoot = FrameLayout(this)
         sessionRoot.addView(mainContainer, FrameLayout.LayoutParams(-1, -1))
-        connectionLabel = TextView(this).apply {
-            text = "Request access on Windows · Tap here to stop"; setTextColor(0xFFFFFFFF.toInt())
-            setBackgroundColor(0xDD172033.toInt()); textSize = 12f; setPadding(12,8,12,8)
-            setOnClickListener { finish() }
+        sessionRoot.setBackgroundColor(0xFF0F172A.toInt())
+        sessionRoot.fitsSystemWindows = false
+        val closeControl = makeBtn("×") { finish() }.apply {
+            contentDescription = "Stop desktop viewing"; textSize = 22f
         }
-        sessionRoot.addView(connectionLabel, FrameLayout.LayoutParams(-2,-2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        sessionRoot.addView(closeControl, FrameLayout.LayoutParams(dp(34f),dp(34f), Gravity.TOP or Gravity.RIGHT).apply {
+            setMargins(0,dp(6f),dp(6f),0)
+        })
         setContentView(sessionRoot)
         startScreenStream()
     }
@@ -349,7 +355,6 @@ class ScreenMirrorActivity : Activity() {
                     conn.connectTimeout = 1500
                     conn.readTimeout = 1500
                     val responseStatus = conn.responseCode
-                    runOnUiThread { connectionLabel?.text = if (responseStatus == 200) "Viewing Windows · Tap to stop" else "Awaiting Windows approval or disconnected · Tap to close" }
                     if (responseStatus == 200) {
                         val bytes = conn.inputStream.use { it.readBytes() }
                         val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
@@ -369,6 +374,21 @@ class ScreenMirrorActivity : Activity() {
     private fun stopScreenStream() {
         screenStreamJob?.cancel()
         screenStreamJob = null
+    }
+
+    private fun applyFullscreen() {
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+            systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyFullscreen()
     }
 
     private fun dp(v: Float): Int = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
@@ -473,7 +493,6 @@ class ScreenMirrorActivity : Activity() {
                 conn.readTimeout = 500
                 conn.outputStream.use { it.write(jsonPayload.toByteArray(Charsets.UTF_8)) }
                 val responseStatus = conn.responseCode
-                runOnUiThread { connectionLabel?.text = if (responseStatus == 200) "Connected · Tap to stop" else "Awaiting Windows approval or access stopped · Tap to close" }
                 if (responseStatus == 200) conn.inputStream.use { it.readBytes() }
                 conn.disconnect()
             } catch (_: Exception) {}

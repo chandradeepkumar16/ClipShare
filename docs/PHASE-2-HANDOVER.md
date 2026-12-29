@@ -20,7 +20,7 @@ Phone-to-PC screen projection is enabled in 2.0.3, with Android capture consent 
 
 ## Versions and identities
 
-- Android ID: `app.nearbind.phase1` (permanent). Version name `2.0`, version code `6`. Increment again if code 6 has already been uploaded in your Play account.
+- Android ID: `app.nearbind.phase1` (permanent). Version name `2.0.4`, version code `7`. Increment again if code 7 has already been uploaded in your Play account.
 - Android minimum SDK 26; target/compile SDK 36. Preserve the registered upload key and Play signing identity.
 - Desktop version `2.0.3`; MSIX version `2.0.3.0`, x64, existing Store identity and publisher retained.
 - Store MSIX is unsigned for Microsoft ingestion. The NSIS EXE is a local installer, not a Store upload.
@@ -49,7 +49,7 @@ Android release build and lint are required by the build script. Build success d
 
 1. Keep Phase 1 backups. Close its running Windows app before opening Phase 2; both use port 52520. Do not run two copies simultaneously.
 2. Install `artifacts/Nearbind-Setup-2.0.3.exe`, or test the packaged executable from the `desktop` folder with companion scripts present. This changes the installed app only when you choose to install; source Phase 1 stays isolated.
-3. Install `artifacts/Nearbind-Phase2-2.0.3.apk` on a physical phone. An older debug-signed or Play-signed install may require uninstalling before a locally upload-key-signed APK can install; preserve needed data first. The release key has not changed from the locally generated Phase 1 release key.
+3. Install `artifacts/Nearbind-Phase2-2.0.4.apk` on a physical phone. An older debug-signed or Play-signed install may require uninstalling before a locally upload-key-signed APK can install; preserve needed data first. The release key has not changed from the locally generated Phase 1 release key.
 4. Connect to the same private Wi-Fi. Check retained direct trust. For a new group choose one admin, leave any existing admin/group role on the joining device, invite it and compare the six-digit code before confirming.
 5. Send text in both directions, paste on Windows, test camera-photo and screenshot sharing with consent off and on, and confirm reconnect after restart.
 6. Share a PDF and a non-image file using Android's share sheet; select multiple files inside Nearbind. Test one recipient and all trusted devices. Open the received Windows files from history.
@@ -71,3 +71,7 @@ Trackpad is fixed landscape with a compact close control, without the request-ac
 Install both updated companions. Trackpad keeps fixed landscape, now with a dark fullscreen theme and transient system bars rather than white inset backgrounds. Windows approval is requested when opening the controller; a brief toast replaces silent permission/network failure. Direct input uses authenticated UDP again, with serialized HTTP input for relayed connections or unavailable UDP sockets. Approval is rechecked periodically, and all input jobs are canceled when the controller closes. Normal close allows a fresh approval request immediately; Windows rejection/Stop keeps its cooldown. Two-finger taps retain their right-click intent when fingers lift one at a time.
 
 The Windows local session state now exposes input count, latest input time and transport for diagnostics; it never records the typed key or command text. The live test uses a signed harmless `move 0 0` datagram, verifies Windows accepted it after approval, and checks close/reopen requires fresh approval without a rejection cooldown. This verifies the Windows route and session lifecycle, not the actual phone gesture or screen layout. No ADB phone was available for physical Android verification.
+
+## View desktop layout in Android 2.0.4
+
+View desktop is fixed landscape in both the manifest and activity. It uses the same dark fullscreen theme and transient system bars as the repaired trackpad. The persistent bottom approval/disconnection label is removed and replaced by a small close button at the top right. Windows approval and session-stop behavior remain in place. This Android-only update works with the existing Windows 2.0.3 companion; no Windows reinstall is needed. Physical-phone visual verification remains pending because no ADB phone is connected.

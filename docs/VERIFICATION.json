@@ -24,6 +24,16 @@
       "sha256": "ff4600a999c781836597dc4046c2fce80f77ba0ce4397417c2c642d988ff90ec"
     },
     {
+      "name": "Nearbind-Phase2-2.0.4.aab",
+      "bytes": 14255249,
+      "sha256": "d9ebf32cccf3a81a9588b4bb0a261c2e4106f979c512ace1c1d6aef262851613"
+    },
+    {
+      "name": "Nearbind-Phase2-2.0.4.apk",
+      "bytes": 14583926,
+      "sha256": "6891ac323b22be05a0d544e9330ff3da2a6c39d41311214ad1b1a171e37b07fc"
+    },
+    {
       "name": "Nearbind-Phase2-Store-x64.msix",
       "bytes": 16678251,
       "sha256": "bba0c94d87237b8d925543140f48a713e1b310802dd4363526c17ceb96b1fd6b"
@@ -39,9 +49,9 @@
       "sha256": "e8e8c55b056f98a24d834e06b692009e773eda89a0fc7d1c745af3b8d1f926c9"
     }
   ],
-  "build": "phase2-2.0.3",
-  "android_versionCode": 6,
+  "build": "Windows 2.0.3 / Android 2.0.4",
+  "android_versionCode": 7,
   "deferred_feature_recheck": "Notch/media/notifications remain hidden or blocked; phone projection enabled with paired-sender stream/stop API test",
-  "android_manifest_check": "Signed 2.0.3 APK: fixed landscape trackpad, dark fullscreen theme, phone projection components retained",
+  "android_manifest_check": "APK 2.0.4: ScreenMirrorActivity fixed landscape, dark fullscreen theme; compiled DEX contains no old bottom banners and includes desktop-view close control",
   "trackpad_regression": "Packaged Windows: signed UDP input accepted after approval; normal close/reopen requests fresh approval, Windows rejection cooldown preserved"
 }
