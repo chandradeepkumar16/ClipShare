@@ -8,13 +8,18 @@ const {spawn}=require('node:child_process');const fs=require('node:fs');const pa
   for(let i=0;i<100;i++){try{if((await fetch('http://127.0.0.1:52634')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
   browser=await chromium.launch({headless:true,executablePath:'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'});
   const page=await browser.newPage({viewport:{width:1440,height:1000}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.goto('http://127.0.0.1:52634/?notch=1');
-  assert.equal(await page.locator('#btnMinimize').isVisible(),false);
+  await page.goto('http://127.0.0.1:52634/');
+  assert.equal(await page.locator('#btnMinimize').isVisible(),true);
   assert.equal(await page.locator('#mediaIslandCard').isVisible(),false);
-  assert.equal(await page.locator('[data-tab="notifications"]').isVisible(),false);
+  assert.equal(await page.locator('[data-tab="notifications"]').isVisible(),true);
   assert.equal(await page.locator('#mainIsland').evaluate(el=>el.classList.contains('notch')),false);
-  assert.match(await page.locator('#releaseBuild').innerText(),/2.0.3/);
+  assert.match(await page.locator('#releaseBuild').innerText(),/3.0.0/);
   assert.equal(await page.locator('#guideBar').count(),0);await page.locator('[data-tab="devices"]').click();
+  await page.locator('#btnSettings').click();
+  await page.locator('#startupToggle').waitFor();
+  assert.equal(await page.locator('#startupToggle').isChecked(),false);
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await page.locator('[data-tab="notifications"]').click();
   await page.locator('[data-tab="transfers"]').click();
   await page.evaluate(async()=>{const fd=new FormData();fd.append('file',new Blob(['%PDF-1.7 test']),'Browser-test.pdf');await fetch('/api/upload',{method:'POST',body:fd});});
   await page.locator('[data-tab="history"]').click();await page.locator('[data-tab="transfers"]').click();

@@ -1121,7 +1121,8 @@ $script:brushSubtleBorder = Get-Brush "#1EFFFFFF"
 $script:brushDropBorder = Get-Brush "#D90A84FF"
 
 # State Machine
-$script:baseUrl = "http://127.0.0.1:52520"
+$script:baseUrl = "http://127.0.0.1:$($env:NEARBIND_PORT)"
+if (-not $env:NEARBIND_PORT) { $script:baseUrl = "http://127.0.0.1:52520" }
 $script:presentation = "collapsed"  # 'collapsed' | 'peek' | 'expanded'
 $script:selectedTab = "notch"       # 'notch' | 'tray' | 'devices'
 $script:isPinnedOpen = $false

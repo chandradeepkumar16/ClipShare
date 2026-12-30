@@ -57,3 +57,5 @@ test-results.json
 *.zip
 
 .kotlin/
+
+*.tsbuildinfo

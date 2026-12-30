@@ -15,7 +15,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "1501"
-               BuildableName = "ClipShare.app"
+               BuildableName = "NearBind.app"
                BlueprintName = "ClipShare"
                ReferencedContainer = "container:ClipShare.xcodeproj">
             </BuildableReference>
@@ -58,7 +58,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "1501"
-            BuildableName = "ClipShare.app"
+            BuildableName = "NearBind.app"
             BlueprintName = "ClipShare"
             ReferencedContainer = "container:ClipShare.xcodeproj">
          </BuildableReference>
@@ -75,7 +75,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "1501"
-            BuildableName = "ClipShare.app"
+            BuildableName = "NearBind.app"
             BlueprintName = "ClipShare"
             ReferencedContainer = "container:ClipShare.xcodeproj">
          </BuildableReference>

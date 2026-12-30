@@ -35,14 +35,14 @@ export interface PlatformReleaseConfig {
 }
 
 /**
- * Single Source of Truth for the Phase 1 Windows and Android installers.
- * macOS and iOS remain listed as coming-soon platform cards.
+ * Single Source of Truth for NearBind installers across all four platforms.
+ * Current Windows and Android builds are served alongside the website.
  */
 export const RELEASES: Record<PlatformId, PlatformReleaseConfig> = {
   macos: {
     id: 'macos',
     name: 'macOS',
-    version: '1.0.0',
+    version: '3.0.0',
     releaseDate: '2026-12-13',
     availability: 'coming-soon',
     availabilityLabel: 'Coming soon',
@@ -63,51 +63,51 @@ export const RELEASES: Record<PlatformId, PlatformReleaseConfig> = {
   windows: {
     id: 'windows',
     name: 'Windows',
-    version: '1.0.0',
+    version: '3.0.0',
     releaseDate: '2026-12-12',
     availability: 'available',
     availabilityLabel: 'Available',
     sourceType: 'local-dev',
-    fileName: 'NearBind-Setup-1.0.0.exe',
-    downloadUrl: `${import.meta.env.BASE_URL}downloads/NearBind-Setup-1.0.0.exe`,
+    fileName: 'Nearbind-Setup-3.0.0.exe',
+    downloadUrl: `${import.meta.env.BASE_URL}downloads/Nearbind-Setup-3.0.0.exe`,
     fileSize: '15.0 MB',
     minOsVersion: 'Windows 10 / Windows 11',
     architecture: '64-bit (x64)',
     ctaLabel: 'Download for Windows',
-    distributionNote: 'Standalone Windows installer for trusted local pairing, clipboard, screenshots, and image sharing.',
+    distributionNote: 'NSIS installer bundling NearBind server, Edge companion window & WPF notch.',
     releaseNotes: [
-      'Clipboard and link sharing with trusted Android devices',
-      'Local discovery, screenshots, and direct image transfer',
+      'Automatic clipboard text exchange with trusted devices',
+      'Local network discovery and direct file transfer',
       'Windows installer and clean uninstall workflow',
     ],
   },
   android: {
     id: 'android',
     name: 'Android',
-    version: '1.0.0',
+    version: '3.0.0',
     releaseDate: '2026-12-13',
     availability: 'available',
-    availabilityLabel: 'Available · APK Ready',
+    availabilityLabel: 'Preview · APK Ready',
     sourceType: 'local-dev',
-    fileName: 'NearBind.apk',
-    downloadUrl: `${import.meta.env.BASE_URL}downloads/NearBind.apk`,
+    fileName: 'Nearbind-Phase3-3.0.0.apk',
+    downloadUrl: `${import.meta.env.BASE_URL}downloads/Nearbind-Phase3-3.0.0.apk`,
     fileSize: '13.8 MB',
     minOsVersion: 'Android 8.0 (API 26) or later',
     architecture: 'Universal (arm64-v8a / v7a)',
     ctaLabel: 'Download APK',
-    distributionNote: 'Android APK for trusted local pairing, clipboard, screenshots, and image sharing.',
+    distributionNote: 'Signed Android preview APK for local testing on phones and tablets.',
     installHint:
-      'Tap the downloaded NearBind.apk in your Android browser or Files app and allow installing from this browser if prompted.',
+      'Tap the downloaded Nearbind-Phase3-3.0.0.apk in your Android browser or Files app and allow installing from this browser if prompted.',
     releaseNotes: [
       'Nearby device discovery and trusted pairing',
-      'Share text, links, screenshots, and images from Android',
-      'Send to one trusted Windows device',
+      'Share text, photos, PDFs, and files from Android',
+      'Send to one device or to your trusted group',
     ],
   },
   ios: {
     id: 'ios',
     name: 'iOS',
-    version: '1.0.0',
+    version: '3.0.0',
     releaseDate: '2026-12-13',
     availability: 'coming-soon',
     availabilityLabel: 'Coming soon',
@@ -121,7 +121,7 @@ export const RELEASES: Record<PlatformId, PlatformReleaseConfig> = {
     distributionNote:
       'Unsigned device IPA package ready to install onto your iPhone via AltStore, SideStore, or Sideloadly.',
     installHint:
-      'iOS requires app signing for Safari downloads: import NearBind-iOS-1.0.0.ipa into AltStore, SideStore, or Sideloadly on your Mac/PC to sign with your Apple ID and install onto your iPhone.',
+      'An iOS installer is not available yet. A Mac, Xcode, device testing and Apple signing are required.',
     releaseNotes: [
       'SwiftUI companion with local Wi-Fi discovery',
       'Paste and send text to trusted devices',

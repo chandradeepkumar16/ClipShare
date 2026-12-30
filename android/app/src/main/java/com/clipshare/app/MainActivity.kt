@@ -261,7 +261,7 @@ class MainActivity : ComponentActivity() {
         )
 
         // Poll media state from selected/available desktop (direct or Admin-relayed) every 2.5s
-        if (false) lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             while (true) {
                 try {
                     val endpoint = resolvedDesktopEndpoint(selectedMediaDesktopId)
@@ -962,7 +962,7 @@ fun ModernClipScreen(
                 ) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(connectionState.color))
                     Spacer(Modifier.width(10.dp))
-                    Text("Nearbind 2.0.4", fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                    Text("Nearbind 3.0.0", fontWeight = FontWeight.Bold, fontSize = 15.sp,
                         color = Color.White, letterSpacing = (-0.3).sp)
                     Spacer(Modifier.width(8.dp))
                     ConnectionSignalPill(
@@ -984,7 +984,7 @@ fun ModernClipScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             // Live Active Call Banner (Matches iOS Dynamic Island Call Banner)
-            AnimatedVisibility(visible = false) {
+            AnimatedVisibility(visible = activeCall != null) {
                 activeCall?.let { call ->
                     val phaseLabel = when (call.callPhase) {
                         "incoming" -> "Incoming ${call.appName} call"
@@ -1056,7 +1056,7 @@ fun ModernClipScreen(
             }
 
             // Live Media Island Card (ONLY when audio/video is actively playing or paused)
-            AnimatedVisibility(visible = false) {
+            AnimatedVisibility(visible = media.hasMedia && media.title.isNotEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1252,6 +1252,45 @@ fun ModernClipScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             HomeSectionHeader(
+                title = "Notch & notifications",
+                subtitle = if (notificationSyncEnabled && notificationAccessGranted) "Notch and notification sync controls" else "Customize alerts and the top capsule",
+                icon = Icons.Default.Notifications,
+                expanded = showPreferences,
+                onClick = { showPreferences = !showPreferences }
+            )
+            AnimatedVisibility(visible = showPreferences) {
+                Column {
+                    Spacer(Modifier.height(8.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xFF14141C)).border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(18.dp)).padding(14.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Live Dynamic Notch", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Text("Show clipboard, files, calls & alerts in the top capsule",
+                                    color = Color(0xFF9699A3), fontSize = 11.sp)
+                            }
+                            Switch(checked = dynamicNotchEnabled, onCheckedChange = onToggleDynamicNotch)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Notification sync", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Text(if (!notificationSyncEnabled) "Off · choose what to share" else if (notificationAccessGranted) "On · private notifications are filtered" else "Setup required · grant notification access",
+                                    color = Color(0xFF9699A3), fontSize = 11.sp)
+                            }
+                            TextButton(onClick = onOpenNotificationSettings) {
+                                Text(if (notificationSyncEnabled && notificationAccessGranted) "Manage" else "Set up", color = Color(0xFF0A84FF))
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            HomeSectionHeader(
                 title = "Private group",
                 subtitle = when (pairing.role) {
                     "admin" -> "This device is the admin"
@@ -1380,7 +1419,7 @@ fun ModernClipScreen(
                     }
                 }
 
-                if (false && mirroredNotifications.isNotEmpty()) {
+                if (mirroredNotifications.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),

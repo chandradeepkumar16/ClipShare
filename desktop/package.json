@@ -1,6 +1,6 @@
 {
-  "name": "nearbind-phase2-desktop",
-  "version": "2.0.3",
+  "name": "nearbind-phase3-desktop",
+  "version": "3.0.0",
   "description": "NearBind desktop companion for local Wi-Fi clipboard and file sharing",
   "main": "server.js",
   "type": "commonjs",
@@ -15,7 +15,10 @@
       "toast.ps1",
       "native-notification.ps1",
       "clipboard_monitor.ps1",
-      "uninstall.ps1"
+      "uninstall.ps1",
+      "notch.ps1",
+      "media_control.ps1",
+      "tray.ps1"
     ]
   },
   "scripts": {

@@ -796,7 +796,7 @@ class ClipSyncService : Service() {
         badge: String = idleNotchBadge,
         actionKind: String = activeActionKind
     ): Notification {
-        val notchEnabled = false // Phase 1 uses a standard background status notification.
+        val notchEnabled = trustStore.isDynamicNotchEnabled()
         val openIntent = PendingIntent.getActivity(this, 1,
             Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP

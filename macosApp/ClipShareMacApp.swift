@@ -7,9 +7,6 @@ final class ClipShareAppDelegate: NSObject, NSApplicationDelegate {
     private var backgroundActivity: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if #available(macOS 13.0, *), SMAppService.mainApp.status == .enabled {
-            try? SMAppService.mainApp.unregister()
-        }
         backgroundActivity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiatedAllowingIdleSystemSleep],
             reason: "NearBind LAN sync, dynamic notch & background media monitor"

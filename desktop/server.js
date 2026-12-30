@@ -42,9 +42,18 @@ const { NotificationStore, NotificationRelayQueue } = require('./notification-st
 const { EXTENSION_ROUTES, isLocalHost, originPolicy, validToken } = require('./local-auth');
 
 const PORT = Number(process.env.NEARBIND_PORT || 52520);
-const BUILD_ID = 'phase2-2.0.3';
-const NOTCH_ON_STARTUP = false; // Not part of the Phase 2 release.
+const BUILD_ID = 'phase3-3.0.0';
+const NOTCH_ON_STARTUP = process.argv.includes('--notch-on-startup');
 const LOCAL_SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
+
+const { Phase3Settings } = require('./phase3-settings');
+const desktopSettings = new Phase3Settings(path.join(process.env.NEARBIND_DATA_DIR || os.homedir(), '.nearbind_phase3_settings.json'));
+let trayProc = null;
+function startSystemTray() {
+  if (trayProc) return;
+  trayProc=spawn('powershell',['-Sta','-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(appDir,'tray.ps1'),'-SessionToken',LOCAL_SESSION_TOKEN,'-Port',String(PORT),'-AppIcon',path.join(appDir,'icon.ico')],{windowsHide:true,stdio:'ignore'});
+  trayProc.on('exit',()=>{trayProc=null;});
+}
 
 // Persistent Device ID
 const CONFIG_PATH = path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), '.clipshare_id');
@@ -232,10 +241,6 @@ app.use(express.json({ limit: '10mb', verify: (req, res, buffer) => {
 } }));
 app.use('/api/phone-mirror/frame', express.raw({ type: 'image/jpeg', limit: '3mb' }));
 
-// Phase 2 enables files, groups and approved PC control. Other capabilities remain deferred.
-const PHASE_TWO_BLOCKED = /^\/api\/(?:media(?:\/|$)|notifications(?:\/|$)|call(?:\/|$)|window\/minimize$)/;
-app.use((req, res, next) => PHASE_TWO_BLOCKED.test(req.path) ? res.status(404).json({ error: 'Coming in Nearbind' }) : next());
-
 function isLocalRequest(req) {
   return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
 }
@@ -320,6 +325,22 @@ app.use('/api', (req, res, next) => {
 });
 
 app.post('/api/remote/session/stop', (req,res)=>{ remoteSessions.end(req.pairedDeviceId || '');res.json({status:'stopped'}); });
+app.post('/api/window/open',(req,res)=>{if(process.env.NEARBIND_HEADLESS!=='1')launchNativeAppWindow();res.json({status:'opened'});});
+app.get('/api/settings',(req,res)=>res.json(desktopSettings.value));
+app.post('/api/settings',async(req,res)=>{
+  if(typeof req.body?.launchAtLogin!=='boolean')return res.status(400).json({error:'launchAtLogin must be boolean'});
+  const enable=req.body.launchAtLogin;
+  try {
+    if(process.env.NEARBIND_HEADLESS!=='1')await new Promise((resolve,reject)=>{
+      const command=process.pkg ? `"${process.execPath}" --app-window` : `"${process.execPath}" "${__filename}"`;
+      const literal=command.replace(/'/g,"''");
+      const script=enable ? `New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name NearBindPhase3 -Value '${literal}'` : `Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name NearBindPhase3 -ErrorAction SilentlyContinue`;
+      execFile('powershell',['-NoProfile','-Command',script],{windowsHide:true},err=>err?reject(err):resolve());
+    });
+    res.json(desktopSettings.save(enable));
+  }catch(error){res.status(500).json({error:error.message});}
+});
+
 app.get('/api/remote/session', (req, res) => res.json(remoteSessions.snapshot()));
 app.post('/api/remote/session/decide', (req, res) => {
   const decision = remoteSessions.decide(String(req.body?.id || ''), req.body?.accept === true);
@@ -397,6 +418,7 @@ const TOAST_SCRIPT = path.join(appDir, 'toast.ps1');
 let currentToast = null;
 
 function showNativeToast(opts) {
+  if (process.env.NEARBIND_HEADLESS === '1') return;
   if (!fs.existsSync(TOAST_SCRIPT)) return;
   try {
     // Replace any toast already on screen so notifications never stack
@@ -658,9 +680,9 @@ app.get('/api/ping', (req, res) => {
     port: PORT,
     localIp: getLocalIPv4(),
     version: 1,
-    appVersion: '2.0.3',
+    appVersion: '3.0.0',
     buildId: BUILD_ID,
-    capabilities: { files: true, groups: true, pcScreen: true, pcInput: true, notch: false, mediaControl: false, notifications: false, phoneProjection: true }
+    capabilities: { files: true, groups: true, pcScreen: true, pcInput: true, notch: true, mediaControl: true, notifications: true, phoneProjection: true }
   });
 });
 
@@ -2208,7 +2230,7 @@ function queryMediaState(action = 'status', value = -1, forceArt = false, sessio
 
 // One background media sample serves the dashboard and the notch. The WPF
 // helper takes several seconds on some machines, so UI requests never spawn it.
-// Media sampling is deferred until Phase 3.
+if (process.env.NEARBIND_HEADLESS !== '1') setInterval(() => { if (Date.now()-cachedMediaState.updated > 5000) queryMediaState('status'); }, 6000);
 
 app.post('/api/media/browser-sessions', (req, res) => {
   const { clientId, browserName, sessions } = req.body || {};
@@ -2444,6 +2466,7 @@ function shutdownClipShare() {
   if (clipboardMonitorRestart) clearTimeout(clipboardMonitorRestart);
   if (clipboardMonitor) clipboardMonitor.kill();
   try { if (notchProc) notchProc.kill(); } catch (e) {}
+  try { if (trayProc) trayProc.kill(); } catch (e) {}
   try { if (inputPs) inputPs.kill(); } catch (e) {}
   try { server.close(); } catch (e) {}
   try { udpInputServer.close(); } catch (e) {}
@@ -2501,6 +2524,7 @@ app.post('/api/app/uninstall', (req, res) => {
 
   res.json({ status: 'uninstalling' });
   try { if (notchProc) notchProc.kill(); } catch (e) {}
+  try { if (trayProc) trayProc.kill(); } catch (e) {}
   try { if (inputPs) inputPs.kill(); } catch (e) {}
   setTimeout(() => shutdownClipShare(), 150);
 });
@@ -3180,7 +3204,7 @@ udpInputServer.bind(PORT, '0.0.0.0', () => {
 
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`🚀 NearBind Native Window launched on http://127.0.0.1:${PORT}`);
-  if (process.env.NEARBIND_HEADLESS !== '1') launchNativeAppWindow();
+  if (process.env.NEARBIND_HEADLESS !== '1') { launchNativeAppWindow(); startSystemTray(); if (NOTCH_ON_STARTUP) ensureNotchReady().then(()=>{notchActive=true;}).catch(console.error); }
   startBonjourDiscovery();
   if (process.env.NEARBIND_HEADLESS !== '1') startClipboardMonitor();
   console.log('[discovery] manager initialized; mDNS active, subnet fallback every 300s');

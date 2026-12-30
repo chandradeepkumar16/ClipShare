@@ -1,6 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const fs=require('node:fs');const path=require('node:path');const os=require('node:os');const {spawn}=require('node:child_process');
-test('Phase 2 live HTTP: documents, binary data, dedup, history and gated capabilities', {timeout:60000},async()=>{
+test('Phase 3 live HTTP: documents, binary data, dedup, history and gated capabilities', {timeout:60000},async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nearbind-phase2-'));fs.mkdirSync(path.join(dir,'Downloads'));
  const port=52632;const base=`http://127.0.0.1:${port}`;
  const crypto=require('node:crypto'),http=require('node:http');const {PairingManager}=require('./pairing');
@@ -8,20 +8,22 @@ test('Phase 2 live HTTP: documents, binary data, dedup, history and gated capabi
  fs.writeFileSync(path.join(dir,'.clipshare_id'),serverId);
  fs.writeFileSync(path.join(dir,'.nearbind_phase1_pairing.json'),JSON.stringify({role:'admin',peers:[{id:phoneId,name:'Test phone',host:'127.0.0.2',port:52521,key}]}));
  const phone=new PairingManager(path.join(dir,'phone.json'),phoneId,'Test phone',52521);phone.role='admin';phone.peers.set(serverId,{id:serverId,key});
- function phoneRequest(route,body,signed=true,method='POST'){return new Promise((resolve,reject)=>{
-  const q=http.request({hostname:'127.0.0.1',localAddress:'127.0.0.2',port,path:route,method,headers:{'Content-Type':'image/jpeg','Content-Length':body.length,...(signed?phone.sign(serverId,method,route):{})}},res=>{let text='';res.on('data',b=>text+=b);res.on('end',()=>resolve({status:res.statusCode,text}));});q.on('error',reject);q.end(body);
+ function phoneRequest(route,body,signed=true,method='POST',mime='image/jpeg'){return new Promise((resolve,reject)=>{
+  const q=http.request({hostname:'127.0.0.1',localAddress:'127.0.0.2',port,path:route,method,headers:{'Content-Type':mime,'Content-Length':body.length,...(signed?phone.sign(serverId,method,route):{})}},res=>{let text='';res.on('data',b=>text+=b);res.on('end',()=>resolve({status:res.statusCode,text}));});q.on('error',reject);q.end(body);
  });}
 
  const executable=process.env.NEARBIND_TEST_EXE || process.execPath;
  const app=spawn(executable,process.env.NEARBIND_TEST_EXE ? [] : [path.join(__dirname,'server.js')],{env:{...process.env,NEARBIND_PORT:String(port),NEARBIND_DATA_DIR:dir,NEARBIND_HEADLESS:'1'},stdio:['ignore','pipe','pipe']});
+ let shutdown=async()=>{};
  let logs='';app.stdout.on('data',b=>logs+=b);app.stderr.on('data',b=>logs+=b);
  try{
   let html='';for(let i=0;i<100;i++){try{const q=await fetch(base);if(q.ok){html=await q.text();break;}}catch{} await new Promise(r=>setTimeout(r,200));}
   assert.ok(html,logs);const token=html.match(/const localSessionToken = "([a-f0-9]+)"/)?.[1];assert.ok(token,'session bootstrap');
   const headers={'X-ClipShare-Session':token};
   async function json(route,body){return fetch(base+route,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});}
+  shutdown=()=>json('/api/app/quit',{});
   assert.equal((await fetch(base+'/api/notch-state')).status,403);
-  const ping=await(await fetch(base+'/api/ping')).json();assert.equal(ping.buildId,'phase2-2.0.3');assert.equal(ping.capabilities.notch,false);assert.equal(ping.capabilities.mediaControl,false);assert.equal(ping.capabilities.phoneProjection,true);
+  const ping=await(await fetch(base+'/api/ping')).json();assert.equal(ping.buildId,'phase3-3.0.0');assert.equal(ping.capabilities.notch,true);assert.equal(ping.capabilities.mediaControl,true);assert.equal(ping.capabilities.phoneProjection,true);
   assert.equal((await fetch(base+'/api/phone-mirror/status',{headers})).status,200);
   // Reopen must request fresh approval, not inherit the Windows-rejection cooldown.
   let request=await phoneRequest('/api/screen-info',Buffer.alloc(0),true,'GET');assert.equal(request.status,403);
@@ -43,6 +45,12 @@ test('Phase 2 live HTTP: documents, binary data, dedup, history and gated capabi
   assert.equal(JSON.parse(request.text).error,'remote_control_approval_required');
   remote=await(await fetch(base+'/api/remote/session',{headers})).json();
   await json('/api/remote/session/decide',{id:remote.pending[0].id,accept:true});
+  const event={action:'upsert',originDeviceId:phoneId,originDeviceName:'Test phone',notificationId:'n1',appName:'Test app',title:'Test notification',message:'Test body',targetIds:[serverId],timestamp:Date.now()};
+  const eventBody=Buffer.from(JSON.stringify(event));
+  const eventResult=await new Promise((resolve,reject)=>{const q=http.request({hostname:'127.0.0.1',localAddress:'127.0.0.2',port,path:'/api/notifications/event',method:'POST',headers:{'Content-Type':'application/json','Content-Length':eventBody.length,...phone.sign(serverId,'POST','/api/notifications/event'),'X-ClipShare-Content-Signature':phone.signPayload(serverId,eventBody)}},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});q.on('error',reject);q.end(eventBody);});assert.equal(eventResult,200);
+  const inbox=await(await fetch(base+'/api/notifications',{headers})).json();assert.ok(inbox.length>=1);
+  assert.equal((await json('/api/notifications/read',{key:inbox[0].key,read:true})).status,200);
+  assert.equal((await json('/api/notifications/clear',{})).status,200);
   const jpeg=Buffer.from([255,216,255,217]);
   assert.equal((await phoneRequest('/api/phone-mirror/frame',jpeg,false)).status,403);
   assert.equal((await phoneRequest('/api/phone-mirror/frame',jpeg)).status,200);
@@ -51,8 +59,16 @@ test('Phase 2 live HTTP: documents, binary data, dedup, history and gated capabi
   assert.equal((await phoneRequest('/api/phone-mirror/stop',Buffer.alloc(0))).status,200);
   assert.equal((await(await fetch(base+'/api/phone-mirror/status',{headers})).json()).active,false);
 
-  for(const route of ['/api/media','/api/notifications'])assert.equal((await fetch(base+route,{headers})).status,404);
-  for(const route of ['/api/window/minimize','/api/media/control','/api/call/action'])assert.equal((await json(route,{})).status,404);
+  for(const route of ['/api/media','/api/notifications','/api/settings'])assert.equal((await fetch(base+route,{headers})).status,200);
+  assert.equal((await json('/api/settings',{launchAtLogin:'invalid'})).status,400);
+  assert.equal((await(await json('/api/settings',{launchAtLogin:false})).json()).launchAtLogin,false);
+  assert.equal((await json('/api/media/control',{action:'unsupported'})).status,400);
+  const extensionHeaders={'Content-Type':'application/json','X-ClipShare-Extension':'1'};
+  const media=await fetch(base+'/api/media/browser-sessions',{method:'POST',headers:extensionHeaders,body:JSON.stringify({clientId:'test-browser',browserName:'Test',sessions:[{sessionId:'test-session',title:'Test media',playbackStatus:'Paused',sourceType:'browser',canControl:true}]})});assert.equal(media.status,200);
+  const control=await json('/api/media/control',{action:'playpause',sessionId:'test-session'});assert.equal(control.status,200);
+  const commands=await(await fetch(base+'/api/media/browser-commands?clientId=test-browser&waitMs=500',{headers:{'X-ClipShare-Extension':'1'}})).json();assert.equal(commands.commands[0].action,'playpause');
+
+
   for(const [name,bytes] of [['report.pdf',Buffer.from('%PDF-1.7\nNearbind test')],['data.bin',Buffer.from([0,255,127,1,0,23])],['notes.txt',Buffer.from('Unicode: café — hello')]]){
    const upload=()=>{const form=new FormData();form.append('senderName','API test');form.append('file',new Blob([bytes]),name);return fetch(base+'/api/upload',{method:'POST',headers:{...headers,'X-ClipShare-Transfer-Id':name},body:form});};
    const first=await upload();assert.equal(first.status,200);const saved=await first.json();assert.equal(saved.status,'saved');
@@ -67,7 +83,12 @@ test('Phase 2 live HTTP: documents, binary data, dedup, history and gated capabi
   assert.equal((await fetch(base+'/api/remote/session',{headers})).status,200);
   const metrics=await fetch(base+'/api/screen-info',{headers});assert.equal(metrics.status,200);assert.ok((await metrics.json()).width>0);
   const frame=await fetch(base+'/api/screen-frame',{headers});assert.equal(frame.status,200);assert.match(frame.headers.get('content-type'),/image\/jpeg/);assert.ok((await frame.arrayBuffer()).byteLength>100);
-  assert.equal((await fetch(base+'/api/media',{headers})).status,404);
+  assert.equal((await fetch(base+'/api/media',{headers})).status,200);
   await json('/api/transfers/clear',{});state=await(await fetch(base+'/api/notch-state',{headers})).json();assert.equal(state.transferHistory.length,0);
- }finally{app.kill();}
+  if(process.env.NEARBIND_TEST_NOTCH==='1'){
+    assert.equal((await json('/api/window/minimize',{})).status,200);
+    assert.equal((await json('/api/window/minimize',{})).status,200);
+    assert.equal((await json('/api/window/restore',{})).status,200);
+  }
+ }finally{await shutdown().catch(()=>{});await new Promise(r=>setTimeout(r,200));app.kill();}
 });

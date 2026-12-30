@@ -1,0 +1,67 @@
+{
+  "branch": "phase-3",
+  "base_commit": "9a153602b2488f9dc6d36ee88f95ce6c9a894b9a",
+  "dev_reference": "09546ba0a5123572021c33d1086873d9bee8abbf",
+  "published": false,
+  "android": "3.0.0, code 8, signed release APK/AAB; build/lint passed; physical test pending",
+  "windows": "3.0.0 x64 EXE/MSIX built; packaged APIs, notch and browser UI checks passed",
+  "apple": "NOT BUILT: requires macOS/Xcode and signing; source kit is not an installer",
+  "website": "production build passed; preview ZIP only, not hosted",
+  "runtime_gaps": [
+    "Physical Android notifications/calls and OEM capsule behavior",
+    "Live browser-addon/player compatibility",
+    "Apple compile/sign/install/device checks",
+    "Three-device relay and real startup/uninstall acceptance"
+  ],
+  "files": [
+    {
+      "name": "Nearbind-Apple-SOURCE-BUILD-KIT.zip",
+      "bytes": 481952,
+      "sha256": "3ddee114ec7b0cbeea44e839496d0cacf87f8741ff6aecb6bdae548724a8f558"
+    },
+    {
+      "name": "Nearbind-Media-Bridge-Chromium.zip",
+      "bytes": 20000,
+      "sha256": "182ea0c8acdf0c205f98f72060e61e20d5601bfbb376b6a30412ae175c9737f4"
+    },
+    {
+      "name": "Nearbind-Media-Bridge-Firefox.zip",
+      "bytes": 20051,
+      "sha256": "9fff585d702f7e28c4f48fec47cd483f4385739054eb81c6eb1e4b8cc73eb554"
+    },
+    {
+      "name": "Nearbind-Phase3-3.0.0.aab",
+      "bytes": 14261309,
+      "sha256": "22b2cc53e58b4f3f243de36809d41aa5a810212919973a76919dbb996aa14f88"
+    },
+    {
+      "name": "Nearbind-Phase3-3.0.0.apk",
+      "bytes": 14584258,
+      "sha256": "32d6e4dc345108aaa22519e9e676ab65505d3282308f428f3b0cf90d1fbbdbea"
+    },
+    {
+      "name": "Nearbind-Phase3-Store-x64.msix",
+      "bytes": 16743292,
+      "sha256": "2ffe237c9dd2e57f7390b6431b5b75fba833d30f8169cd906da24f633521250f"
+    },
+    {
+      "name": "Nearbind-Setup-3.0.0.exe",
+      "bytes": 16348072,
+      "sha256": "6a37cacca3017216b4d744f4635b7c03f090c80c98a1af1d257fc27b90bbd7ce"
+    },
+    {
+      "name": "Nearbind-Website-Preview.zip",
+      "bytes": 49188166,
+      "sha256": "a91b0eafe83fae21dc8dc00488a2f4104ae5bd0caeeec682a5bf285074c6d795"
+    },
+    {
+      "name": "Phase2-Windows-transfers.png",
+      "bytes": 81231,
+      "sha256": "5042cf9fbcfdc2e398affeccd567f6257a6c08ab34e019694adc6c881597ea00"
+    }
+  ],
+  "desktop_tests": "20 passed, 0 failed",
+  "native_notch": "open, repeated open, restore passed; five WPF layout states passed",
+  "media_bridge": "session registration and play/pause command relay passed; native status helper returned valid JSON",
+  "push_status": "LOCAL ONLY; user requested test before push"
+}

@@ -1,0 +1,60 @@
+# NearBind Phase 3 test candidate
+
+Workspace: `E:\NearBind\phase-3`. Local branch: `phase-3`, based on the latest `phase-2` commit `9a15360`. Reference: `dev` at `09546ba0`. Nothing has been pushed for this phase. Phase 1 and Phase 2 workspaces are unchanged.
+
+## Test packages
+
+| Platform | File in artifacts | Status |
+|---|---|---|
+| Windows x64 | Nearbind-Setup-3.0.0.exe | Built; packaged API/browser and native notch checks passed. |
+| Microsoft Store | Nearbind-Phase3-Store-x64.msix | Built and structurally validated; unsigned for Store ingestion. Not submitted. |
+| Android | Nearbind-Phase3-3.0.0.apk | Release signed using the existing upload key; build/lint passed. Physical phone checks pending. |
+| Google Play | Nearbind-Phase3-3.0.0.aab | Signed release bundle built. Not uploaded. |
+| Chromium browsers | Nearbind-Media-Bridge-Chromium.zip and unpacked folder | Packaged from the existing media extension; install manually for testing. |
+| Firefox | Nearbind-Media-Bridge-Firefox.zip and unpacked folder | Packaged with Firefox manifest; temporary addon testing required. |
+| Website | Nearbind-Website-Preview.zip | Static production build with current Windows/APK downloads. Not published. |
+| macOS and iOS | Nearbind-Apple-SOURCE-BUILD-KIT.zip | SOURCE ONLY. No DMG/PKG/IPA was built on Windows. Mac/Xcode and signing are required. |
+
+Android keeps `app.nearbind.phase1`, version 3.0.0, versionCode 8, and signing continuity. Windows retains the Store identity and publisher, MSIX 3.0.0.0. Generated packages, keys and caches are excluded from Git.
+
+## Included implementation
+
+All Windows/Android Phase 1 and Phase 2 sharing, pairing, groups, file history, phone projection and remote-control code remains, including the recent fullscreen/landscape, compact history actions, auto-sharing consent and trackpad transport fixes.
+
+Phase 3 enables the retained Windows notch, media sampling/control, browser media session bridge, notification inbox/read/clear/dismiss flows and supported call-action routes. Android restores the Notch & notifications panel, listener service, per-app exclusions, hidden-content choice, access/setup flow, dynamic foreground capsule presentation, media card and supported call settings. Notification sync remains opt-in and hides content by default. Android/OEM controls promotion of live notifications; a native Dynamic Island appearance is not guaranteed on every phone.
+
+Windows now has a system tray menu for opening/restoring the dashboard, opening the notch, Downloads, optional launch at login and quit. Startup is off by default and changes only when the user selects it. The Settings button also exposes this preference. The duplicate top shortcut row stays removed. Notch can be enabled without restoring the older Phase 2 UI mistakes.
+
+Native macOS/iOS sources from the broader repository are present, including discovery, clipboard/history, files/folders, groups, screen/input, macOS notch/media/menu bar and iOS ReplayKit/Live Activity sources. They have NOT been compiled or run here. Apple project metadata and build scripts were prepared, but source presence does not prove those features work or that Apple will accept a signed release. iOS notification/call behavior is constrained by iOS and is not equivalent to Android access.
+
+## Install and test
+
+1. Quit the existing Windows NearBind fully before installing the 3.0.0 EXE. All versions use port 52520. Installing the candidate replaces the installed app when you choose to do so; the Phase 1/2 source folders remain isolated.
+2. Install the signed 3.0.0 APK. A debug-signed or Google Play-signed existing app may require uninstalling before the local upload-key APK can install. Preserve anything needed first.
+3. Confirm the Phase 3 build label on Windows and Nearbind 3.0.0 on Android. Pair on the same private Wi-Fi. Regression-test text/paste, photos/screenshots, arbitrary/multiple files, drag/drop, groups/relay, resend/delete, phone projection, View desktop and trackpad.
+4. Click Notch Mode in Windows. Check expand/collapse, devices, clipboard, transfer actions, media controls and restore. Check the tray menu. Leave launch at login off unless you want to test it; turn it off again afterwards if desired.
+5. On Android open Notch & notifications. Enable notification sync deliberately, grant notification access, choose recipient devices/excluded apps and decide whether to hide content. Generate a harmless notification. Verify Windows receive/update/read/clear/dismiss, reconnect and excluded/private-content behavior. Turn sync off to confirm sending stops.
+6. Grant phone/call permissions only if testing call actions. Check the phone's supported call/app behavior; do not assume every calling app permits answer/end operations. Capture any unsupported action as a test result.
+7. For Edge/Chrome, open the extensions page, enable developer mode and Load unpacked from `artifacts/Nearbind-Media-Bridge-Chromium`. Play a browser video and test session selection/play/pause from NearBind. For Firefox use `about:debugging`, This Firefox, Load Temporary Add-on and select the Firefox folder's manifest.json. Browser/store signing and publishing are not performed here.
+8. Test the website locally with `npm --prefix website run preview`. Windows/APK downloads are bundled in the preview. Apple cards stay coming soon, not fake download links.
+9. On a Mac, extract the Apple source kit and run `bash scripts/build-apple.sh`. The script builds macOS packaging and an unsigned iOS simulator target. A device IPA requires your real Apple team, provisioned capabilities and an export-options plist supplied through APPLE_TEAM_ID / APPLE_EXPORT_OPTIONS. These steps still need execution on Apple hardware.
+
+## Verification recorded on this host
+
+- Desktop automated suite: pairing, group/registry/history, file integrity, duplicate states, remote consent/stop, notification store/order/relay, settings endpoint validation and opt-in default; live HTTP notification receive/read/clear and browser command relay.
+- Packaged EXE: live APIs including native screen capture and signed phone-frame receive/stop; native notch open, repeated open and restore.
+- WPF notch layout: idle, call, timeline, all-banner and restored states passed. This verifies layout, not real Android calls.
+- Edge browser UI: tabs, Settings startup control, transfers/resend/deletion and no duplicate transfer rows/page errors.
+- Windows media status helper returned valid JSON. Hardware playback behavior still needs the user's live media sessions.
+- Android assembleRelease, bundleRelease and lintRelease passed; release APK signature checked. No connected ADB phone was available.
+- Website production build passed. Extension manifests/scripts and Apple XML/plists received structural checks; these are not substitutes for platform runtime tests.
+
+## Remaining acceptance work
+
+This is a test candidate, not an end-to-end certified release on every platform. Physical Android notification permissions/background behavior, real calls, hardware playback, live browser extension operation, three-device relay and full upgrade/uninstall tests remain. macOS/iOS builds, signing, physical tests and installer generation are blocked by the unavailable Mac/Xcode environment. Linux/other desktop targets remain reference source, not newly verified installers.
+
+Local transport remains HTTP. Pairing/authentication do not establish encrypted transport. Do not change that claim in marketing or privacy documentation without corresponding implementation and verification.
+
+## Rebuild
+
+Run `powershell -ExecutionPolicy Bypass -File .\Build-Phase3.ps1` for Windows/Android/MSIX. It reads the existing protected signing key from Phase 1 without copying it into Git. `scripts/build-apple.sh` is the separate Mac workflow. Packages are local; do not push or submit until the owner finishes testing and asks to proceed.

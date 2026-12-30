@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 DIST_DIR="$SCRIPT_DIR/dist"
 BUILD_DIR="$SCRIPT_DIR/build"
-VERSION="1.0.0"
+VERSION="3.0.0"
 
 echo "==> [1/6] Building NearBind.app (Release)..."
 xcodebuild \
