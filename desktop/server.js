@@ -39,10 +39,11 @@ const { RemoteSessions } = require('./remote-sessions');
 const { upsertDiscoveredPeer } = require('./device-registry');
 const { getGroupConnectionState: resolveGroupConnectionState } = require('./group-connection-state');
 const { NotificationStore, NotificationRelayQueue } = require('./notification-store');
+const { notificationPresentation } = require('./notification-presentation');
 const { EXTENSION_ROUTES, isLocalHost, originPolicy, validToken } = require('./local-auth');
 
 const PORT = Number(process.env.NEARBIND_PORT || 52520);
-const BUILD_ID = 'phase3-3.0.0';
+const BUILD_ID = 'phase3-3.0.1';
 const NOTCH_ON_STARTUP = process.argv.includes('--notch-on-startup');
 const LOCAL_SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
 
@@ -143,7 +144,7 @@ function recordTransfer(entry) {
   saveTransferHistory();
 }
 
-function emitNotchActivity({ title, subtitle = '', kind = 'info', localPath = null, call = null }) {
+function emitNotchActivity({ title, subtitle = '', kind = 'info', localPath = null, call = null, notification = null }) {
   // Keep live call controls visible when unrelated notifications arrive.
   if (activeCallKey && kind !== 'call' && kind !== 'call-ended') return;
   activitySeq += 1;
@@ -155,6 +156,7 @@ function emitNotchActivity({ title, subtitle = '', kind = 'info', localPath = nu
     kind: String(kind || 'info'),
     localPath: localPath || null,
     call: call || null,
+    notification: notification || null,
     time: Date.now()
   };
 }
@@ -680,7 +682,7 @@ app.get('/api/ping', (req, res) => {
     port: PORT,
     localIp: getLocalIPv4(),
     version: 1,
-    appVersion: '3.0.0',
+    appVersion: '3.0.1',
     buildId: BUILD_ID,
     capabilities: { files: true, groups: true, pcScreen: true, pcInput: true, notch: true, mediaControl: true, notifications: true, phoneProjection: true }
   });
@@ -827,8 +829,12 @@ app.post('/api/notifications/event', async (req, res) => {
         && caller.toLowerCase() !== appName.toLowerCase() ? caller.slice(0, 100)
         : safeCallActions.some(action => ['answer', 'decline'].includes(action.id)) ? 'Tap to respond on your phone' : 'Open your phone to answer';
       const endedCall = event.callNotification === true && event.callPhase === 'ended';
-      emitNotchActivity({ title: endedCall ? `${appName} call ended` : call ? (callPhase === 'active' ? `${appName} call in progress` : callPhase === 'outgoing' ? `Calling with ${appName}` : callPhase === 'connecting' ? `Connecting ${appName} call` : `Incoming ${appName} call`) : (event.appName || 'Notification'),
-        subtitle: call || endedCall ? subtitle : String(event.title || 'New notification').slice(0, 100), kind: endedCall ? 'call-ended' : call ? 'call' : 'info', call });
+      if (!call && !endedCall) {
+        emitNotchActivity(notificationPresentation(enriched));
+      } else {
+        emitNotchActivity({ title: endedCall ? `${appName} call ended` : (callPhase === 'active' ? `${appName} call in progress` : callPhase === 'outgoing' ? `Calling with ${appName}` : callPhase === 'connecting' ? `Connecting ${appName} call` : `Incoming ${appName} call`),
+          subtitle, kind: endedCall ? 'call-ended' : 'call', call });
+      }
     }
   }
   let relayed = 0;

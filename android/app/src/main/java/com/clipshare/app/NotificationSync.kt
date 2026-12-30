@@ -43,14 +43,26 @@ import java.util.concurrent.ConcurrentHashMap
 /** User-owned privacy and delivery preferences for notification mirroring. */
 object NotificationSyncPreferences {
     private const val FILE = "notification_sync"
+    private const val DISCLOSURE_VERSION = 1
     private fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-    fun enabled(context: Context) = prefs(context).getBoolean("enabled", false)
+    fun disclosureAccepted(context: Context) = prefs(context).getInt("disclosure_version", 0) == DISCLOSURE_VERSION
+    fun acceptDisclosure(context: Context) { prefs(context).edit().putInt("disclosure_version", DISCLOSURE_VERSION).apply() }
+    fun enabled(context: Context) = disclosureAccepted(context) && prefs(context).getBoolean("enabled", false)
     fun setEnabled(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean("enabled", value).apply()
         if (!value) NotificationSyncOutbox.clear(context)
+        else if (enabled(context)) {
+            ClipShareNotificationListener.instance?.refreshAfterConsent()
+            SimCallMonitor.start(context)
+        }
     }
     fun hideContent(context: Context) = prefs(context).getBoolean("hide_content", true)
-    fun setHideContent(context: Context, value: Boolean) { prefs(context).edit().putBoolean("hide_content", value).apply() }
+    fun setHideContent(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean("hide_content", value).apply()
+        // Refresh active notifications immediately, rather than leaving the old
+        // hidden/full-content snapshot on the desktop until another post arrives.
+        ClipShareNotificationListener.instance?.refreshAfterConsent()
+    }
     fun excluded(context: Context) = prefs(context).getStringSet("excluded", emptySet()).orEmpty()
     fun setExcluded(context: Context, value: Set<String>) { prefs(context).edit().putStringSet("excluded", value.toSet()).apply() }
     /** Empty means all trusted peers except this device; otherwise only these device IDs. */
@@ -89,9 +101,9 @@ class ClipShareNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        val active = activeNotifications.orEmpty()
-        Log.i(TAG, "Listener connected; active=${active.size}, sync=${NotificationSyncPreferences.enabled(this)}, excluded=${NotificationSyncPreferences.excluded(this).size}")
-        Log.i(TAG, "Active packages: ${active.joinToString { it.packageName + "@" + it.user }}")
+        // Binding permission alone is not consent to inspect or share notifications.
+        val active = if (NotificationSyncPreferences.enabled(this)) activeNotifications.orEmpty() else emptyArray()
+        Log.i(TAG, "Listener connected; sync=${NotificationSyncPreferences.enabled(this)}")
         active.forEach { sbn ->
             sourceKeys[eventKey(sbn)] = sbn.key
             // Android may bind/rebind the listener while notifications are already present.
@@ -112,7 +124,15 @@ class ClipShareNotificationListener : NotificationListenerService() {
         capturePostedNotification(sbn, "posted")
     }
 
+    internal fun refreshAfterConsent() {
+        if (!NotificationSyncPreferences.enabled(this)) return
+        // Access may still be binding after the user returns from Android Settings.
+        runCatching { activeNotifications.orEmpty() }.getOrDefault(emptyArray())
+            .forEach { capturePostedNotification(it, "user-enabled") }
+    }
+
     private fun capturePostedNotification(sbn: StatusBarNotification, source: String) {
+        if (!NotificationSyncPreferences.enabled(this)) return
         val notification = sbn.notification
         val isTelephonyCall = isTelephonyCall(sbn)
         val whatsappCallHint = sbn.packageName == "com.whatsapp" && (
@@ -137,10 +157,7 @@ class ClipShareNotificationListener : NotificationListenerService() {
         val extras = notification.extras
         val privateContent = NotificationSyncPreferences.hideContent(this) || notification.visibility == Notification.VISIBILITY_SECRET
         val title = if (privateContent) "New notification" else extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().take(180)
-        val message = if (privateContent) "Content hidden by your NearBind privacy setting" else listOf(
-            extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
-            extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-        ).firstOrNull { !it.isNullOrBlank() }.orEmpty().take(1200)
+        val message = if (privateContent) "Content hidden by your NearBind privacy setting" else notificationMessage(notification)
         val appName = try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString() }
             catch (_: Exception) { sbn.packageName.substringAfterLast('.') }
         val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -222,6 +239,7 @@ class ClipShareNotificationListener : NotificationListenerService() {
             .put("action", "upsert").put("notificationId", eventId)
             .put("packageName", sbn.packageName).put("appName", appName.take(100))
             .put("title", title).put("message", message)
+            .put("contentVisibility", if (NotificationSyncPreferences.hideContent(this)) "user-hidden" else if (notification.visibility == Notification.VISIBILITY_SECRET) "source-private" else "source-provided")
             .put("timestamp", System.currentTimeMillis()).put("revision", System.currentTimeMillis())
             .put("groupKey", sbn.groupKey ?: "").put("groupSummary", notification.flags and Notification.FLAG_GROUP_SUMMARY != 0)
             .put("ongoing", sbn.isOngoing).put("clearable", sbn.isClearable)
@@ -234,6 +252,26 @@ class ClipShareNotificationListener : NotificationListenerService() {
             .put("targetIds", JSONArray(NotificationSyncPreferences.targets(this)))
         NotificationSyncOutbox.enqueue(this, event)
         scope.launch { NotificationSyncOutbox.flush(this@ClipShareNotificationListener) }
+    }
+
+    private fun notificationMessage(notification: Notification): String {
+        val extras = notification.extras
+        // Read only the public notification payload supplied by Android. Android's
+        // sensitive-content redaction and the originating app's privacy remain intact.
+        val conversation = runCatching {
+            androidx.core.app.NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+                ?.messages.orEmpty().mapNotNull { message ->
+                    val text = message.text?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val sender = message.person?.name?.toString()
+                    if (sender.isNullOrBlank()) text else "$sender: $text"
+                }.joinToString("\n")
+        }.getOrDefault("")
+        return listOf(
+            conversation,
+            extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+            extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString("\n"),
+            extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        ).firstOrNull { !it.isNullOrBlank() }.orEmpty().take(4000)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap, reason: Int) {
@@ -270,12 +308,14 @@ class ClipShareNotificationListener : NotificationListenerService() {
     }
 
     internal fun dismissOriginal(notificationId: String) {
+        if (!NotificationSyncPreferences.enabled(this)) return
         val key = sourceKeys[notificationId] ?: activeNotifications.orEmpty().firstOrNull { eventKey(it) == notificationId }?.key ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) cancelNotification(key)
     }
 
     /** Invokes only call actions exposed by the current trusted call notification or direct Telecom SIM controls. */
     internal suspend fun performCallAction(notificationId: String, requestedAction: String): Boolean {
+        if (!NotificationSyncPreferences.enabled(this)) return false
         if (requestedAction !in setOf("answer", "decline", "mute", "unmute", "end")) return false
         if (notificationId == SimCallMonitor.SYNTHETIC_CALL_ID) {
             return performDirectCarrierAction(this, notificationId, requestedAction, SimCallMonitor.currentPhase)
@@ -999,6 +1039,7 @@ object SimCallMonitor {
     }
 
     fun performAction(context: Context, notificationId: String, action: String): Boolean {
+        if (!NotificationSyncPreferences.enabled(context)) return false
         if (notificationId != SYNTHETIC_CALL_ID) return false
         return ClipShareNotificationListener.instance?.performDirectCarrierAction(context, notificationId, action, currentPhase)
             ?: directFallbackAction(context, action)

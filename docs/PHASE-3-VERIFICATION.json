@@ -3,8 +3,8 @@
   "base_commit": "9a153602b2488f9dc6d36ee88f95ce6c9a894b9a",
   "dev_reference": "09546ba0a5123572021c33d1086873d9bee8abbf",
   "published": false,
-  "android": "3.0.0, code 8, signed release APK/AAB; build/lint passed; physical test pending",
-  "windows": "3.0.0 x64 EXE/MSIX built; packaged APIs, notch and browser UI checks passed",
+  "android": "3.0.3 code 11 signed APK/AAB built; installed on the Realme Android 16 phone. Full notification title/body verified on Windows; active-notification privacy refresh implemented.",
+  "windows": "3.0.1 packaged companion updated at D:/nearbindphase3; EXE installer rebuilt. Live inbox title/body, read/unread and dashboard checks passed. Latest activity includes full notification body. Existing MSIX artifact predates this update.",
   "apple": "NOT BUILT: requires macOS/Xcode and signing; source kit is not an installer",
   "website": "production build passed; preview ZIP only, not hosted",
   "runtime_gaps": [
@@ -60,8 +60,94 @@
       "sha256": "5042cf9fbcfdc2e398affeccd567f6257a6c08ab34e019694adc6c881597ea00"
     }
   ],
-  "desktop_tests": "20 passed, 0 failed",
+  "desktop_tests": "23 passed, 0 failed",
   "native_notch": "open, repeated open, restore passed; five WPF layout states passed",
   "media_bridge": "session registration and play/pause command relay passed; native status helper returned valid JSON",
-  "push_status": "LOCAL ONLY; user requested test before push"
+  "push_status": "LOCAL ONLY; user requested test before push",
+  "android_update": {
+    "version": "3.0.3",
+    "versionCode": 11,
+    "applicationId": "app.nearbind.phase1",
+    "minSdk": 26,
+    "targetSdk": 36,
+    "build": "assembleRelease, bundleRelease, lintRelease passed",
+    "lint_errors": 0,
+    "lint_warnings": 66,
+    "signing": "SIGNED: APK v2 verified and certificate matches previous releases; AAB JAR verification passed",
+    "permissions_retained": [
+      "android.permission.ACCESS_NETWORK_STATE",
+      "android.permission.ACCESS_WIFI_STATE",
+      "android.permission.ANSWER_PHONE_CALLS",
+      "android.permission.CHANGE_WIFI_MULTICAST_STATE",
+      "android.permission.FOREGROUND_SERVICE",
+      "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
+      "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
+      "android.permission.INTERNET",
+      "android.permission.MODIFY_AUDIO_SETTINGS",
+      "android.permission.POST_NOTIFICATIONS",
+      "android.permission.POST_PROMOTED_NOTIFICATIONS",
+      "android.permission.READ_EXTERNAL_STORAGE",
+      "android.permission.READ_MEDIA_IMAGES",
+      "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+      "android.permission.READ_PHONE_STATE",
+      "android.permission.SYSTEM_ALERT_WINDOW",
+      "android.permission.VIBRATE"
+    ],
+    "manifest_checks": "All feature permissions retained; notification listener system-protected; no SMS or accessibility permission/service",
+    "device_test": "Final ordinary phone notification delivered to the real Windows app in 0.46 seconds with exact title and body; full body also present in native notch activity data.",
+    "next_step": "Broader device testing remains stopped per owner request. Source updates target phase-3 only; no app-store submission or release publishing performed.",
+    "files": [
+      {
+        "name": "Nearbind-Phase3-3.0.3.apk",
+        "bytes": 14584258,
+        "sha256": "7a667f152258de994bd1c57d027e8188cbd8fd72fc0b4996178380f46aa4e296"
+      },
+      {
+        "name": "Nearbind-Phase3-3.0.3.aab",
+        "bytes": 14265702,
+        "sha256": "e008899f06b0f5fec1c9218490b9d776447fa51b5d9a1b63279782263984a402"
+      },
+      {
+        "name": "Nearbind-Setup-3.0.1.exe",
+        "bytes": 16349678,
+        "sha256": "5f76ead3395a6d134e12e0523f5af3440179a3dd16e1f447dc8b4630a1694889"
+      }
+    ],
+    "signer_certificate_sha256": "9759ca9e99f88ee719f7139ac2ea0eda2700d968e58c92767b87ca5f995b58d7",
+    "startup_fix": "Initialize TrustStore before the first foreground status notification; verified against the real Android 16 startup failure.",
+    "device_smoke_test": {
+      "version": "3.0.2",
+      "versionCode": 10,
+      "model": "RMX3851",
+      "android": "16",
+      "install": "Success",
+      "data_preserved": true,
+      "cold_starts_passed": 2,
+      "current_process_running": true,
+      "fatal_crash_for_current_process": false,
+      "device_service_ping": {
+        "status": "ok",
+        "os": "android",
+        "port": "52520"
+      },
+      "installed_version_verified": true,
+      "ui_automation": "XML dump unavailable; startup screenshot used for visual inspection",
+      "limits": "No new browser-sideload Play Protect verdict or Play review tested; remaining feature flows need acceptance testing.",
+      "visible_version_header": "Nearbind 3.0.2, verified visually from final startup screenshot",
+      "connection_ui": "1 online; PC desktop controls visible in the final screenshot"
+    }
+  },
+  "notification_verification": {
+    "notification_received_on_windows": true,
+    "title_matches": true,
+    "message_matches": true,
+    "delivery_seconds": 0.46,
+    "notch_full_body_present": true,
+    "android_version": "3.0.3",
+    "windows_version": "3.0.1",
+    "broader_testing_stopped_per_user": true
+  },
+  "test_scope": "User stopped broader testing after the notification check. Real calls, phone projection approval, remaining remote-input/media workflows and other unexecuted hardware checks are not marked as passed.",
+  "source_branch_url": "https://github.com/chandradeepkumar16/ClipShare/tree/phase-3",
+  "publication_scope": "published refers to release/store distribution, not the source branch"
 }

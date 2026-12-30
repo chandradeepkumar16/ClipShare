@@ -27,7 +27,12 @@ $window.FindName('ExpandedCallSubtitle').Text = 'Caller name'
 $window.FindName('ExpandedCallDuration').Text = 'Live call · 00:01:30'
 $window.FindName('ExpandedCallEndBtn').Visibility = 'Visible'
 $heights = @{}
-foreach ($scenario in @('idle', 'call', 'call-timeline', 'all-banners', 'restored')) {
+foreach ($scenario in @('idle', 'notification', 'long-notification', 'call', 'call-timeline', 'all-banners', 'restored')) {
+    $notification = $scenario -in @('notification', 'long-notification')
+    $window.FindName('ExpandedNotificationBanner').Visibility = if ($notification) {'Visible'} else {'Collapsed'}
+    $window.FindName('ExpandedNotificationSource').Text = 'Messages · Test phone'
+    $window.FindName('ExpandedNotificationTitle').Text = 'Project chat'
+    $window.FindName('ExpandedNotificationMessage').Text = if ($scenario -eq 'long-notification') { ('A long message line with Unicode café and extra details. ' * 80) } else { "Draft is ready.`nPlease review the blue folder." }
     $call = $scenario -in @('call','call-timeline','all-banners')
     $window.FindName('ExpandedCallBanner').Visibility = if ($call) {'Visible'} else {'Collapsed'}
     $window.FindName('ExpandedCallDuration').Visibility = if ($call) {'Visible'} else {'Collapsed'}
@@ -54,6 +59,8 @@ foreach ($scenario in @('idle', 'call', 'call-timeline', 'all-banners', 'restore
     Write-Output "$scenario passed: height=$height volumeBottom=$([Math]::Round($volumeBottom))"
 }
 if ($heights['call'] -le $heights['idle']) { throw 'Call banner must grow the notch' }
+if ($heights['notification'] -le $heights['idle']) { throw 'Notification message must grow the notch' }
+if ($heights['long-notification'] -gt $heights['idle'] + 280) { throw 'Long notifications must scroll instead of exceeding the screen' }
 if ($heights['call-timeline'] -le $heights['call']) { throw 'Timeline must grow the notch' }
 if ($heights['idle'] -ne $heights['restored']) { throw 'Notch must shrink after banners disappear' }
 $window.Close()

@@ -304,6 +304,10 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                         }
                     }
                     post("/api/call/action") {
+                        if (!NotificationSyncPreferences.enabled(this@ClipboardSyncEngine.context)) {
+                            call.respond(HttpStatusCode.Forbidden, ApiErrorResponse("Notification sync is off on the phone"))
+                            return@post
+                        }
                         val requester = call.request.headers["X-ClipShare-Id"].orEmpty()
                         val state = PairingManager.state.value
                         if (!PairingManager.isTrusted(requester) ||

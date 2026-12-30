@@ -184,6 +184,9 @@ class ClipSyncService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        // The initial foreground notification reads the user's capsule preference.
+        // Initialize that store before building the notification on a cold service start.
+        trustStore = TrustStore(this)
         createNotificationChannel()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(101, buildNotification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
@@ -191,7 +194,6 @@ class ClipSyncService : Service() {
             startForeground(101, buildNotification())
         }
 
-        trustStore = TrustStore(this)
         lastObservedScreenshotId = screenshotPrefs.getLong("last_sent_screenshot_id", -1L)
         syncEngine = ClipboardSyncEngine(this)
         discoveryManager = NetworkDiscoveryManager(this, syncEngine.port)

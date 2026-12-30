@@ -23,7 +23,7 @@ test('Phase 3 live HTTP: documents, binary data, dedup, history and gated capabi
   async function json(route,body){return fetch(base+route,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});}
   shutdown=()=>json('/api/app/quit',{});
   assert.equal((await fetch(base+'/api/notch-state')).status,403);
-  const ping=await(await fetch(base+'/api/ping')).json();assert.equal(ping.buildId,'phase3-3.0.0');assert.equal(ping.capabilities.notch,true);assert.equal(ping.capabilities.mediaControl,true);assert.equal(ping.capabilities.phoneProjection,true);
+  const ping=await(await fetch(base+'/api/ping')).json();assert.equal(ping.buildId,'phase3-3.0.1');assert.equal(ping.capabilities.notch,true);assert.equal(ping.capabilities.mediaControl,true);assert.equal(ping.capabilities.phoneProjection,true);
   assert.equal((await fetch(base+'/api/phone-mirror/status',{headers})).status,200);
   // Reopen must request fresh approval, not inherit the Windows-rejection cooldown.
   let request=await phoneRequest('/api/screen-info',Buffer.alloc(0),true,'GET');assert.equal(request.status,403);

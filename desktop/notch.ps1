@@ -537,7 +537,7 @@ $xaml = @'
               </Border>
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
                 <TextBlock x:Name="PeekAlertTitle" Text="" Foreground="#FFFFFF" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                <TextBlock x:Name="PeekAlertSubtitle" Text="" Foreground="#A8FFFFFF" FontSize="10.5" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="PeekAlertSubtitle" Text="" Foreground="#A8FFFFFF" FontSize="10.5" TextWrapping="Wrap" MaxHeight="28" TextTrimming="CharacterEllipsis"/>
                 <TextBlock x:Name="PeekCallDuration" Text="" Foreground="#63E58B" FontSize="9.5" Visibility="Collapsed"/>
               </StackPanel>
               <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -569,6 +569,16 @@ $xaml = @'
 
             <!-- Priority Banners (Incoming Screenshot Approval / Live Transfer Bar) -->
             <StackPanel Grid.Row="0" Margin="0,0,0,7">
+              <Border x:Name="ExpandedNotificationBanner" Background="#120A84FF" BorderBrush="#330A84FF" BorderThickness="0.8"
+                      CornerRadius="11" Padding="11,8" Margin="0,0,0,6" Visibility="Collapsed">
+                <StackPanel>
+                  <TextBlock x:Name="ExpandedNotificationSource" Foreground="#A8FFFFFF" FontSize="10" TextWrapping="Wrap"/>
+                  <TextBlock x:Name="ExpandedNotificationTitle" Foreground="#FFFFFF" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,3,0,3"/>
+                  <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <TextBlock x:Name="ExpandedNotificationMessage" Foreground="#DCFFFFFF" FontSize="11" TextWrapping="Wrap"/>
+                  </ScrollViewer>
+                </StackPanel>
+              </Border>
               <Border x:Name="ExpandedCallBanner" Background="#1E0A84FF" BorderBrush="#550A84FF" BorderThickness="0.8"
                       CornerRadius="11" Padding="10,7" Margin="0,0,0,6" Visibility="Collapsed">
                 <DockPanel LastChildFill="True">
@@ -995,6 +1005,10 @@ $peekCallEndText = $win.FindName("PeekCallEndText")
 $peekCallDeclineBtn = $win.FindName("PeekCallDeclineBtn")
 $peekCallDeclineText = $win.FindName("PeekCallDeclineText")
 $expandedCallBanner = $win.FindName("ExpandedCallBanner")
+$expandedNotificationBanner = $win.FindName("ExpandedNotificationBanner")
+$expandedNotificationSource = $win.FindName("ExpandedNotificationSource")
+$expandedNotificationTitle = $win.FindName("ExpandedNotificationTitle")
+$expandedNotificationMessage = $win.FindName("ExpandedNotificationMessage")
 $expandedCallTitle = $win.FindName("ExpandedCallTitle")
 $expandedCallSubtitle = $win.FindName("ExpandedCallSubtitle")
 $expandedCallDuration = $win.FindName("ExpandedCallDuration")
@@ -1636,6 +1650,7 @@ function Apply-AlertUI($alert) {
         $peekCallEndBtn.Visibility = [System.Windows.Visibility]::Collapsed
         $peekCallDeclineBtn.Visibility = [System.Windows.Visibility]::Collapsed
         $expandedCallBanner.Visibility = [System.Windows.Visibility]::Collapsed
+        $expandedNotificationBanner.Visibility = [System.Windows.Visibility]::Collapsed
         Update-ExpandedNotchHeight
         return
     }
@@ -1649,6 +1664,19 @@ function Apply-AlertUI($alert) {
     $peekAlertGlyph.Foreground = $tint
     $peekAlertTitle.Text = [string]$alert.title
     $peekAlertSubtitle.Text = [string]$alert.subtitle
+    $hasNotification = $null -ne $alert.notification -and -not $alert.call
+    $expandedNotificationBanner.Visibility = if ($hasNotification) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    if ($hasNotification) {
+        $note = $alert.notification
+        $peekAlertTitle.Text = [string]$note.title
+        $peekAlertSubtitle.Text = [string]$note.message
+        $peekAlertPanel.ToolTip = ([string]$note.title + "`n" + [string]$note.message)
+        $expandedNotificationSource.Text = ([string]$note.appName + " · " + [string]$note.sourceName)
+        $expandedNotificationTitle.Text = [string]$note.title
+        $expandedNotificationMessage.Text = [string]$note.message
+    } else {
+        $peekAlertPanel.ToolTip = $null
+    }
 
     $callActionIds = @()
     if ($alert.call -and $alert.call.actions) { $callActionIds = @($alert.call.actions | ForEach-Object { [string]$_.id }) }

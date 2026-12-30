@@ -830,6 +830,11 @@ fun ModernClipScreen(
     onOpenMediaSettings: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit
 ) {
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+    val installedVersion = remember(appContext) {
+        @Suppress("DEPRECATION")
+        appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName.orEmpty()
+    }
     var textInput by remember { mutableStateOf(initialText) }
     var showIpDialog by remember { mutableStateOf(false) }
     var showSendTargetPicker by remember { mutableStateOf(false) }
@@ -962,7 +967,7 @@ fun ModernClipScreen(
                 ) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(connectionState.color))
                     Spacer(Modifier.width(10.dp))
-                    Text("Nearbind 3.0.0", fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                    Text("Nearbind $installedVersion", fontWeight = FontWeight.Bold, fontSize = 15.sp,
                         color = Color.White, letterSpacing = (-0.3).sp)
                     Spacer(Modifier.width(8.dp))
                     ConnectionSignalPill(

@@ -15,10 +15,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -68,6 +73,7 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                     outline = Color(0xFF737D8C)
                 )) {
                 var enabled by remember { mutableStateOf(prefs.enabled(this)) }
+                var showNotificationDisclosure by remember { mutableStateOf(false) }
                 var pendingEnableAfterAccess by remember { mutableStateOf(false) }
                 var apps by remember { mutableStateOf<List<ExcludableApp>>(emptyList()) }
                 var appsLoaded by remember { mutableStateOf(false) }
@@ -100,6 +106,8 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                         if (event == Lifecycle.Event.ON_RESUME) {
                             accessGranted = prefs.listenerAllowed(this@NotificationSyncSettingsActivity)
                             backgroundAnswerAllowed = Settings.canDrawOverlays(this@NotificationSyncSettingsActivity)
+                            callControlAllowed = checkSelfPermission(android.Manifest.permission.ANSWER_PHONE_CALLS) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                                checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) == android.content.pm.PackageManager.PERMISSION_GRANTED
                             if (accessGranted && pendingEnableAfterAccess) {
                                 enabled = true
                                 prefs.setEnabled(this@NotificationSyncSettingsActivity, true)
@@ -129,6 +137,25 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                         selectedTargets = if (priorTargets.isEmpty()) loaded.map { it.id }.toSet() else priorTargets.intersect(loaded.map { it.id }.toSet())
                     }
                 }
+                if (showNotificationDisclosure) {
+                    AlertDialog(
+                        onDismissRequest = { showNotificationDisclosure = false },
+                        title = { Text("Allow notification sharing?") },
+                        text = { Text("NearBind uses Android notification access to read app names, notification text and supported call actions, including while the app is in the background. When you enable sync, it sends notification events over your local network to your selected trusted devices; your group admin may relay them.\n\nContent is hidden by default. Turning off Hide notification content shares titles and messages, which may contain sensitive information. You can exclude apps and stop sharing at any time using Sync notifications.\n\nNotification access is optional. Clipboard, file sharing, screen viewing and trackpad work without it. Tap Continue to review Android's notification-access setting or enable sharing if access is already granted.", modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) },
+                        confirmButton = { TextButton(onClick = {
+                            showNotificationDisclosure = false
+                            prefs.acceptDisclosure(this@NotificationSyncSettingsActivity)
+                            if (accessGranted) {
+                                enabled = true
+                                prefs.setEnabled(this@NotificationSyncSettingsActivity, true)
+                            } else {
+                                pendingEnableAfterAccess = true
+                                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                            }
+                        }) { Text("Continue") } },
+                        dismissButton = { TextButton(onClick = { showNotificationDisclosure = false }) { Text("Not now") } }
+                    )
+                }
                 Scaffold(topBar = {
                     TopAppBar(title = { Text("Notification sync") }, navigationIcon = {
                         androidx.compose.material3.TextButton(onClick = { finish() }) { Text("Done") }
@@ -144,7 +171,9 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                         }
                         item {
                             PreferenceRow("Sync notifications", "Start or immediately stop sharing", enabled) { value ->
-                                if (value && !accessGranted) {
+                                if (value && !prefs.disclosureAccepted(this@NotificationSyncSettingsActivity)) {
+                                    showNotificationDisclosure = true
+                                } else if (value && !accessGranted) {
                                     pendingEnableAfterAccess = true
                                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                                 }
@@ -166,7 +195,10 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                                 Text(if (accessGranted) "Notification access is allowed" else "Notification access is required", color = MaterialTheme.colorScheme.onSurface)
                                 Text("Android requires you to grant this permission in system settings.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                                 Spacer(Modifier.height(7.dp))
-                                Button(onClick = { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) {
+                                Button(onClick = {
+                                    if (!prefs.disclosureAccepted(this@NotificationSyncSettingsActivity)) showNotificationDisclosure = true
+                                    else startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                }) {
                                     Text(if (accessGranted) "Review access" else "Grant notification access")
                                 }
                                 if (!accessGranted) Text("After granting access, return here to enable sync.", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
