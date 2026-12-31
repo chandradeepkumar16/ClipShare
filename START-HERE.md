@@ -1,3 +1,5 @@
+> **Installed Windows 3.0.9:** full-app transfer progress and real cancellation. See [TRANSFER-PROGRESS-AND-CANCEL.md](TRANSFER-PROGRESS-AND-CANCEL.md). Windows update is installed; macOS changes are source-only in both requested folders. Android remains 3.0.8. No push performed.
+
 > **Installed latest timeout build:** Windows/Android 3.0.8 (Android code 16). Both rebuilt and installed; see [TIMEOUT-RELEASE-3.0.8.json](TIMEOUT-RELEASE-3.0.8.json). Includes the latest imported transfer timeouts. Mac sender must also be rebuilt from the updated macOS source for its timeout changes. No push performed.
 
 > **Latest local test build:** Windows/Android 3.0.7 (Android code 15). See [HIGH-TRANSFER-MERGE.md](HIGH-TRANSFER-MERGE.md) for imported features, installed packages, verification and pending phone pairing. Changes are not pushed.

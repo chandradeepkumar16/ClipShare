@@ -366,24 +366,35 @@ struct MainDashboardView: View {
     }
 
     private var activeTransfersBanner: some View {
+        ScrollView(.vertical) {
         VStack(spacing: 6) {
             ForEach(vm.activeTransfers) { transfer in
                 HStack(spacing: 10) {
-                    Image(systemName: "arrow.up.circle.fill")
+                    Image(systemName: transfer.direction == .sent ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
                         .foregroundStyle(appleBlue)
-                    Text("Sending \(transfer.fileName) to \(transfer.peerName)...")
+                    Text("\(transfer.direction == .sent ? "Sending" : "Receiving") \(transfer.fileName) · \(transfer.peerName)")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     ProgressView(value: transfer.progress)
                         .progressViewStyle(.linear)
-                        .frame(width: 160)
-                    Text("\(Int(transfer.progress * 100))%")
+                        .frame(minWidth: 60, maxWidth: 160)
+                    Text("\(min(99, max(0, Int(transfer.progress * 100))))%")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(secondaryText)
+                    if transfer.direction == .sent {
+                        Button(vm.cancellingTransferIDs.contains(transfer.id) ? "Cancelling…" : "Cancel") {
+                            vm.cancelTransfer(transfer.id)
+                        }
+                        .disabled(vm.cancellingTransferIDs.contains(transfer.id))
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
                 }
             }
         }
+        }
+        .frame(maxHeight: 150)
         .padding(.horizontal, 18)
         .padding(.vertical, 8)
         .background(appleBlue.opacity(0.08))

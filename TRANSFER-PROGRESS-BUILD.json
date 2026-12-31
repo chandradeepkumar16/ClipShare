@@ -1,0 +1,13 @@
+{
+  "progressScriptServed": true,
+  "pairingPreserved": true,
+  "oneInstance": true,
+  "version": "3.0.9",
+  "binaryMatches": true,
+  "installer": "Nearbind-Setup-3.0.9.exe",
+  "sha256": "47460df9d6ea1be310c3fd84e4c11f89763251a25e3638660b3e7bc248375a62",
+  "desktopTestsPassed": 33,
+  "packagedBrowserProgressAndCancellation": "passed",
+  "macOS": "source updated in both folders; not built on Windows",
+  "pushed": false
+}

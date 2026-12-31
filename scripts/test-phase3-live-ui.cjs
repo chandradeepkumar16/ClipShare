@@ -28,6 +28,6 @@ const path=require('node:path');
   assert.equal(await page.locator('#startupToggle').isChecked(),false);
   await page.getByRole('button',{name:'Close',exact:true}).click();
   assert.deepEqual(errors,[]);
-  console.log('PASS: packaged Windows 3.0.8 UI, full notification title/body, read/unread, all dashboard tabs, startup remains off, no page errors');
+  console.log('PASS: packaged Windows 3.0.9 UI, full notification title/body, read/unread, all dashboard tabs, startup remains off, no page errors');
  } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

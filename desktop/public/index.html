@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="icon" type="image/png" href="/icon.png?brand=nearbind">
-<title>Nearbind Phase 3 — 3.0.8</title>
+<title>Nearbind Phase 3 — 3.0.9</title>
 <style>
 
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
@@ -281,10 +281,14 @@
   .screenshot-card { display: none; position: fixed; bottom: 20px; left: 24px; width: min(420px, 92vw); background: rgba(18,18,22,0.95); backdrop-filter: blur(30px); border: 1px solid rgba(255,255,255,0.12); border-radius: 20px; padding: 16px 20px; z-index: 1100; box-shadow: 0 20px 50px rgba(0,0,0,0.8); }
   .screenshot-card.open { display: block; animation: scaleIn 0.25s cubic-bezier(0.16,1,0.3,1); }
   @keyframes scaleIn { from { opacity: 0; transform: translateY(10px) scale(0.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
+#liveTransfers progress { appearance:none; border:0; border-radius:5px; background:#25252b; }
+#liveTransfers progress::-webkit-progress-bar { background:#25252b; border-radius:5px; }
+#liveTransfers progress::-webkit-progress-value { background:#0a84ff; border-radius:5px; transition:width .2s linear; }
+#liveTransfers progress::-moz-progress-bar { background:#0a84ff; border-radius:5px; }
 </style>
 </head>
 <body>
-<div id="releaseBuild" style="position:fixed;right:12px;bottom:4px;color:#aaa;font-size:11px;z-index:9999">Nearbind Phase 3 · 3.0.8 · connected workspace</div>
+<div id="releaseBuild" style="position:fixed;right:12px;bottom:4px;color:#aaa;font-size:11px;z-index:9999">Nearbind Phase 3 · 3.0.9 · connected workspace</div>
   <div class="island-wrap">
     <div class="island" id="mainIsland">
       <!-- Top header bar (macOS Liquid Glass parity) -->
@@ -358,6 +362,7 @@
         <input type="text" id="islandSearch" placeholder="Search synced clips, devices, transfers, or notifications...">
       </div>
 
+      <section id="liveTransfers" aria-label="Active file transfers" hidden></section>
       <!-- Tabs (macOS parity) -->
       <div class="island-tabs" id="islandTabs">
         <button class="island-tab active" data-tab="history">History <span class="count" id="tabCountHistory">0</span></button>
@@ -611,11 +616,20 @@
           const row = document.createElement("div");
           row.className = "transfer-row";
           const kb = item.byteCount ? (item.byteCount > 1048576 ? (item.byteCount / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(item.byteCount / 1024)) + " KB") : "";
-          const meta = [item.direction || "TRANSFER", item.peerName || "", kb, item.statusMessage || item.status || ""].filter(Boolean).join(" • ");
+          const meta = [item.direction || "TRANSFER", item.peerName || "", kb, item.status==="COMPLETED"?"100% complete":null, item.statusMessage || item.status || ""].filter(Boolean).join(" • ");
           const info = document.createElement("div");
           info.style.cssText = "min-width:0;flex:1;";
           info.innerHTML = `<div style="font-weight:600;color:#fff;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(item.fileName || "Transfer")}</div><div style="font-size:11px;color:#86868b;margin-top:2px;">${escapeHtml(meta)}</div>`;
           row.appendChild(info);
+          if (typeof item.progress === "number") {
+            const percent = Math.min(99, Math.max(0, Math.floor(item.progress * 100)));
+            const meter = document.createElement("progress"); meter.max=100; meter.value=percent;
+            meter.style.cssText="width:100%;accent-color:#0a84ff;margin-top:8px";
+            meter.setAttribute("aria-label", `Transfer progress: ${percent}%`); info.appendChild(meter);
+            const label=document.createElement("div");label.textContent=`${percent}%${item.progress>=1?" · Waiting for receiver":""}`;info.appendChild(label);
+            const cancel=document.createElement("button");cancel.className="btn btn-ghost";cancel.textContent="Cancel";
+            cancel.onclick=()=>window.cancelActiveTransfer(item.id,cancel);row.appendChild(cancel);body.appendChild(row);return;
+          }
           if (item.localPath) {
             const btns = document.createElement("div");
             btns.style.cssText = "display:flex;gap:6px;flex-shrink:0;";
@@ -628,7 +642,7 @@
             const resend = document.createElement("button"); resend.className="btn btn-ghost"; resend.textContent="Resend";
             resend.onclick=async()=>{if(!confirm("Resend this file to all connected trusted devices?"))return;
               const response=await fetch("/api/transfers/resend",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:item.id})});
-              const result=await response.json();showToast(response.ok?`Delivered to ${result.okCount} device(s)`:result.error);};
+              const result=await response.json();showToast(result.status==="cancelled"?"Transfer cancelled":response.ok?`Delivered to ${result.okCount} device(s)`:result.error);};
             btns.append(openBtn, showBtn, resend);
             row.appendChild(btns);
           }
@@ -1029,6 +1043,8 @@
                 const res = await fetch("/api/send-file-to-device", { method: "POST", body: formData }).then(r => r.json());
                 if (res && res.status === "ok") {
                   showToast("Sent " + file.name + " to " + (d.name || d.id) + "!");
+                } else if (res && res.status === "cancelled") {
+                  showToast("Transfer cancelled");
                 } else {
                   showToast("Failed to send: " + (res.error || "error"));
                 }
@@ -1239,6 +1255,7 @@
           if (opts.port) fd.append("port", String(opts.port));
           if (opts.targetId) fd.append("targetId", opts.targetId);
           const res = await fetch("/api/send-file-to-device", { method: "POST", body: fd }).then(r => r.json()).catch(() => null);
+          if (res && res.status === "cancelled") { showToast("Transfer cancelled"); return; }
           if (res && res.status === "ok") okCount++;
         }
         showToast(okCount > 0 ? `Sent ${okCount} file(s)` : "Failed to send file");
@@ -1616,7 +1633,7 @@
       for (const file of e.dataTransfer.files) {
         const fd = new FormData(); fd.append("file", file);
         const response = await fetch("/api/send-file-to-device", {method:"POST",body:fd});
-        const result = await response.json(); if (response.ok && result.okCount > 0) sent++;
+        const result = await response.json(); if(result.status === "cancelled"){showToast("Transfer cancelled");return;} if (response.ok && result.okCount > 0) sent++;
       }
       showToast(`Delivered ${sent} of ${e.dataTransfer.files.length} file(s)`);
     });
@@ -1886,5 +1903,6 @@
       }
     }
   </script>
+<script src="/transfer-progress.js"></script>
 </body>
 </html>

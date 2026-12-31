@@ -23,6 +23,13 @@ final class ClipShareMacViewModel: ObservableObject {
     @Published var clipboardHistory: [ClipboardHistoryItem] = []
     @Published var transferHistory: [FileTransferRecord] = []
     @Published var activeTransfers: [ActiveTransferProgress] = []
+    @Published var cancellingTransferIDs = Set<UUID>()
+
+    func cancelTransfer(_ id: UUID) {
+        guard activeTransfers.contains(where: { $0.id == id && $0.direction == .sent }) else { return }
+        cancellingTransferIDs.insert(id)
+        syncEngine.cancelFileTransfer(id)
+    }
     @Published var recentPhotos: [RecentPhotoItem] = []
     @Published var pendingScreenshots: [PendingScreenshot] = []
     @Published var mediaState = MediaState()
@@ -941,7 +948,9 @@ final class ClipShareMacViewModel: ObservableObject {
                 return
             }
 
-            let sentCount = await transmitStaged(staged, to: peer, targetId: targetId, displayName: labelName)
+            let result = await transmitStaged(staged, to: peer, targetId: targetId, displayName: labelName)
+            if result.cancelled { showToast("Transfer cancelled"); return }
+            let sentCount = result.sent
             if sentCount == staged.count {
                 let msg = sentCount == 1 ? "Sent \(staged[0].fileName) to \(labelName)!" : "Sent \(sentCount) files to \(labelName)!"
                 showToast(msg)
@@ -991,7 +1000,9 @@ final class ClipShareMacViewModel: ObservableObject {
 
             var reachedPeers = 0
             for peer in targets {
-                if await transmitStaged(staged, to: peer) > 0 {
+                let result = await transmitStaged(staged, to: peer)
+                if result.cancelled { showToast("Transfer cancelled"); return }
+                if result.sent > 0 {
                     reachedPeers += 1
                 }
             }
@@ -1010,7 +1021,7 @@ final class ClipShareMacViewModel: ObservableObject {
         }
     }
 
-    private func transmitStaged(_ staged: [StagedMacUpload], to peer: DevicePeer, targetId: String? = nil, displayName: String? = nil) async -> Int {
+    private func transmitStaged(_ staged: [StagedMacUpload], to peer: DevicePeer, targetId: String? = nil, displayName: String? = nil) async -> (sent: Int, cancelled: Bool) {
         let labelName = displayName ?? peer.name
         var sentCount = 0
         for item in staged {
@@ -1029,7 +1040,7 @@ final class ClipShareMacViewModel: ObservableObject {
             let transferId = UUID().uuidString
             ActivityLogger.shared.log("Sending \"\(item.fileName)\" to \(labelName) (\(peer.host):\(peer.port), transferId=\(transferId))...")
 
-            let (ok, info) = await syncEngine.sendStagedFile(item, to: peer, transferId: transferId, targetId: targetId) { [weak self] sent, total in
+            let (ok, info) = await syncEngine.sendStagedFile(item, to: peer, transferId: transferId, targetId: targetId, progressID: progressId) { [weak self] sent, total in
                 Task { @MainActor [weak self] in
                     guard let self,
                           let idx = self.activeTransfers.firstIndex(where: { $0.id == progressId }) else { return }
@@ -1040,6 +1051,7 @@ final class ClipShareMacViewModel: ObservableObject {
             }
 
             activeTransfers.removeAll { $0.id == progressId }
+            let cancelled = cancellingTransferIDs.remove(progressId) != nil
 
             let record = FileTransferRecord(
                 id: UUID(),
@@ -1052,18 +1064,22 @@ final class ClipShareMacViewModel: ObservableObject {
                 byteCount: item.byteCount,
                 timestamp: Date(),
                 status: ok ? .completed : .failed,
-                statusMessage: ok ? "Sent to \(labelName)" : info
+                statusMessage: cancelled ? "Cancelled by you" : ok ? "Sent to \(labelName)" : info
             )
             prependTransferRecord(record)
+            if cancelled {
+                return (sentCount, true)
+            }
 
             if ok {
                 sentCount += 1
+                showToast("100% · \(item.fileName) sent")
                 ActivityLogger.shared.log("Sent \"\(item.fileName)\" to \(labelName)", level: .success)
             } else {
                 ActivityLogger.shared.log("Failed sending \"\(item.fileName)\" to \(labelName): \(info)", level: .error)
             }
         }
-        return sentCount
+        return (sentCount, false)
     }
 
     // MARK: - Notch Actions, Dynamic Layout, Drag & Drop, Media & Hardware Volume

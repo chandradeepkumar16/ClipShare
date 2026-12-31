@@ -29,6 +29,21 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
     var onPortChanged: ((UInt16) -> Void)?
 
     private var progressCallbacks: [Int: (Int64, Int64) -> Void] = [:]
+    private var cancellableUploads: [UUID: URLSessionUploadTask] = [:]
+    private var cancelledUploads = Set<UUID>()
+
+    func cancelFileTransfer(_ id: UUID) {
+        progressLock.lock()
+        cancelledUploads.insert(id)
+        let task = cancellableUploads[id]
+        progressLock.unlock()
+        task?.cancel()
+    }
+
+    private func fileTransferCancelled(_ id: UUID) -> Bool {
+        progressLock.lock(); defer { progressLock.unlock() }
+        return cancelledUploads.contains(id)
+    }
     private let progressLock = NSLock()
 
     private lazy var uploadSession: URLSession = {
@@ -2342,8 +2357,15 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
         to peer: DevicePeer,
         transferId: String = UUID().uuidString,
         targetId: String? = nil,
+        progressID: UUID = UUID(),
         onProgress: @escaping (Int64, Int64) -> Void
     ) async -> (Bool, String) {
+        defer {
+            progressLock.lock()
+            cancellableUploads.removeValue(forKey: progressID)
+            cancelledUploads.remove(progressID)
+            progressLock.unlock()
+        }
         guard let url = URL(string: "http://\(formatURLHost(peer.host)):\(peer.port)/api/upload") else {
             return (false, "Invalid peer URL")
         }
@@ -2368,6 +2390,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             let inHandle = try FileHandle(forReadingFrom: staged.tempURL)
             defer { try? inHandle.close() }
             while true {
+                if fileTransferCancelled(progressID) { throw URLError(.cancelled) }
                 let chunk = try inHandle.read(upToCount: 262_144) ?? Data()
                 if chunk.isEmpty { break }
                 hasher.update(data: chunk)
@@ -2418,9 +2441,12 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             let tid = task.taskIdentifier
             progressLock.lock()
             progressCallbacks[tid] = onProgress
+            cancellableUploads[progressID] = task
+            let cancelled = cancelledUploads.contains(progressID)
             progressLock.unlock()
 
             task.resume()
+            if cancelled { task.cancel() }
         }
     }
 

@@ -45,7 +45,7 @@ const { callbackPayload } = require('./callback-payload');
 const { EXTENSION_ROUTES, isLocalHost, originPolicy, validToken } = require('./local-auth');
 
 const PORT = Number(process.env.NEARBIND_PORT || 52520);
-const BUILD_ID = 'phase3-3.0.8';
+const BUILD_ID = 'phase3-3.0.9';
 const NOTCH_ON_STARTUP = process.argv.includes('--notch-on-startup');
 const LOCAL_SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
 
@@ -109,6 +109,7 @@ const TRANSFERS_HISTORY_FILE = path.join((process.env.NEARBIND_DATA_DIR || os.ho
 const trustedSenders = new Set();
 let transferHistory = [];
 const activeTransfers = new Map();
+const transferCancellers = new Map();
 let activitySeq = 0;
 let latestActivity = null;
 let activeCallKey = null;
@@ -438,6 +439,9 @@ app.post('/api/activity-logs/clear', (req, res) => {
 
 const appDir = process.pkg ? path.dirname(process.execPath) : __dirname;
 const UI_HTML = fs.readFileSync(path.join(process.pkg ? __dirname : appDir, 'public', 'index.html'), 'utf8');
+app.get('/transfer-progress.js', (req, res) => {
+  res.type('application/javascript').send(fs.readFileSync(path.join(process.pkg ? __dirname : appDir, 'public', 'transfer-progress.js'), 'utf8'));
+});
 
 // --- Native Windows toast (borderless WPF window, bottom-right) ---
 const TOAST_SCRIPT = path.join(appDir, 'toast.ps1');
@@ -707,7 +711,7 @@ app.get('/api/ping', (req, res) => {
     port: PORT,
     localIp: getLocalIPv4(),
     version: 1,
-    appVersion: '3.0.8',
+    appVersion: '3.0.9',
     buildId: BUILD_ID,
     capabilities: { files: true, groups: true, pcScreen: true, pcInput: true, notch: true, mediaControl: true, notifications: true, phoneProjection: true }
   });
@@ -1597,6 +1601,15 @@ function checkDuplicateUploadTransfer(req,res,next) {
   next();
 }
 
+app.get('/api/transfers/active', (req, res) => res.json(Array.from(activeTransfers.values())));
+app.post('/api/transfers/cancel', (req, res) => {
+  const id = String(req.body?.id || '');
+  const cancel = transferCancellers.get(id);
+  if (!cancel) return res.status(404).json({ error: 'Transfer already finished or cannot be cancelled' });
+  cancel();
+  res.json({ status: 'cancelled', id });
+});
+
 function trackIncomingUploadProgress(req, res, next) {
   const contentLength = Number(req.headers['content-length']) || 0;
   const sock = req.socket;
@@ -1605,13 +1618,19 @@ function trackIncomingUploadProgress(req, res, next) {
     const startBytes = sock.bytesRead || 0;
     activeTransfers.set(tid, {
       id: tid,
-      fileName: 'Incoming File',
+      fileName: safeFileName(req.headers['x-clipshare-file-name'] || 'Incoming File'),
       peerName: 'Network Peer',
       direction: 'RECEIVED',
       progress: 0,
       bytesTransferred: 0,
       totalBytes: contentLength,
       startedAt: Date.now()
+    });
+    transferCancellers.set(tid, () => {
+      recordTransfer({ fileName: activeTransfers.get(tid)?.fileName || 'Incoming File', direction: 'RECEIVED',
+        peerName: 'Network Peer', status: 'CANCELLED', statusMessage: 'Cancelled by you' });
+      req.once('error', () => {});
+      req.destroy(new Error('Transfer cancelled by user'));
     });
     const timer = setInterval(() => {
       const received = Math.max(0, (sock.bytesRead || startBytes) - startBytes);
@@ -1624,6 +1643,7 @@ function trackIncomingUploadProgress(req, res, next) {
     const cleanup = () => {
       clearInterval(timer);
       activeTransfers.delete(tid);
+      transferCancellers.delete(tid);
     };
     res.once('finish', cleanup);
     res.once('close', cleanup);
@@ -1992,11 +2012,13 @@ function sendChunkedHttpUpload(target, uploadSpec, fileName, transferId) {
     });
 
     let settled = false;
+    let cancelled = false;
     let fileStream = null;
     const finish = (res) => {
       if (settled) return;
       settled = true;
       activeTransfers.delete(progressId);
+      transferCancellers.delete(progressId);
       if (fileStream && !fileStream.destroyed) {
         try { fileStream.destroy(); } catch (_) {}
       }
@@ -2027,9 +2049,16 @@ function sendChunkedHttpUpload(target, uploadSpec, fileName, transferId) {
       finish({ ok, status: response.statusCode, error: ok ? '' : `HTTP ${response.statusCode}` });
     });
 
+    transferCancellers.set(progressId, () => {
+      if (settled) return;
+      cancelled = true;
+      request.destroy(new Error('Cancelled by you'));
+      finish({ ok: false, status: 0, error: 'Cancelled by you', cancelled: true });
+    });
+
     request.on('error', (err) => {
       console.error(`❌ Failed sending "${fileName}" to ${target.address}: ${err.message}`);
-      finish({ ok: false, status: 0, error: err.message });
+      finish({ ok: false, status: 0, error: cancelled ? 'Cancelled by you' : err.message, cancelled });
     });
 
     request.on('timeout', () => {
@@ -2113,10 +2142,11 @@ async function dispatchFileAsync(absPath, originalName, targetAddress, targetPor
         localPath: absPath,
         targetId: t.targetId || t.id,
         byteCount: stat.size,
-        status: resInfo.ok ? 'COMPLETED' : 'FAILED',
+        status: resInfo.cancelled ? 'CANCELLED' : resInfo.ok ? 'COMPLETED' : 'FAILED',
         statusMessage: resInfo.ok ? `Sent to ${t.name || t.address}` : resInfo.error
       });
       if (resInfo.ok) okCount++;
+      if (resInfo.cancelled) return { status: 'cancelled', okCount, targetCount: targets.length };
     }
 
     // Outgoing source retained for explicit resend; clear cached copies through management controls.
@@ -2144,6 +2174,7 @@ async function dispatchFileAsync(absPath, originalName, targetAddress, targetPor
 
 function dispatchFile(absPath, originalName, targetAddress, targetPort, res, shouldDelete, targetId = '') {
   dispatchFileAsync(absPath, originalName, targetAddress, targetPort, shouldDelete, targetId).then((result) => {
+    if (result.status === 'cancelled') return res.json({ ...result, file: originalName });
     if (result.status === 'no_targets') {
       return res.status(400).json({ error: result.error });
     }
@@ -2178,6 +2209,7 @@ app.post('/api/send-paths', async (req, res) => {
   let sentFiles = 0;
   for (const fp of uniqueFiles) {
     const r = await dispatchFileAsync(fp, path.basename(fp), address, Number(port) || PORT, false, targetId || '');
+    if (r.status === 'cancelled') return res.json({ status: 'cancelled', fileCount: uniqueFiles.length, sentFiles, targetCount: targets.length });
     if (r.okCount > 0) sentFiles++;
   }
 
