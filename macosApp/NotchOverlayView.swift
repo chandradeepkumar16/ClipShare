@@ -1019,7 +1019,7 @@ struct HardwareNotchView: View {
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 7) {
                 Button {
-                    if vm.mediaState.sourceType == "extension" || vm.mediaState.sourceType == "browserTab" {
+                    if ["extension", "browserTab", "mediaremote", "native"].contains(vm.mediaState.sourceType) {
                         vm.focusActiveMediaTab()
                     }
                 } label: {

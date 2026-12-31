@@ -4,7 +4,7 @@ import java.io.File
 import java.io.InputStream
 
 internal object IncomingFiles {
-    const val MAX_BYTES = 200L * 1024 * 1024
+    const val MAX_BYTES = 10L * 1024 * 1024 * 1024
 
     fun safeName(name: String?): String {
         val value = name?.trim().orEmpty()

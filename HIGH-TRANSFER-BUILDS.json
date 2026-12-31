@@ -1,0 +1,26 @@
+{
+  "windows": "3.0.7",
+  "android": "3.0.7",
+  "androidVersionCode": 15,
+  "installed": true,
+  "physicalPhoneTransfer": "blocked by pairing; user will repair",
+  "appleBuild": "not run on Windows",
+  "gitPushed": false,
+  "artifacts": [
+    {
+      "file": "Nearbind-Setup-3.0.7.exe",
+      "bytes": 16394179,
+      "sha256": "1abf8d2fc452f63dfad382711b7b352557a4aaf07350f87a9372dba0d23d5f73"
+    },
+    {
+      "file": "Nearbind-Phase3-3.0.7.apk",
+      "bytes": 14518990,
+      "sha256": "1865b91b6025c54ffe8dc4a9030408e617c7c889dd30a5712792fbf7c4adea84"
+    },
+    {
+      "file": "Nearbind-Phase3-3.0.7.aab",
+      "bytes": 14201996,
+      "sha256": "72632614caa0c70be6f000ec0b1c6c9c3913b1f15e19893f5ef389163485ea63"
+    }
+  ]
+}

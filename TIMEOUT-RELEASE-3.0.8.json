@@ -1,0 +1,34 @@
+{
+  "windows": "3.0.8",
+  "android": "3.0.8",
+  "androidVersionCode": 16,
+  "desktopTestsPassed": 33,
+  "androidTestsPassed": 5,
+  "androidLintErrors": 0,
+  "androidLintWarnings": 99,
+  "installedVerification": {
+    "windowsBinaryMatches": true,
+    "androidApkMatches": true,
+    "windowsVersion": "3.0.8",
+    "windowsInstances": 1,
+    "windowsPairingFileUnchanged": true
+  },
+  "pushed": false,
+  "artifacts": [
+    {
+      "name": "Nearbind-Setup-3.0.8.exe",
+      "bytes": 16394154,
+      "sha256": "c1799d3eb790b16af7661f8f125a961d67b023720d3448830b349b3bc51bbc7e"
+    },
+    {
+      "name": "Nearbind-Phase3-3.0.8.apk",
+      "bytes": 14518990,
+      "sha256": "43e5d8fe4d660bca8a6d1b1e7a654240e9921c6609a2ff7839e4fb10156c16bb"
+    },
+    {
+      "name": "Nearbind-Phase3-3.0.8.aab",
+      "bytes": 14202022,
+      "sha256": "1b71c2f5547b289a8536bc46b2692beb5aea596fd2260acef9a6316f32a50c80"
+    }
+  ]
+}

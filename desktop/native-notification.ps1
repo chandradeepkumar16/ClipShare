@@ -26,6 +26,7 @@ if ($Action -eq 'show') {
 $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($AppId)
 if ($Action -eq 'remove') {
   if ($Tag) { [Windows.UI.Notifications.ToastNotificationManager]::History.Remove($Tag, $Group, $AppId) }
+  else { [Windows.UI.Notifications.ToastNotificationManager]::History.RemoveGroup($Group, $AppId) }
   exit 0
 }
 function XmlEscape([string]$value) { return [System.Security.SecurityElement]::Escape($value) }

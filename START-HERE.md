@@ -1,3 +1,7 @@
+> **Installed latest timeout build:** Windows/Android 3.0.8 (Android code 16). Both rebuilt and installed; see [TIMEOUT-RELEASE-3.0.8.json](TIMEOUT-RELEASE-3.0.8.json). Includes the latest imported transfer timeouts. Mac sender must also be rebuilt from the updated macOS source for its timeout changes. No push performed.
+
+> **Latest local test build:** Windows/Android 3.0.7 (Android code 15). See [HIGH-TRANSFER-MERGE.md](HIGH-TRANSFER-MERGE.md) for imported features, installed packages, verification and pending phone pairing. Changes are not pushed.
+
 > **Installed callback update:** [CALLBACK-SETUP.md](CALLBACK-SETUP.md) covers Windows 3.0.3 / Android 3.0.6 (code 14). Both are installed, callback permissions are enabled, and a Windows-to-phone preview passed without placing a call. Android's callback page now matches NearBind's dark UI. Earlier deployment notes below describe previous versions.
 
 > **Latest imported-project build:** see [BUILD-UPDATED.md](BUILD-UPDATED.md). Windows 3.0.2 and signed Android 3.0.4 (code 12) were built from this folder and deployed. The earlier notes below are historical.

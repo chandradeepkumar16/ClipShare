@@ -27,6 +27,12 @@ struct ValidatedFile {
     let data: Data
 }
 
+struct ValidatedFileInfo {
+    let sanitizedFileName: String
+    let kind: ReceivedFileKind
+    let mimeType: String
+}
+
 final class FileValidationService {
     static let shared = FileValidationService()
     private init() {}
@@ -120,6 +126,73 @@ final class FileValidationService {
         return .failure(.unsupportedFormat)
     }
 
+    /// Memory-safe validation from a file URL (reads only header bytes for type/signature detection).
+    func validateFile(at fileURL: URL, originalFileName: String, declaredContentType: String? = nil, allowAnyNonEmptyDocument: Bool = false) -> Result<ValidatedFileInfo, FileValidationError> {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        guard size > 0 else {
+            return .failure(.emptyFile)
+        }
+
+        let cleanedName = sanitizeFileName(originalFileName)
+        let ext = (cleanedName as NSString).pathExtension.lowercased()
+
+        if blockedExecutableExtensions.contains(ext) {
+            return .failure(.unsupportedFormat)
+        }
+
+        let prefixData: Data
+        if let fh = try? FileHandle(forReadingFrom: fileURL) {
+            defer { try? fh.close() }
+            prefixData = (try? fh.read(upToCount: 4096)) ?? Data()
+        } else {
+            return .failure(.emptyFile)
+        }
+
+        if let imgInfo = detectImageFormat(data: prefixData) {
+            guard isValidImageFile(at: fileURL) else {
+                return .failure(.corruptedImage)
+            }
+            let finalName = ensureExtension(cleanedName, preferredExt: imgInfo.ext, allowedExts: imgInfo.aliases)
+            return .success(ValidatedFileInfo(
+                sanitizedFileName: finalName,
+                kind: .image,
+                mimeType: imgInfo.mime
+            ))
+        }
+
+        if isPDFData(prefixData) {
+            guard let pdf = PDFDocument(url: fileURL), pdf.pageCount > 0 else {
+                return .failure(.corruptedPDF)
+            }
+            let finalName = ensureExtension(cleanedName, preferredExt: "pdf", allowedExts: ["pdf"])
+            return .success(ValidatedFileInfo(
+                sanitizedFileName: finalName,
+                kind: .pdf,
+                mimeType: "application/pdf"
+            ))
+        }
+
+        let lowerMime = (declaredContentType ?? "").lowercased()
+        if photoExtensions.contains(ext) || lowerMime.hasPrefix("image/") {
+            return .failure(.corruptedImage)
+        }
+        if ext == "pdf" || lowerMime == "application/pdf" {
+            return .failure(.corruptedPDF)
+        }
+
+        if supportedOtherExtensions.contains(ext) || lowerMime.hasPrefix("text/") || allowAnyNonEmptyDocument {
+            let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? declaredContentType ?? "application/octet-stream"
+            return .success(ValidatedFileInfo(
+                sanitizedFileName: cleanedName,
+                kind: .other,
+                mimeType: mime
+            ))
+        }
+
+        return .failure(.unsupportedFormat)
+    }
+
     // MARK: - Helpers
 
     private func ensureExtension(_ name: String, preferredExt: String, allowedExts: Set<String>) -> String {
@@ -184,6 +257,19 @@ final class FileValidationService {
             return width > 0 && height > 0
         }
         return NSImage(data: data) != nil
+    }
+
+    private func isValidImageFile(at url: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetCount(source) > 0 else {
+            return NSImage(contentsOf: url) != nil
+        }
+        if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = props[kCGImagePropertyPixelWidth] as? Int,
+           let height = props[kCGImagePropertyPixelHeight] as? Int {
+            return width > 0 && height > 0
+        }
+        return NSImage(contentsOf: url) != nil
     }
 
     private func isPDFData(_ data: Data) -> Bool {

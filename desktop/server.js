@@ -45,7 +45,7 @@ const { callbackPayload } = require('./callback-payload');
 const { EXTENSION_ROUTES, isLocalHost, originPolicy, validToken } = require('./local-auth');
 
 const PORT = Number(process.env.NEARBIND_PORT || 52520);
-const BUILD_ID = 'phase3-3.0.5';
+const BUILD_ID = 'phase3-3.0.8';
 const NOTCH_ON_STARTUP = process.argv.includes('--notch-on-startup');
 const LOCAL_SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
 
@@ -707,7 +707,7 @@ app.get('/api/ping', (req, res) => {
     port: PORT,
     localIp: getLocalIPv4(),
     version: 1,
-    appVersion: '3.0.5',
+    appVersion: '3.0.8',
     buildId: BUILD_ID,
     capabilities: { files: true, groups: true, pcScreen: true, pcInput: true, notch: true, mediaControl: true, notifications: true, phoneProjection: true }
   });
@@ -832,14 +832,16 @@ app.post('/api/notifications/event', async (req, res) => {
       if (previous?.callNotification === true) {
         if (activeCallKey === key) {
           activeCallKey = null;
-          emitNotchActivity({ title: `${previous.appName || 'Phone'} call status unavailable`, subtitle: 'Call notification removed on phone', kind: 'call-ended' });
+          emitNotchActivity({ title: `${previous.appName || 'Phone'} call status unavailable`, subtitle: 'Call notification removed on phone', kind: 'call-ended', systemNotification: false });
         }
       } else if (!activeCallKey) {
-        emitNotchActivity({ title: `${event.appName || 'Notification'} dismissed`, subtitle: enriched.sourceName, kind: 'info' });
+        // Dismissal is silent; a delayed removal must not create a new popup.
       }
     } else {
       notificationStore.upsert(enriched);
       callHistoryStore.recordIfMissedOrCallNotification(enriched);
+      const presentLive = await notificationSourceConnected(originId);
+      if (presentLive) {
       showMirroredNotification(enriched);
       const safeCallActions = event.callNotification === true && Array.isArray(event.callActions)
         ? event.callActions.filter(action => action && ['answer', 'decline', 'mute', 'unmute', 'end'].includes(action.id)).map(action => ({ id: action.id, label: String(action.label || action.id).slice(0, 24) }))
@@ -860,6 +862,7 @@ app.post('/api/notifications/event', async (req, res) => {
       } else {
         emitNotchActivity({ title: endedCall ? `${appName} call ended` : (callPhase === 'active' ? `${appName} call in progress` : callPhase === 'outgoing' ? `Calling with ${appName}` : callPhase === 'connecting' ? `Connecting ${appName} call` : `Incoming ${appName} call`),
           subtitle, kind: endedCall ? 'call-ended' : 'call', call, systemNotification: false });
+      }
       }
     }
   }
@@ -1401,17 +1404,42 @@ async function flushNotificationRelayQueue() {
 }
 setInterval(() => { flushNotificationRelayQueue().catch(error => console.warn(`[notifications] queue retry failed: ${error.message}`)); }, 12000).unref();
 
-let systemNotificationQueue = Promise.resolve();
-function dispatchSystemNotification(args) {
-  if (process.env.NEARBIND_HEADLESS === '1' || process.platform !== 'win32') return;
-  systemNotificationQueue = systemNotificationQueue.then(() => new Promise(resolve => {
+function notificationSourceConnected(sourceId) {
+  if (!pairing.isTrusted(sourceId)) return Promise.resolve(false);
+  const peer = discoveredPeers.get(sourceId) || pairing.peers.get(sourceId);
+  const host = peer?.address || peer?.host;
+  if (!host || !peer.port) return Promise.resolve(false);
+  return new Promise(resolve => {
+    const request = http.get({ hostname: host, port: peer.port, path: '/api/ping', timeout: 900 }, response => {
+      let body = '';
+      response.on('data', chunk => { if (body.length < 4096) body += chunk; });
+      response.on('end', () => {
+        try { resolve(response.statusCode === 200 && JSON.parse(body).id === sourceId && pairing.isTrusted(sourceId)); }
+        catch (_) { resolve(false); }
+      });
+      response.on('error', () => resolve(false));
+    });
+    request.on('error', () => resolve(false));
+    request.on('timeout', () => { request.destroy(); resolve(false); });
+  });
+}
+const deliveredMirrored = new Map();
+const systemNotificationQueue = new (require('./notification-delivery'))({ deliver: args => new Promise(resolve => {
     const child = spawn('powershell', args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    const timer = setTimeout(() => { child.kill(); resolve(); }, 8000);
     let errorText = '';
     child.stderr.on('data', chunk => { errorText = (errorText + chunk).slice(-800); });
-    child.on('error', error => { console.warn(`[notifications] Launch failed: ${error.message}`); resolve(); });
-    child.on('exit', code => { if (code) console.warn(`[notifications] Windows notification failed (${code}): ${errorText.trim()}`); resolve(); });
-  })).catch(error => console.warn(`[notifications] ${error.message}`));
+    child.on('error', error => { clearTimeout(timer); console.warn(`[notifications] Launch failed: ${error.message}`); resolve(); });
+    child.on('exit', code => { clearTimeout(timer); if (code) console.warn(`[notifications] Windows notification failed (${code}): ${errorText.trim()}`); resolve(); });
+}) });
+function dispatchSystemNotification(args, key = crypto.randomUUID(), allowed) {
+  if (process.env.NEARBIND_HEADLESS === '1' || process.platform !== 'win32') return;
+  systemNotificationQueue.enqueue(key, args, allowed);
 }
+// Windows retains delivered toasts across app restarts. Do not resurrect an old
+// phone session; notification history remains available inside NearBind.
+dispatchSystemNotification(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(appDir, 'native-notification.ps1'),
+  '-Action', 'remove', '-Group', 'clipshare-notifications']);
 function showActivityNotification(notice) {
   dispatchSystemNotification(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(appDir, 'native-notification.ps1'),
     '-AppName', 'NearBind', '-Title', notice.title, '-Body', notice.body,
@@ -1433,11 +1461,20 @@ function showMirroredNotification(item) {
         args.push('-IconPath', iconPath);
       }
     }
-    dispatchSystemNotification(args);
+    dispatchSystemNotification(args, item.key, async () => {
+      const current = notificationStore.list().find(entry => entry.key === item.key);
+      if (!current || current.revision !== item.revision || Date.now() - item.receivedAt > 10000 ||
+          Date.now() - Number(item.timestamp) > 30000 || !await notificationSourceConnected(item.sourceId)) return false;
+      const fingerprint = JSON.stringify([item.appName, item.title, item.message, item.callPhase]);
+      if (deliveredMirrored.get(item.key)?.fingerprint === fingerprint) return false;
+      deliveredMirrored.set(item.key, { sourceId: item.sourceId, fingerprint });
+      return true;
+    });
   } catch (error) { console.warn(`[notifications] Windows toast failed: ${error.message}`); }
 }
 
 function removeMirroredNotificationToast(key) {
+  deliveredMirrored.delete(key);
   if (!key) return;
   try {
     const tag = crypto.createHash('sha256').update(key).digest('hex').slice(0, 16);
@@ -1446,6 +1483,22 @@ function removeMirroredNotificationToast(key) {
     child.on('error', () => {}); child.unref();
   } catch (_) {}
 }
+
+let checkingNotificationSources = false;
+setInterval(async () => {
+  if (checkingNotificationSources) return;
+  checkingNotificationSources = true;
+  try {
+    const sources = [...new Set([...deliveredMirrored.values()].map(item => item.sourceId))];
+    for (const sourceId of sources) if (!await notificationSourceConnected(sourceId)) {
+      for (const [key, item] of deliveredMirrored) if (item.sourceId === sourceId) {
+        removeMirroredNotificationToast(key);
+        if (activeCallKey === key) activeCallKey = null;
+        if (latestActivity?.notification?.key === key || latestActivity?.call?.sourceId === sourceId) latestActivity = null;
+      }
+    }
+  } finally { checkingNotificationSources = false; }
+}, 5000).unref();
 
 async function relayGroupUpload(filePath, fileName, senderName, senderId, screenshot, targetId = '', transferId = '', sha256Hex = '') {
   if (pairing.role !== 'admin' || !senderId || !pairing.isTrusted(senderId)) return [];
@@ -1470,7 +1523,7 @@ async function relayGroupUpload(filePath, fileName, senderName, senderId, screen
       ...pairing.sign(peer.id, 'POST', route)
     };
     if (sha256Hex) hdrs['X-ClipShare-Sha256'] = sha256Hex;
-    const req = http.request({ hostname: peer.address, port: peer.port, path: route, method: 'POST', timeout: 30000, headers: hdrs }, response => {
+    const req = http.request({ hostname: peer.address, port: peer.port, path: route, method: 'POST', timeout: 600000, headers: hdrs }, response => {
       response.resume();
       response.on('end', () => resolve(response.statusCode >= 200 && response.statusCode < 300));
     });
@@ -1493,7 +1546,7 @@ const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, tempDir),
   filename: (req, file, cb) => cb(null, `${crypto.randomUUID()}_${safeFileName(file.originalname)}`)
 });
-const upload = multer({ storage, limits: { fileSize: 210 * 1024 * 1024, files: 1, parts: 16 } });
+const upload = multer({ storage, limits: { fileSize: 10 * 1024 * 1024 * 1024, files: 1, parts: 16 } });
 
 const pendingStorage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, tempDir),
@@ -1913,10 +1966,20 @@ function resolveDispatchTargets(targetAddress, targetPort, targetId = '') {
   }));
 }
 
-function sendChunkedHttpUpload(target, body, fileName, transferId) {
+function sha256File(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const s = fs.createReadStream(filePath, { highWaterMark: 262144 });
+    s.on('data', chunk => hash.update(chunk));
+    s.on('end', () => resolve(hash.digest('hex')));
+    s.on('error', reject);
+  });
+}
+
+function sendChunkedHttpUpload(target, uploadSpec, fileName, transferId) {
   return new Promise((resolve) => {
     const progressId = `out-${transferId}`;
-    const totalBytes = body.length;
+    const totalBytes = uploadSpec.totalBytes;
     activeTransfers.set(progressId, {
       id: progressId,
       fileName,
@@ -1928,12 +1991,23 @@ function sendChunkedHttpUpload(target, body, fileName, transferId) {
       startedAt: Date.now()
     });
 
-    const boundary = body.__boundary;
+    let settled = false;
+    let fileStream = null;
+    const finish = (res) => {
+      if (settled) return;
+      settled = true;
+      activeTransfers.delete(progressId);
+      if (fileStream && !fileStream.destroyed) {
+        try { fileStream.destroy(); } catch (_) {}
+      }
+      resolve(res);
+    };
+
     const hdrs = {
-      'Content-Type': `multipart/form-data; boundary=${boundary}`,
+      'Content-Type': `multipart/form-data; boundary=${uploadSpec.boundary}`,
       'Content-Length': totalBytes,
       'X-ClipShare-Transfer-Id': transferId,
-      'X-ClipShare-Sha256': body.__sha256,
+      'X-ClipShare-Sha256': uploadSpec.sha256,
       'X-ClipShare-Sender-Name': DEVICE_NAME,
       'X-ClipShare-File-Name': fileName,
       ...pairing.sign(target.id, 'POST', '/api/upload')
@@ -1945,49 +2019,55 @@ function sendChunkedHttpUpload(target, body, fileName, transferId) {
       path: '/api/upload',
       method: 'POST',
       headers: hdrs,
-      timeout: 30000
+      timeout: 600000
     }, (response) => {
       response.resume();
-      activeTransfers.delete(progressId);
       const ok = response.statusCode >= 200 && response.statusCode < 300;
       console.log(`${ok ? '✅ Sent' : '⚠️ Rejected'} "${fileName}" to ${target.address} (HTTP ${response.statusCode})`);
-      resolve({ ok, status: response.statusCode, error: ok ? '' : `HTTP ${response.statusCode}` });
+      finish({ ok, status: response.statusCode, error: ok ? '' : `HTTP ${response.statusCode}` });
     });
 
     request.on('error', (err) => {
-      activeTransfers.delete(progressId);
       console.error(`❌ Failed sending "${fileName}" to ${target.address}: ${err.message}`);
-      resolve({ ok: false, status: 0, error: err.message });
+      finish({ ok: false, status: 0, error: err.message });
     });
 
     request.on('timeout', () => {
-      activeTransfers.delete(progressId);
       console.error(`⏱ Timeout sending "${fileName}" to ${target.address}`);
       request.destroy();
-      resolve({ ok: false, status: 0, error: 'Timeout' });
+      finish({ ok: false, status: 0, error: 'Timeout' });
     });
 
-    const CHUNK_SIZE = 65536;
-    let offset = 0;
-    function writeNext() {
-      while (offset < totalBytes) {
-        const end = Math.min(offset + CHUNK_SIZE, totalBytes);
-        const slice = body.subarray(offset, end);
-        offset = end;
-        const entry = activeTransfers.get(progressId);
-        if (entry) {
-          entry.bytesTransferred = offset;
-          entry.progress = totalBytes > 0 ? Math.min(1, offset / totalBytes) : 1;
-        }
-        const canContinue = request.write(slice);
-        if (!canContinue) {
-          request.once('drain', writeNext);
-          return;
-        }
+    let sentBytes = uploadSpec.header.length;
+    request.write(uploadSpec.header);
+    fileStream = fs.createReadStream(uploadSpec.filePath, { highWaterMark: 262144 });
+    fileStream.on('data', (chunk) => {
+      sentBytes += chunk.length;
+      const entry = activeTransfers.get(progressId);
+      if (entry) {
+        entry.bytesTransferred = Math.min(sentBytes, totalBytes);
+        entry.progress = totalBytes > 0 ? Math.min(1, entry.bytesTransferred / totalBytes) : 1;
       }
-      request.end();
-    }
-    writeNext();
+      if (!request.write(chunk)) {
+        fileStream.pause();
+        request.once('drain', () => {
+          if (fileStream && !fileStream.destroyed) fileStream.resume();
+        });
+      }
+    });
+    fileStream.on('end', () => {
+      const entry = activeTransfers.get(progressId);
+      if (entry) {
+        entry.bytesTransferred = totalBytes;
+        entry.progress = 1;
+      }
+      request.end(uploadSpec.footer);
+    });
+    fileStream.on('error', (err) => {
+      console.error(`❌ Read failed for "${fileName}": ${err.message}`);
+      request.destroy(err);
+      finish({ ok: false, status: 0, error: err.message });
+    });
   });
 }
 
@@ -1999,8 +2079,9 @@ async function dispatchFileAsync(absPath, originalName, targetAddress, targetPor
   }
 
   try {
+    const stat = await fs.promises.stat(absPath);
+    const sha256 = await sha256File(absPath);
     const boundary = '----WebKitFormBoundary' + Math.random().toString(36).substring(2);
-    const fileData = fs.readFileSync(absPath);
     const escapedFileName = String(originalName || 'file').replace(/[\r\n"]/g, '_');
     const header = Buffer.from(
       `--${boundary}\r\n` +
@@ -2010,22 +2091,28 @@ async function dispatchFileAsync(absPath, originalName, targetAddress, targetPor
       `Content-Type: application/octet-stream\r\n\r\n`
     );
     const footer = Buffer.from(`\r\n--${boundary}--\r\n`);
-    const body = Buffer.concat([header, fileData, footer]);
-    body.__boundary = boundary;
-    body.__sha256 = crypto.createHash('sha256').update(fileData).digest('hex');
+    const uploadSpec = {
+      filePath: absPath,
+      fileSize: stat.size,
+      header,
+      footer,
+      totalBytes: header.length + stat.size + footer.length,
+      boundary,
+      sha256
+    };
 
     let okCount = 0;
     for (const t of targets) {
       const transferId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       console.log(`📤 Dispatching "${originalName}" to ${t.address}:${t.port} (transferId=${transferId})`);
-      const resInfo = await sendChunkedHttpUpload(t, body, originalName, transferId);
+      const resInfo = await sendChunkedHttpUpload(t, uploadSpec, originalName, transferId);
       recordTransfer({
         fileName: originalName,
         direction: 'SENT',
         peerName: t.name || t.address,
         localPath: absPath,
         targetId: t.targetId || t.id,
-        byteCount: fileData.length,
+        byteCount: stat.size,
         status: resInfo.ok ? 'COMPLETED' : 'FAILED',
         statusMessage: resInfo.ok ? `Sent to ${t.name || t.address}` : resInfo.error
       });
@@ -2183,9 +2270,12 @@ function mergeMediaSessions(smtcData) {
   const extSessions = [];
   const extBrowsers = new Set();
   for (const bucket of browserClients.values()) {
-    if (bucket.browserName) extBrowsers.add(String(bucket.browserName).toLowerCase());
-    for (const s of (bucket.sessions || [])) {
-      if (s && s.title) extSessions.push(s);
+    const activeSessions = (bucket.sessions || []).filter(s => s && s.title);
+    if (bucket.browserName && activeSessions.length > 0) {
+      extBrowsers.add(String(bucket.browserName).toLowerCase());
+    }
+    for (const s of activeSessions) {
+      extSessions.push(s);
     }
   }
 
@@ -2281,7 +2371,7 @@ function queryMediaState(action = 'status', value = -1, forceArt = false, sessio
   const query = new Promise((resolve, reject) => {
     if (action === 'select_session' && sessionId) {
       selectedMediaSessionId = sessionId;
-      return resolve(mergeMediaSessions({ volume: cachedMediaState.volume, muted: cachedMediaState.muted, sessions: cachedMediaState.sessions.filter(s => s.sourceType === 'smtc') }));
+      return resolve(mergeMediaSessions({ volume: cachedMediaState.volume, muted: cachedMediaState.muted, sessions: cachedMediaState.sessions.filter(s => s.sourceType !== 'extension') }));
     }
 
     pruneStaleBrowserClients();
@@ -2291,7 +2381,7 @@ function queryMediaState(action = 'status', value = -1, forceArt = false, sessio
       const normAction = action === 'setvol' ? 'set_media_volume' : action;
       const extVal = (normAction === 'set_media_volume' && value > 1) ? value / 100.0 : value;
       enqueueBrowserMediaCommand(cid, targetSid, normAction, extVal >= 0 ? extVal : null, position >= 0 ? position : null);
-      return resolve(mergeMediaSessions({ volume: cachedMediaState.volume, muted: cachedMediaState.muted, sessions: cachedMediaState.sessions.filter(s => s.sourceType === 'smtc') }));
+      return resolve(mergeMediaSessions({ volume: cachedMediaState.volume, muted: cachedMediaState.muted, sessions: cachedMediaState.sessions.filter(s => s.sourceType !== 'extension') }));
     }
 
     if (!fs.existsSync(MEDIA_PS_SCRIPT)) {
@@ -2303,7 +2393,7 @@ function queryMediaState(action = 'status', value = -1, forceArt = false, sessio
     if (value >= 0) args.push('-Value', String(value));
     if (position >= 0) args.push('-Position', String(position));
     if (forceArt) args.push('-WithArt');
-    execFile('powershell', args, { timeout: forceArt ? 10000 : 4500, windowsHide: true, encoding: 'utf8' }, (err, stdout) => {
+    execFile('powershell', args, { timeout: forceArt ? 12000 : 6500, windowsHide: true, encoding: 'utf8' }, (err, stdout) => {
       if (!err && stdout && stdout.trim()) {
         try {
           const parsed = JSON.parse(stdout.trim());
@@ -2329,8 +2419,8 @@ function queryMediaState(action = 'status', value = -1, forceArt = false, sessio
         }
       }
       if (action === 'status') {
-        mediaRetryAfter = Date.now() + 15000;
-        console.warn(`[media] status query failed: ${err ? err.message : 'invalid response'}; retrying in 15s`);
+        mediaRetryAfter = Date.now() + 3000;
+        console.warn(`[media] status query failed: ${err ? err.message : 'invalid response'}; retrying in 3s`);
       }
       if (action !== 'status') return reject(new Error(err ? err.message : 'Media control returned no valid response'));
       resolve(cachedMediaState);
@@ -3387,6 +3477,8 @@ const server = app.listen(PORT, '0.0.0.0', () => {
     }
   }, 10000);
 });
+server.requestTimeout = 0;
+server.timeout = 0;
 
 function getLocalIPv4() {
   const interfaces = os.networkInterfaces();

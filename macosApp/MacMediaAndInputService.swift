@@ -58,6 +58,12 @@ final class MacMediaAndInputService {
 
     private var lastArtworkKey = ""
     private var cachedArtwork: NSImage?
+    private var mrArtworkDataByKey: [String: Data] = [:]
+    private var mrLastPositionBySession: [String: (elapsed: Double, timestamp: Date?, rate: Double, duration: Double)] = [:]
+
+    private lazy var mrHandle: UnsafeMutableRawPointer? = {
+        dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW)
+    }()
 
     private var lastScreenJPEG: Data?
     private var lastScreenCapture = Date.distantPast
@@ -299,8 +305,16 @@ final class MacMediaAndInputService {
         lastArtworkKey = key
 
         if !state.artworkUrl.isEmpty {
-            if state.artworkUrl.hasPrefix("data:image/"),
-               let commaIdx = state.artworkUrl.firstIndex(of: ",") {
+            if state.artworkUrl.hasPrefix("mr-art://") {
+                mediaLock.lock()
+                let data = mrArtworkDataByKey[state.artworkUrl]
+                mediaLock.unlock()
+                if let data, let img = NSImage(data: data) {
+                    cachedArtwork = img
+                    return img
+                }
+            } else if state.artworkUrl.hasPrefix("data:image/"),
+                      let commaIdx = state.artworkUrl.firstIndex(of: ",") {
                 let b64 = String(state.artworkUrl[state.artworkUrl.index(after: commaIdx)...])
                 if let data = Data(base64Encoded: b64), let img = NSImage(data: data) {
                     cachedArtwork = img
@@ -506,10 +520,18 @@ final class MacMediaAndInputService {
         let all = (extSessions + filteredLocal).sorted { a, b in
             if a.playing != b.playing { return a.playing && !b.playing }
             if a.sourceType != b.sourceType {
-                if a.sourceType == "extension" { return true }
-                if b.sourceType == "extension" { return false }
-                if a.sourceType == "native" { return true }
-                if b.sourceType == "native" { return false }
+                let rank: (String) -> Int = { st in
+                    switch st {
+                    case "extension": return 0
+                    case "native": return 1
+                    case "mediaremote": return 2
+                    case "browserTab": return 3
+                    default: return 4
+                    }
+                }
+                let ra = rank(a.sourceType)
+                let rb = rank(b.sourceType)
+                if ra != rb { return ra < rb }
             }
             if a.isActiveTab != b.isActiveTab { return a.isActiveTab && !b.isActiveTab }
             return a.updatedAtMs > b.updatedAtMs
@@ -570,10 +592,15 @@ final class MacMediaAndInputService {
             ("com.google.chrome", "com.google.Chrome"),
             ("com.microsoft.edgemac", "com.microsoft.edgemac"),
             ("company.thebrowser.browser", "company.thebrowser.Browser"),
+            ("company.thebrowser.dia", "company.thebrowser.Dia"),
             ("com.vivaldi.vivaldi", "com.vivaldi.Vivaldi"),
             ("com.operasoftware.opera", "com.operasoftware.Opera"),
             ("org.mozilla.firefox", "org.mozilla.firefox"),
             ("org.mozilla.plugincontainer", "org.mozilla.firefox"),
+            ("org.mozilla.librewolf", "org.mozilla.librewolf"),
+            ("app.zen-browser.zen", "app.zen-browser.zen"),
+            ("com.kagi.kagimacos", "com.kagi.kagimacOS"),
+            ("com.duckduckgo.macos.browser", "com.duckduckgo.macos.browser"),
             ("com.apple.webkit", "com.apple.Safari"),
             ("com.apple.safari", "com.apple.Safari"),
             ("com.apple.music", "com.apple.Music"),
@@ -589,15 +616,54 @@ final class MacMediaAndInputService {
         return rawBundleId
     }
 
+    private func executablePath(for pid: pid_t) -> String {
+        guard pid > 0 else { return "" }
+        var buf = [CChar](repeating: 0, count: 4096)
+        let len = proc_pidpath(pid, &buf, UInt32(buf.count))
+        return len > 0 ? String(cString: buf) : ""
+    }
+
+    private func enclosingAppBundleInfo(fromPath path: String) -> (bundleId: String, name: String)? {
+        guard !path.isEmpty else { return nil }
+        // Walk outward for top-level .app (prefer outermost .app rather than Helpers/*.app)
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        var current = ""
+        var outermostAppPath: String?
+        for comp in parts {
+            current += "/\(comp)"
+            if comp.hasSuffix(".app") {
+                outermostAppPath = current
+                break
+            }
+        }
+        guard let appPath = outermostAppPath else { return nil }
+        if let b = Bundle(path: appPath) {
+            let bid = b.bundleIdentifier ?? ""
+            let name = (b.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                ?? (b.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                ?? URL(fileURLWithPath: appPath).deletingPathExtension().lastPathComponent
+            if !bid.isEmpty {
+                return (bid, name)
+            }
+        }
+        let fallbackName = URL(fileURLWithPath: appPath).deletingPathExtension().lastPathComponent
+        return ("app.\(fallbackName.lowercased().replacingOccurrences(of: " ", with: "-"))", fallbackName)
+    }
+
     private func displayNameForBundleId(_ bundleId: String, pid: pid_t) -> String {
         switch bundleId {
         case "com.brave.Browser": return "Brave"
         case "com.google.Chrome": return "Chrome"
         case "com.microsoft.edgemac": return "Edge"
         case "company.thebrowser.Browser": return "Arc"
+        case "company.thebrowser.Dia": return "Dia"
         case "com.vivaldi.Vivaldi": return "Vivaldi"
         case "com.operasoftware.Opera": return "Opera"
         case "org.mozilla.firefox": return "Firefox"
+        case "org.mozilla.librewolf": return "LibreWolf"
+        case "app.zen-browser.zen": return "Zen"
+        case "com.kagi.kagimacOS": return "Orion"
+        case "com.duckduckgo.macos.browser": return "DuckDuckGo"
         case "com.apple.Safari": return "Safari"
         case "com.apple.Music": return "Apple Music"
         case "com.spotify.client": return "Spotify"
@@ -606,13 +672,17 @@ final class MacMediaAndInputService {
         case "com.apple.QuickTimePlayerX": return "QuickTime Player"
         case "com.apple.TV": return "Apple TV"
         default:
-            if let app = NSRunningApplication(processIdentifier: pid),
+            if pid > 0,
+               let app = NSRunningApplication(processIdentifier: pid),
                let loc = app.localizedName, !loc.isEmpty {
                 return loc
             }
             if let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleId }),
                let loc = app.localizedName, !loc.isEmpty {
                 return loc
+            }
+            if pid > 0, let info = enclosingAppBundleInfo(fromPath: executablePath(for: pid)) {
+                return info.name
             }
             return bundleId.split(separator: ".").last.map(String.init) ?? "Audio"
         }
@@ -645,7 +715,11 @@ final class MacMediaAndInputService {
             "com.apple.airplay",
             "com.apple.rapportd",
             "com.apple.avconferenced",
-            "com.apple.soundanalysis"
+            "com.apple.soundanalysis",
+            "com.apple.corespeech",
+            "com.apple.telephonyutilities",
+            "com.apple.mediaremoted",
+            "systemsoundserverd"
         ]
 
         var bundleIds = Set<String>()
@@ -682,9 +756,22 @@ final class MacMediaAndInputService {
             var bidRef: Unmanaged<CFString>?
             var bidSize = UInt32(MemoryLayout<CFString?>.size)
             let bidStatus = AudioObjectGetPropertyData(obj, &bidAddr, 0, nil, &bidSize, &bidRef)
-            let rawBundle = (bidStatus == noErr ? bidRef?.takeRetainedValue() as String? : nil)
+            var rawBundle = (bidStatus == noErr ? bidRef?.takeRetainedValue() as String? : nil)
                 ?? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
                 ?? ""
+
+            let path = executablePath(for: pid)
+            let outerApp = enclosingAppBundleInfo(fromPath: path)
+            if rawBundle.isEmpty || rawBundle.lowercased().contains(".helper") {
+                if let outer = outerApp {
+                    rawBundle = outer.bundleId
+                } else if rawBundle.isEmpty && !path.isEmpty {
+                    let execName = URL(fileURLWithPath: path).lastPathComponent
+                    if !execName.isEmpty {
+                        rawBundle = "proc.\(execName)"
+                    }
+                }
+            }
             guard !rawBundle.isEmpty else { continue }
             let lowerRaw = rawBundle.lowercased()
             if ignoredBundlePrefixes.contains(where: { lowerRaw.hasPrefix($0) }) { continue }
@@ -693,14 +780,141 @@ final class MacMediaAndInputService {
             bundleIds.insert(canonical)
             if seenCanonical.insert(canonical).inserted {
                 let targetPid = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == canonical })?.processIdentifier ?? pid
+                let resolvedName = outerApp?.name.isEmpty == false && displayNameForBundleId(canonical, pid: targetPid) == (canonical.split(separator: ".").last.map(String.init) ?? "Audio")
+                    ? (outerApp?.name ?? displayNameForBundleId(canonical, pid: targetPid))
+                    : displayNameForBundleId(canonical, pid: targetPid)
                 processes.append(ActiveAudioProcess(
                     bundleId: canonical,
-                    displayName: displayNameForBundleId(canonical, pid: targetPid),
+                    displayName: resolvedName,
                     pid: targetPid
                 ))
             }
         }
         return (bundleIds, processes)
+    }
+
+    private func queryMediaRemoteNowPlaying(sysVol: Double, sysMute: Bool) -> MediaSessionItem? {
+        guard let handle = mrHandle,
+              let infoSym = dlsym(handle, "MRMediaRemoteGetNowPlayingInfo"),
+              let playingSym = dlsym(handle, "MRMediaRemoteGetNowPlayingApplicationIsPlaying") else {
+            return nil
+        }
+
+        typealias GetInfoFn = @convention(c) (DispatchQueue, @escaping ([String: Any]?) -> Void) -> Void
+        typealias GetPlayingFn = @convention(c) (DispatchQueue, @escaping (Bool) -> Void) -> Void
+        typealias GetClientFn = @convention(c) (DispatchQueue, @escaping (AnyObject?) -> Void) -> Void
+        typealias GetClientStrFn = @convention(c) (AnyObject) -> Unmanaged<CFString>?
+
+        let getInfo = unsafeBitCast(infoSym, to: GetInfoFn.self)
+        let getPlaying = unsafeBitCast(playingSym, to: GetPlayingFn.self)
+
+        var mrInfo: [String: Any]?
+        var mrIsPlaying = false
+        var clientBundleRaw = ""
+        var clientDisplayRaw = ""
+
+        let group = DispatchGroup()
+        let q = DispatchQueue.global(qos: .utility)
+
+        group.enter()
+        getInfo(q) { info in
+            mrInfo = info
+            group.leave()
+        }
+
+        group.enter()
+        getPlaying(q) { playing in
+            mrIsPlaying = playing
+            group.leave()
+        }
+
+        if let clientSym = dlsym(handle, "MRMediaRemoteGetNowPlayingClient"),
+           let bidSym = dlsym(handle, "MRNowPlayingClientGetBundleIdentifier"),
+           let nameSym = dlsym(handle, "MRNowPlayingClientGetDisplayName") {
+            let getClient = unsafeBitCast(clientSym, to: GetClientFn.self)
+            let getBid = unsafeBitCast(bidSym, to: GetClientStrFn.self)
+            let getName = unsafeBitCast(nameSym, to: GetClientStrFn.self)
+            group.enter()
+            getClient(q) { client in
+                if let client {
+                    clientBundleRaw = (getBid(client)?.takeUnretainedValue() as String?) ?? ""
+                    clientDisplayRaw = (getName(client)?.takeUnretainedValue() as String?) ?? ""
+                }
+                group.leave()
+            }
+        }
+
+        _ = group.wait(timeout: .now() + 0.5)
+        guard let info = mrInfo, !info.isEmpty else { return nil }
+
+        let title = ((info["kMRMediaRemoteNowPlayingInfoTitle"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty || mrIsPlaying else { return nil }
+
+        let artist = ((info["kMRMediaRemoteNowPlayingInfoArtist"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let album = ((info["kMRMediaRemoteNowPlayingInfoAlbum"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let duration = max(0, (info["kMRMediaRemoteNowPlayingInfoDuration"] as? Double) ?? 0)
+        let baseElapsed = max(0, (info["kMRMediaRemoteNowPlayingInfoElapsedTime"] as? Double) ?? 0)
+        let playbackRate = (info["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? Double) ?? (mrIsPlaying ? 1.0 : 0.0)
+        let ts = info["kMRMediaRemoteNowPlayingInfoTimestamp"] as? Date
+        let effectivePlaying = mrIsPlaying || playbackRate > 0.01
+
+        var elapsed = baseElapsed
+        if effectivePlaying, let ts, playbackRate > 0 {
+            elapsed = max(0, baseElapsed + Date().timeIntervalSince(ts) * playbackRate)
+        }
+        if duration > 0 {
+            elapsed = min(duration, elapsed)
+        }
+
+        let canonicalBundle = canonicalAppBundleId(for: clientBundleRaw)
+        let runningPid = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == canonicalBundle })?.processIdentifier ?? 0
+        let friendlyApp: String = {
+            if !canonicalBundle.isEmpty {
+                let d = displayNameForBundleId(canonicalBundle, pid: runningPid)
+                if !d.isEmpty && d != "Audio" { return d }
+            }
+            if !clientDisplayRaw.isEmpty { return clientDisplayRaw }
+            return "Mac Media"
+        }()
+
+        let sid = "mr:\(canonicalBundle.isEmpty ? friendlyApp.lowercased() : canonicalBundle)"
+        var artMarker = ""
+        if let artData = info["kMRMediaRemoteNowPlayingInfoArtworkData"] as? Data, !artData.isEmpty {
+            let artId = (info["kMRMediaRemoteNowPlayingInfoArtworkIdentifier"] as? String)
+                ?? (info["kMRMediaRemoteNowPlayingInfoContentItemIdentifier"] as? String)
+                ?? "\(artData.count)"
+            artMarker = "mr-art://\(sid)/\(artId)"
+            mediaLock.lock()
+            if mrArtworkDataByKey.count > 12 { mrArtworkDataByKey.removeAll() }
+            mrArtworkDataByKey[artMarker] = artData
+            mrLastPositionBySession[sid] = (elapsed: elapsed, timestamp: Date(), rate: playbackRate, duration: duration)
+            mediaLock.unlock()
+        } else {
+            mediaLock.lock()
+            mrLastPositionBySession[sid] = (elapsed: elapsed, timestamp: Date(), rate: playbackRate, duration: duration)
+            mediaLock.unlock()
+        }
+
+        let displayArtist = !artist.isEmpty ? artist : (!album.isEmpty ? album : friendlyApp)
+        return MediaSessionItem(
+            sessionId: sid,
+            sourceType: "mediaremote",
+            browserOrApp: friendlyApp,
+            siteName: friendlyApp,
+            title: title.isEmpty ? friendlyApp : title,
+            artist: displayArtist,
+            status: effectivePlaying ? "Playing" : "Paused",
+            playing: effectivePlaying,
+            currentTime: (elapsed * 10).rounded() / 10,
+            duration: (duration * 10).rounded() / 10,
+            volume: sysVol,
+            muted: sysMute,
+            artworkUrl: artMarker,
+            isActiveTab: true,
+            canSeek: duration > 0,
+            canControlVolume: true,
+            canNextPrev: true
+        )
     }
 
     private func collectWindowTitlesByPID() -> [pid_t: [String]] {
@@ -729,6 +943,8 @@ final class MacMediaAndInputService {
         let activeAudio = detectActiveOutputAudio()
         let sysVol = Double(getSystemVolume().volume)
         let sysMute = getSystemMute()
+
+        var mrSession = queryMediaRemoteNowPlaying(sysVol: sysVol, sysMute: sysMute)
 
         if running.contains("com.apple.Music"), let music = queryAppleMusic() {
             found.append(music)
@@ -769,6 +985,7 @@ final class MacMediaAndInputService {
         for browser in chromiumBrowsers where running.contains(browser.bundleId) {
             if extSessionBrowsers.contains(browser.displayName.lowercased()) { continue }
             let hasAudio = activeAudio.bundleIds.contains(browser.bundleId)
+                || (mrSession?.playing == true && mrSession?.browserOrApp.lowercased() == browser.displayName.lowercased())
             mediaLock.lock()
             let cached = browserTabCache[browser.bundleId]
             mediaLock.unlock()
@@ -799,6 +1016,7 @@ final class MacMediaAndInputService {
 
         if running.contains("com.apple.Safari") && !extSessionBrowsers.contains("safari") {
             let safariAudio = activeAudio.bundleIds.contains("com.apple.Safari")
+                || (mrSession?.playing == true && mrSession?.browserOrApp.lowercased() == "safari")
             mediaLock.lock()
             let cached = browserTabCache["com.apple.Safari"]
             mediaLock.unlock()
@@ -817,6 +1035,52 @@ final class MacMediaAndInputService {
                 sessions = cached?.sessions ?? []
             }
             found.append(contentsOf: sessions)
+        }
+
+        // Integrate MediaRemote system-wide session (covers ALL browsers/players even without Automation or Extension).
+        // If MediaRemote matches a browserTab that lacks timeline/JS metadata, replace/enrich it with MediaRemote's live metadata & controls!
+        if let mr = mrSession {
+            let mrAppLower = mr.browserOrApp.lowercased()
+            let coveredByExtension = extSessionBrowsers.contains(mrAppLower)
+            if !coveredByExtension {
+                let matchingNativeIdx = found.firstIndex(where: {
+                    $0.sourceType == "native" && $0.browserOrApp.lowercased() == mrAppLower
+                })
+                if matchingNativeIdx == nil {
+                    // Check if a browserTab already exists for the same browser without duration/timeline
+                    if let tabIdx = found.firstIndex(where: {
+                        $0.sourceType == "browserTab"
+                            && $0.browserOrApp.lowercased() == mrAppLower
+                            && ($0.playing == mr.playing || $0.title.localizedCaseInsensitiveContains(mr.title) || mr.title.localizedCaseInsensitiveContains($0.title) || found.filter({ $0.browserOrApp.lowercased() == mrAppLower }).count == 1)
+                    }) {
+                        let tab = found[tabIdx]
+                        if tab.duration <= 0 || mr.playing {
+                            found[tabIdx] = MediaSessionItem(
+                                sessionId: mr.sessionId,
+                                sourceType: "mediaremote",
+                                browserOrApp: mr.browserOrApp,
+                                siteName: tab.siteName.isEmpty ? mr.siteName : tab.siteName,
+                                title: mr.title.isEmpty ? tab.title : mr.title,
+                                artist: mr.artist,
+                                status: mr.status,
+                                playing: mr.playing,
+                                currentTime: mr.currentTime,
+                                duration: mr.duration,
+                                volume: mr.volume,
+                                muted: mr.muted,
+                                artworkUrl: mr.artworkUrl.isEmpty ? tab.artworkUrl : mr.artworkUrl,
+                                tabUrl: tab.tabUrl,
+                                isActiveTab: mr.isActiveTab || tab.isActiveTab,
+                                canSeek: mr.canSeek,
+                                canControlVolume: mr.canControlVolume,
+                                canNextPrev: mr.canNextPrev
+                            )
+                        }
+                    } else {
+                        found.append(mr)
+                    }
+                }
+            }
         }
 
         // Universal CoreAudio fallback for Firefox, unknown streaming sites, or browsers without Automation permission
@@ -1154,8 +1418,10 @@ final class MacMediaAndInputService {
         guard let raw = runAppleScript(script), !raw.isEmpty else { return [] }
 
         var sessions: [MediaSessionItem] = []
+        var candidateTabs: [(winId: String, tabIdx: String, isActive: Bool, rawTitle: String, urlStr: String, siteInfo: (siteName: String, cleanTitle: String, artworkUrl: String)?)] = []
         var jsProbeCount = 0
         var hasDomPlaying = false
+        let frontBrowser = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleId
 
         for line in raw.split(separator: "\n") {
             let parts = String(line).components(separatedBy: "|")
@@ -1165,10 +1431,28 @@ final class MacMediaAndInputService {
             let isActive = parts[2] == "1"
             let rawTitle = parts[3].trimmingCharacters(in: .whitespacesAndNewlines)
             let urlStr = parts[4...].joined(separator: "|").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let siteInfo = detectKnownMediaSite(urlString: urlStr, rawTitle: rawTitle) else { continue }
+            let lowerUrl = urlStr.lowercased()
+            let isInternalPage = lowerUrl.isEmpty
+                || lowerUrl.hasPrefix("chrome://")
+                || lowerUrl.hasPrefix("brave://")
+                || lowerUrl.hasPrefix("edge://")
+                || lowerUrl.hasPrefix("vivaldi://")
+                || lowerUrl.hasPrefix("opera://")
+                || lowerUrl.hasPrefix("arc://")
+                || lowerUrl.hasPrefix("about:")
+                || lowerUrl.hasPrefix("chrome-extension://")
+            let siteInfo = detectKnownMediaSite(urlString: urlStr, rawTitle: rawTitle)
+            if siteInfo == nil && (!browserHasActiveAudio || isInternalPage) { continue }
+            candidateTabs.append((winId, tabIdx, isActive, rawTitle, urlStr, siteInfo))
+        }
 
-            let sid = "browser:\(displayName.lowercased()):\(winId):\(tabIdx)"
-            let frontBrowser = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleId
+        let jsAllowed = shouldAttemptAppleScriptJS(bundleId: bundleId)
+        for cand in candidateTabs {
+            let winId = cand.winId
+            let tabIdx = cand.tabIdx
+            let isActive = cand.isActive
+            let urlStr = cand.urlStr
+            let siteInfo = cand.siteInfo
 
             var isPlaying = isActive && browserHasActiveAudio
             var curTime: Double = 0
@@ -1176,7 +1460,8 @@ final class MacMediaAndInputService {
             var domVolume: Double = sysVol
             var domMuted = sysMute
 
-            if (isActive || (browserHasActiveAudio && jsProbeCount < 2)) && shouldAttemptAppleScriptJS(bundleId: bundleId),
+            let shouldProbe = jsAllowed && (isActive || (browserHasActiveAudio && jsProbeCount < (siteInfo != nil ? 4 : 6)))
+            if shouldProbe,
                let domInfo = probeChromiumDOMViaAppleScript(appName: appName, windowId: winId, tabIndex: tabIdx, bundleId: bundleId) {
                 jsProbeCount += 1
                 isPlaying = domInfo.playing
@@ -1185,24 +1470,33 @@ final class MacMediaAndInputService {
                 domVolume = domInfo.volume
                 domMuted = domInfo.muted
                 if domInfo.playing { hasDomPlaying = true }
-            } else if isActive && frontBrowser {
+            } else if isActive && frontBrowser && siteInfo != nil {
                 isPlaying = browserHasActiveAudio || isActive
             }
+
+            // Unknown sites are only kept if DOM proves active playback (or if JS probe is disabled while audio is active)
+            if siteInfo == nil && !isPlaying && !(browserHasActiveAudio && isActive && !jsAllowed) {
+                continue
+            }
+
+            let resolvedSite: String = siteInfo?.siteName ?? (URL(string: urlStr)?.host?.replacingOccurrences(of: "www.", with: "") ?? displayName)
+            let resolvedTitle: String = siteInfo?.cleanTitle ?? (cand.rawTitle.isEmpty ? resolvedSite : cand.rawTitle)
+            let sid = "browser:\(displayName.lowercased()):\(winId):\(tabIdx)"
 
             sessions.append(MediaSessionItem(
                 sessionId: sid,
                 sourceType: "browserTab",
                 browserOrApp: displayName,
-                siteName: siteInfo.siteName,
-                title: siteInfo.cleanTitle,
-                artist: "\(siteInfo.siteName) • \(displayName)",
+                siteName: resolvedSite,
+                title: resolvedTitle,
+                artist: "\(resolvedSite) • \(displayName)",
                 status: isPlaying ? "Playing" : "Paused",
                 playing: isPlaying,
                 currentTime: curTime,
                 duration: duration,
                 volume: domVolume,
                 muted: domMuted,
-                artworkUrl: siteInfo.artworkUrl,
+                artworkUrl: siteInfo?.artworkUrl ?? "",
                 tabUrl: urlStr,
                 isActiveTab: isActive && frontBrowser,
                 canSeek: duration > 0,
@@ -1276,6 +1570,8 @@ final class MacMediaAndInputService {
         """
         guard let raw = runAppleScript(script), !raw.isEmpty else { return [] }
         var sessions: [MediaSessionItem] = []
+        let jsAllowed = shouldAttemptAppleScriptJS(bundleId: "com.apple.Safari")
+        var jsProbeCount = 0
         for line in raw.split(separator: "\n") {
             let parts = String(line).components(separatedBy: "|")
             guard parts.count >= 5 else { continue }
@@ -1284,29 +1580,89 @@ final class MacMediaAndInputService {
             let isActive = parts[2] == "1"
             let rawTitle = parts[3].trimmingCharacters(in: .whitespacesAndNewlines)
             let urlStr = parts[4...].joined(separator: "|").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let siteInfo = detectKnownMediaSite(urlString: urlStr, rawTitle: rawTitle) else { continue }
+            let lowerUrl = urlStr.lowercased()
+            let isWeb = lowerUrl.hasPrefix("http://") || lowerUrl.hasPrefix("https://")
+            let siteInfo = detectKnownMediaSite(urlString: urlStr, rawTitle: rawTitle)
+            if siteInfo == nil && (!browserHasActiveAudio || !isWeb) { continue }
 
-            let isPlaying = isActive || (browserHasActiveAudio && sessions.isEmpty)
+            var isPlaying = isActive || (browserHasActiveAudio && sessions.isEmpty)
+            var curTime: Double = 0
+            var duration: Double = 0
+            var domVolume: Double = sysVol
+            var domMuted = sysMute
+
+            if jsAllowed && (isActive || (browserHasActiveAudio && jsProbeCount < (siteInfo != nil ? 4 : 6))),
+               let domInfo = probeSafariDOMViaAppleScript(windowId: winId, tabIndex: tabIdx) {
+                jsProbeCount += 1
+                isPlaying = domInfo.playing
+                curTime = domInfo.currentTime
+                duration = domInfo.duration
+                domVolume = domInfo.volume
+                domMuted = domInfo.muted
+            }
+
+            if siteInfo == nil && !isPlaying && !(browserHasActiveAudio && isActive && !jsAllowed) {
+                continue
+            }
+
+            let resolvedSite = siteInfo?.siteName ?? (URL(string: urlStr)?.host?.replacingOccurrences(of: "www.", with: "") ?? "Safari")
+            let resolvedTitle = siteInfo?.cleanTitle ?? (rawTitle.isEmpty ? resolvedSite : rawTitle)
+
             sessions.append(MediaSessionItem(
                 sessionId: "browser:safari:\(winId):\(tabIdx)",
                 sourceType: "browserTab",
                 browserOrApp: "Safari",
-                siteName: siteInfo.siteName,
-                title: siteInfo.cleanTitle,
-                artist: "\(siteInfo.siteName) • Safari",
-                status: isPlaying ? "Playing" : "Tab",
+                siteName: resolvedSite,
+                title: resolvedTitle,
+                artist: "\(resolvedSite) • Safari",
+                status: isPlaying ? "Playing" : (duration > 0 ? "Paused" : "Tab"),
                 playing: isPlaying,
-                volume: sysVol,
-                muted: sysMute,
-                artworkUrl: siteInfo.artworkUrl,
+                currentTime: curTime,
+                duration: duration,
+                volume: domVolume,
+                muted: domMuted,
+                artworkUrl: siteInfo?.artworkUrl ?? "",
                 tabUrl: urlStr,
                 isActiveTab: isActive,
-                canSeek: false,
+                canSeek: duration > 0,
                 canControlVolume: true,
                 canNextPrev: true
             ))
         }
         return sessions
+    }
+
+    private func probeSafariDOMViaAppleScript(
+        windowId: String,
+        tabIndex: String
+    ) -> (playing: Bool, currentTime: Double, duration: Double, volume: Double, muted: Bool)? {
+        let js = "(function(){var list=document.querySelectorAll('video,audio');if(!list.length)return '';var v=null;for(var i=0;i<list.length;i++){if(!list[i].paused&&!list[i].ended){v=list[i];break;}}if(!v)v=list[0];return (!v.paused&&!v.ended?'1':'0')+'|'+v.currentTime+'|'+(isFinite(v.duration)?v.duration:0)+'|'+v.volume+'|'+(v.muted?'1':'0');})()"
+        let script = """
+        tell application "Safari"
+            tell tab \(tabIndex) of window id \(windowId)
+                return do JavaScript "\(js)"
+            end tell
+        end tell
+        """
+        var error: NSDictionary?
+        guard let sc = NSAppleScript(source: script) else { return nil }
+        let res = sc.executeAndReturnError(&error)
+        if error != nil {
+            mediaLock.lock()
+            appleScriptJSBlockedCache["com.apple.Safari"] = Date()
+            mediaLock.unlock()
+            return nil
+        }
+        guard let raw = res.stringValue, !raw.isEmpty else { return nil }
+        let p = raw.components(separatedBy: "|")
+        guard p.count >= 5 else { return nil }
+        return (
+            playing: p[0] == "1",
+            currentTime: Double(p[1]) ?? 0,
+            duration: Double(p[2]) ?? 0,
+            volume: Double(p[3]) ?? 1,
+            muted: p[4] == "1"
+        )
     }
 
     private func detectKnownMediaSite(urlString: String, rawTitle: String) -> (siteName: String, cleanTitle: String, artworkUrl: String)? {
@@ -1343,7 +1699,27 @@ final class MacMediaAndInputService {
             siteName = "Prime Video"
         } else if cleanHost.contains("hotstar.com") || cleanHost.contains("jiocinema.com") || cleanHost.contains("sonyliv.com") || cleanHost.contains("zee5.com") {
             siteName = cleanHost.contains("hotstar.com") ? "JioHotstar" : (cleanHost.contains("jiocinema.com") ? "JioCinema" : (cleanHost.contains("zee5.com") ? "ZEE5" : "SonyLIV"))
-        } else if cleanHost.contains("disneyplus.com") || cleanHost.contains("hulu.com") || cleanHost.contains("max.com") || cleanHost.contains("dailymotion.com") || cleanHost.contains("bilibili.com") || cleanHost.contains("udemy.com") || cleanHost.contains("coursera.org") || cleanHost.contains("bandcamp.com") || cleanHost.contains("mixcloud.com") {
+        } else if cleanHost.contains("jiosaavn.com") || cleanHost.contains("saavn.com") {
+            siteName = "JioSaavn"
+        } else if cleanHost.contains("gaana.com") {
+            siteName = "Gaana"
+        } else if cleanHost.contains("wynk.in") {
+            siteName = "Wynk Music"
+        } else if cleanHost.contains("music.amazon") {
+            siteName = "Amazon Music"
+        } else if cleanHost.contains("tidal.com") {
+            siteName = "TIDAL"
+        } else if cleanHost.contains("deezer.com") {
+            siteName = "Deezer"
+        } else if cleanHost.contains("qobuz.com") {
+            siteName = "Qobuz"
+        } else if cleanHost.contains("podcasts.apple.com") || cleanHost.contains("pocketcasts.com") || cleanHost.contains("overcast.fm") {
+            siteName = "Podcasts"
+        } else if cleanHost.contains("instagram.com") || cleanHost.contains("facebook.com") || cleanHost.contains("fb.watch") || cleanHost.contains("x.com") || cleanHost.contains("twitter.com") || cleanHost.contains("reddit.com") || cleanHost.contains("tiktok.com") {
+            if path.contains("reel") || path.contains("watch") || path.contains("video") || path.contains("status") {
+                siteName = cleanHost.split(separator: ".").first.map { String($0).capitalized } ?? "Social Video"
+            }
+        } else if cleanHost.contains("disneyplus.com") || cleanHost.contains("hulu.com") || cleanHost.contains("max.com") || cleanHost.contains("dailymotion.com") || cleanHost.contains("bilibili.com") || cleanHost.contains("udemy.com") || cleanHost.contains("coursera.org") || cleanHost.contains("bandcamp.com") || cleanHost.contains("mixcloud.com") || cleanHost.contains("plex.tv") || cleanHost.contains("pandora.com") || cleanHost.contains("audiomack.com") || cleanHost.contains("tunein.com") {
             siteName = cleanHost.split(separator: ".").first.map { String($0).capitalized } ?? "Web Media"
         }
 
@@ -1374,7 +1750,7 @@ final class MacMediaAndInputService {
         tabIndex: String,
         bundleId: String
     ) -> (playing: Bool, currentTime: Double, duration: Double, volume: Double, muted: Bool)? {
-        let js = "(function(){var v=document.querySelector('video,audio');if(!v)return '';return (!v.paused&&!v.ended?'1':'0')+'|'+v.currentTime+'|'+(isFinite(v.duration)?v.duration:0)+'|'+v.volume+'|'+(v.muted?'1':'0');})()"
+        let js = "(function(){var list=document.querySelectorAll('video,audio');if(!list.length)return '';var v=null;for(var i=0;i<list.length;i++){if(!list[i].paused&&!list[i].ended){v=list[i];break;}}if(!v)v=list[0];return (!v.paused&&!v.ended?'1':'0')+'|'+v.currentTime+'|'+(isFinite(v.duration)?v.duration:0)+'|'+v.volume+'|'+(v.muted?'1':'0');})()"
         let script = """
         tell application "\(appName)"
             tell tab \(tabIndex) of window id \(windowId)
@@ -1456,6 +1832,21 @@ final class MacMediaAndInputService {
             }
         }
 
+        if action == "focus_tab", let target {
+            if target.sourceType == "browserTab" {
+                focusBrowserTab(target: target)
+            } else {
+                focusMediaApp(target: target)
+            }
+            return
+        }
+
+        if let target, target.sourceType == "mediaremote" {
+            if executeMediaRemoteCommand(action: action, target: target, value: value, position: position) {
+                return
+            }
+        }
+
         // Handle browserTab fallback commands (OS HID media keys + optional AppleScript JS + focus tab)
         if let target, target.sourceType == "browserTab" {
             if action == "focus_tab" {
@@ -1473,6 +1864,12 @@ final class MacMediaAndInputService {
             if executeChromiumJSCommandIfAllowed(action: action, target: target, value: value, position: position) {
                 return
             }
+        }
+
+        // Try MediaRemote first for universal play/pause/skip/seek before falling back to HID media keys
+        if target?.sourceType != "native",
+           executeMediaRemoteCommand(action: action, target: target, value: value, position: position) {
+            return
         }
 
         // Fallback to standard macOS hardware HID Media Keys (works across Brave, Chrome, Safari, Edge, Firefox)
@@ -1515,6 +1912,92 @@ final class MacMediaAndInputService {
         end tell
         """
         _ = runAppleScript(script)
+    }
+
+    private func focusMediaApp(target: MediaSessionItem) {
+        let sid = target.sessionId
+        var candidateBundle = ""
+        if sid.hasPrefix("mr:") {
+            candidateBundle = String(sid.dropFirst(3))
+        } else if sid.hasPrefix("audio:") {
+            candidateBundle = String(sid.dropFirst(6))
+        }
+        DispatchQueue.main.async {
+            if !candidateBundle.isEmpty,
+               let app = NSWorkspace.shared.runningApplications.first(where: {
+                   $0.bundleIdentifier?.lowercased() == candidateBundle.lowercased()
+               }) {
+                app.activate(options: [])
+                return
+            }
+            if let app = NSWorkspace.shared.runningApplications.first(where: {
+                ($0.localizedName ?? "").lowercased() == target.browserOrApp.lowercased()
+            }) {
+                app.activate(options: [])
+            }
+        }
+    }
+
+    @discardableResult
+    private func executeMediaRemoteCommand(action: String, target: MediaSessionItem?, value: Double?, position: Double?) -> Bool {
+        if action == "setvol" || action == "set_media_volume" {
+            setSystemVolume(Float(value ?? 0.5))
+            return true
+        }
+        if action == "toggle_mute" {
+            _ = toggleSystemMute()
+            return true
+        }
+        guard let handle = mrHandle else { return false }
+
+        if action == "seek_to" || action == "seek_-10" || action == "seek_10" {
+            guard let setElapsedSym = dlsym(handle, "MRMediaRemoteSetElapsedTime") else { return false }
+            typealias SetElapsedFn = @convention(c) (Double) -> Void
+            let setElapsed = unsafeBitCast(setElapsedSym, to: SetElapsedFn.self)
+
+            var currentPos = target?.currentTime ?? 0
+            var dur = target?.duration ?? 0
+            if let target {
+                mediaLock.lock()
+                let snap = mrLastPositionBySession[target.sessionId]
+                mediaLock.unlock()
+                if let snap {
+                    dur = max(dur, snap.duration)
+                    if snap.rate > 0.01, let ts = snap.timestamp {
+                        currentPos = max(0, snap.elapsed + Date().timeIntervalSince(ts) * snap.rate)
+                    } else {
+                        currentPos = snap.elapsed
+                    }
+                }
+            }
+            let targetPos: Double
+            if action == "seek_to" {
+                targetPos = max(0, position ?? currentPos)
+            } else {
+                let delta = (action == "seek_10") ? 10.0 : -10.0
+                let unclamped = max(0, currentPos + delta)
+                targetPos = dur > 0 ? min(dur, unclamped) : unclamped
+            }
+            setElapsed(targetPos)
+            return true
+        }
+
+        guard let sendSym = dlsym(handle, "MRMediaRemoteSendCommand") else { return false }
+        typealias SendCmdFn = @convention(c) (UInt32, CFDictionary?) -> Bool
+        let sendCmd = unsafeBitCast(sendSym, to: SendCmdFn.self)
+
+        // MRCommand enum values in MediaRemote.framework
+        let cmdCode: UInt32?
+        switch action {
+        case "play": cmdCode = 0
+        case "pause": cmdCode = 1
+        case "playpause", "toggle": cmdCode = 2
+        case "next": cmdCode = 4
+        case "prev": cmdCode = 5
+        default: cmdCode = nil
+        }
+        guard let cmdCode else { return false }
+        return sendCmd(cmdCode, nil)
     }
 
     private func executeChromiumJSCommandIfAllowed(action: String, target: MediaSessionItem, value: Double?, position: Double?) -> Bool {

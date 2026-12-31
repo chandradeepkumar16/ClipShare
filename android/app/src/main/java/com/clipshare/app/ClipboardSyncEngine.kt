@@ -121,7 +121,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 4000
-            readTimeout = if (path.startsWith("/api/upload")) 30000 else 15000
+            readTimeout = if (path.startsWith("/api/upload")) 600000 else 15000
         }
         try {
             PairingManager.sign(peer.id, method, path).forEach { (k, v) -> conn.setRequestProperty(k, v) }
@@ -177,7 +177,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                     }
                     val targetId = headers["x-clipshare-target-id"].orEmpty()
                     val forwardPaths = setOf(
-                        "/api/upload", "/api/upload-screenshot", "/api/media", "/api/media/control",
+                        "/api/upload-screenshot", "/api/media", "/api/media/control",
                         "/api/screen-frame", "/api/screen-info", "/api/input",
                         "/api/phone-mirror/frame", "/api/phone-mirror/stop",
                         "/api/ring", "/api/call/action", "/api/call/callback", "/api/notifications/dismiss"
@@ -740,6 +740,74 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
         }
     }
 
+    private fun streamMultipartFileUpload(
+        peer: DevicePeer,
+        route: String,
+        fileName: String,
+        senderName: String,
+        transferId: String,
+        fileLength: Long,
+        openInput: () -> java.io.InputStream?,
+        groupTargetId: String = "",
+        groupRelayDeviceId: String = ""
+    ): Boolean {
+        val boundary = "Boundary-${UUID.randomUUID()}"
+        val safeName = IncomingFiles.safeName(fileName)
+        val headerBytes = buildString {
+            append("--").append(boundary).append("\r\n")
+            append("Content-Disposition: form-data; name=\"transferId\"\r\n\r\n").append(transferId).append("\r\n")
+            append("--").append(boundary).append("\r\n")
+            append("Content-Disposition: form-data; name=\"senderName\"\r\n\r\n").append(senderName).append("\r\n")
+            append("--").append(boundary).append("\r\n")
+            append("Content-Disposition: form-data; name=\"file\"; filename=\"").append(safeName).append("\"\r\n")
+            append("Content-Type: application/octet-stream\r\n\r\n")
+        }.toByteArray(Charsets.UTF_8)
+        val footerBytes = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
+
+        val url = URL("http://${PairingManager.formatUrlHost(peer.host)}:${peer.port}$route")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 10000
+            readTimeout = 600000
+            doOutput = true
+            if (fileLength > 0) {
+                setFixedLengthStreamingMode(headerBytes.size.toLong() + fileLength + footerBytes.size.toLong())
+            } else {
+                setChunkedStreamingMode(64 * 1024)
+            }
+        }
+        try {
+            conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            conn.setRequestProperty("X-ClipShare-Transfer-Id", transferId)
+            conn.setRequestProperty("X-ClipShare-Sender-Name", senderName)
+            conn.setRequestProperty("X-ClipShare-File-Name", safeName)
+            if (groupTargetId.isNotEmpty()) conn.setRequestProperty("X-ClipShare-Target-Id", groupTargetId)
+            if (groupRelayDeviceId.isNotEmpty()) conn.setRequestProperty("X-ClipShare-Group-Relay", groupRelayDeviceId)
+            PairingManager.sign(peer.id, "POST", route).forEach { (k, v) -> conn.setRequestProperty(k, v) }
+
+            conn.outputStream.use { out ->
+                out.write(headerBytes)
+                val input = openInput() ?: throw IllegalStateException("Could not open file stream")
+                input.use { stream ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = stream.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                    }
+                }
+                out.write(footerBytes)
+                out.flush()
+            }
+            val status = conn.responseCode
+            val bodyText = (if (status in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            return status in 200..299 && (bodyText.contains("\"saved\"") || bodyText.contains("\"pending\"") || bodyText.isEmpty())
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     fun sendFileToPeer(
         uri: Uri,
         peer: DevicePeer,
@@ -750,44 +818,36 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
         return CoroutineScope(Dispatchers.IO).launch {
             try {
                 var fileName = "file"
+                var fileSize = -1L
                 context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                     val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (cursor.moveToFirst() && nameIndex >= 0) {
-                        fileName = cursor.getString(nameIndex)
+                    val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (cursor.moveToFirst()) {
+                        if (nameIndex >= 0) fileName = cursor.getString(nameIndex) ?: fileName
+                        if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) fileSize = cursor.getLong(sizeIndex)
                     }
                 }
-
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                if (bytes == null) {
-                    onComplete(false, "Could not read file")
-                    return@launch
+                if (fileSize <= 0L) {
+                    fileSize = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
                 }
 
-                val httpResponse = httpClient.post("http://${PairingManager.formatUrlHost(peer.host)}:${peer.port}/api/upload") {
-                    PairingManager.sign(peer.id, "POST", "/api/upload").forEach { (name, value) -> header(name, value) }
-                    header("X-ClipShare-Transfer-Id", transferId)
-                    if (groupTargetId.isNotEmpty()) header("X-ClipShare-Target-Id", groupTargetId)
-                    header("X-ClipShare-Sender-Name", localDeviceName)
-                    header("X-ClipShare-File-Name", fileName)
-                    setBody(MultiPartFormDataContent(
-                        formData {
-                            append("transferId", transferId)
-                            append("senderName", localDeviceName)
-                            append("file", bytes, Headers.build {
-                                append(HttpHeaders.ContentDisposition, "filename=\"$fileName\"")
-                            })
-                        }
-                    ))
-                }
-                val bodyText = httpResponse.bodyAsText()
-                val saved = httpResponse.status.isSuccess() && bodyText.contains("\"saved\"")
+                val saved = streamMultipartFileUpload(
+                    peer = peer,
+                    route = "/api/upload",
+                    fileName = fileName,
+                    senderName = localDeviceName,
+                    transferId = transferId,
+                    fileLength = fileSize,
+                    openInput = { context.contentResolver.openInputStream(uri) },
+                    groupTargetId = groupTargetId
+                )
                 if (saved) {
                     FileHistoryStore.getInstance(context).addRecord(
                         fileName = fileName,
                         direction = "SENT",
                         peerName = peer.name,
                         uriString = uri.toString(),
-                        byteCount = bytes.size.toLong(),
+                        byteCount = fileSize.coerceAtLeast(0L),
                         statusMessage = "Sent to ${peer.name}"
                     )
                 }
@@ -805,21 +865,19 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
             ClipSyncService.instance?.discoveryManager?.peersList?.value.orEmpty())
             .filter { it.id != senderId }.distinctBy { it.id }
         val route = if (screenshot) "/api/upload-screenshot" else "/api/upload"
-        val bytes = withContext(Dispatchers.IO) { file.readBytes() }
+        val tid = transferId.ifBlank { UUID.randomUUID().toString() }
         val results = coroutineScope { peers.map { peer -> async(Dispatchers.IO) {
             try {
-                val response = httpClient.post("http://${PairingManager.formatUrlHost(peer.host)}:${peer.port}$route") {
-                    PairingManager.sign(peer.id, "POST", route).forEach { (name, value) -> header(name, value) }
-                    header("X-ClipShare-Transfer-Id", transferId.ifBlank { UUID.randomUUID().toString() })
-                    header("X-ClipShare-Group-Relay", deviceId)
-                    setBody(MultiPartFormDataContent(formData {
-                        append("senderName", senderName)
-                        append("file", bytes, Headers.build {
-                            append(HttpHeaders.ContentDisposition, "filename=\"${IncomingFiles.safeName(fileName)}\"")
-                        })
-                    }))
-                }
-                response.status.isSuccess()
+                streamMultipartFileUpload(
+                    peer = peer,
+                    route = route,
+                    fileName = fileName,
+                    senderName = senderName,
+                    transferId = tid,
+                    fileLength = file.length(),
+                    openInput = { file.inputStream() },
+                    groupRelayDeviceId = deviceId
+                )
             } catch (error: Exception) { Log.w(TAG, "Group relay to ${peer.id} failed: ${error.message}"); false }
         } } }
         return results.isNotEmpty() && results.all { it.await() }

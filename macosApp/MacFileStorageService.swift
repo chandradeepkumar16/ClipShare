@@ -90,6 +90,23 @@ final class MacFileStorageService {
         return destURL
     }
 
+    func saveIncomingFile(fromTempURL tempURL: URL, desiredName: String) throws -> URL {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let destDir = resolveDownloadDirectory()
+        try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+        let uniqueName = uniqueFileName(for: desiredName, in: destDir)
+        let destURL = destDir.appendingPathComponent(uniqueName)
+        do {
+            try fm.moveItem(at: tempURL, to: destURL)
+        } catch {
+            try fm.copyItem(at: tempURL, to: destURL)
+            try? fm.removeItem(at: tempURL)
+        }
+        return destURL
+    }
+
     func uniqueFileName(for desiredName: String, in directory: URL) -> String {
         let baseURL = URL(fileURLWithPath: desiredName)
         let ext = baseURL.pathExtension
@@ -179,12 +196,11 @@ final class MacFileStorageService {
             throw FileValidationError.emptyFile
         }
 
-        let data = try Data(contentsOf: destURL, options: [.mappedIfSafe])
         let ext = (fileName as NSString).pathExtension.lowercased()
         let declaredMime = UTType(filenameExtension: ext)?.preferredMIMEType
 
-        switch FileValidationService.shared.validate(
-            data: data,
+        switch FileValidationService.shared.validateFile(
+            at: destURL,
             originalFileName: fileName,
             declaredContentType: declaredMime,
             allowAnyNonEmptyDocument: true

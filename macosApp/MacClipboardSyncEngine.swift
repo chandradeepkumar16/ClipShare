@@ -33,8 +33,8 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
 
     private lazy var uploadSession: URLSession = {
         let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 30
-        cfg.timeoutIntervalForResource = 300
+        cfg.timeoutIntervalForRequest = 1800
+        cfg.timeoutIntervalForResource = 7200
         return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
     }()
 
@@ -198,16 +198,29 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
         var headers: [String: String] = [:]
         var bodyStart = 0
         var isChunked = false
-        var contentLength = 0
-        var maxAllowedBody = 4 * 1024 * 1024
+        var contentLength: Int64 = 0
+        var maxAllowedBody: Int64 = 4 * 1024 * 1024
+        var streamBodyToDisk = false
+        var tempBodyURL: URL?
+        var bodyWriteHandle: FileHandle?
+        var writtenBodyBytes: Int64 = 0
     }
 
-    private func maxBodyBytes(for path: String) -> Int {
+    private func maxBodyBytes(for path: String) -> Int64 {
         switch path {
-        case "/api/upload": return 210 * 1024 * 1024
+        case "/api/upload": return 10 * 1024 * 1024 * 1024 // 10 GB
         case "/api/upload-screenshot": return 26 * 1024 * 1024
         case "/api/phone-mirror/frame": return 2 * 1024 * 1024
         default: return 4 * 1024 * 1024
+        }
+    }
+
+    private func cleanupStreamingTemp(_ state: ConnectionBuffer) {
+        try? state.bodyWriteHandle?.close()
+        state.bodyWriteHandle = nil
+        if let u = state.tempBodyURL {
+            try? FileManager.default.removeItem(at: u)
+            state.tempBodyURL = nil
         }
     }
 
@@ -224,7 +237,18 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             }
 
             if let data {
-                state.data.append(data)
+                if state.streamBodyToDisk, let writeHandle = state.bodyWriteHandle {
+                    do {
+                        try writeHandle.write(contentsOf: data)
+                        state.writtenBodyBytes += Int64(data.count)
+                    } catch {
+                        self.cleanupStreamingTemp(state)
+                        self.sendJSON(["status": "failed", "error": "Disk write failed"], statusCode: 500, connection: connection)
+                        return
+                    }
+                } else {
+                    state.data.append(data)
+                }
             }
 
             if !state.headersParsed {
@@ -270,7 +294,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                     state.headers = hdrs
                     state.bodyStart = range.upperBound
                     state.isChunked = (hdrs["transfer-encoding"] ?? "").lowercased().contains("chunked")
-                    let parsedLen = Int(hdrs["content-length"] ?? "0") ?? -1
+                    let parsedLen = Int64(hdrs["content-length"] ?? "0") ?? -1
                     if parsedLen < 0 {
                         self.sendJSON(["status": "failed", "error": "Invalid Content-Length"], statusCode: 400, connection: connection)
                         return
@@ -281,6 +305,37 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                         self.sendJSON(["status": "failed", "error": "File exceeds upload limit"], statusCode: 413, connection: connection)
                         return
                     }
+
+                    // Stream large /api/upload bodies directly to disk instead of buffering in RAM.
+                    if state.method == "POST" && state.path == "/api/upload" && !state.isChunked {
+                        guard PairingManager.shared.verify(hdrs, method: state.method, path: state.path) else {
+                            self.sendJSON(["status": "error", "error": "pairing_required"], statusCode: 403, connection: connection)
+                            return
+                        }
+                        let tempURL = MacFileStorageService.shared.stagingDirectory
+                            .appendingPathComponent("http_upload_\(UUID().uuidString).tmp")
+                        FileManager.default.createFile(atPath: tempURL.path, contents: nil)
+                        do {
+                            let fh = try FileHandle(forWritingTo: tempURL)
+                            let initialBody = state.data.count > state.bodyStart
+                                ? state.data.subdata(in: state.bodyStart..<state.data.count)
+                                : Data()
+                            if !initialBody.isEmpty {
+                                try fh.write(contentsOf: initialBody)
+                                state.writtenBodyBytes = Int64(initialBody.count)
+                            }
+                            state.tempBodyURL = tempURL
+                            state.bodyWriteHandle = fh
+                            state.streamBodyToDisk = true
+                            state.data.removeAll(keepingCapacity: false)
+                            state.bodyStart = 0
+                        } catch {
+                            try? FileManager.default.removeItem(at: tempURL)
+                            self.sendJSON(["status": "failed", "error": "Unable to stage upload"], statusCode: 500, connection: connection)
+                            return
+                        }
+                    }
+
                     state.headersParsed = true
 
                     if (hdrs["expect"] ?? "").lowercased().contains("100-continue") {
@@ -293,8 +348,11 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             }
 
             if state.headersParsed && !state.hasRouted {
-                let bufferedBodyCount = max(0, state.data.count - state.bodyStart)
+                let bufferedBodyCount: Int64 = state.streamBodyToDisk
+                    ? state.writtenBodyBytes
+                    : Int64(max(0, state.data.count - state.bodyStart))
                 if bufferedBodyCount > state.maxAllowedBody {
+                    self.cleanupStreamingTemp(state)
                     self.sendJSON(["status": "failed", "error": "Payload exceeds limit"], statusCode: 413, connection: connection)
                     return
                 }
@@ -303,8 +361,8 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                     && (state.path == "/api/upload" || state.path == "/api/upload-screenshot")
                     && !state.isChunked
                     && state.contentLength > 65_536 {
-                    let receivedBytes = Int64(bufferedBodyCount)
-                    let totalBytes = Int64(state.contentLength)
+                    let receivedBytes = bufferedBodyCount
+                    let totalBytes = state.contentLength
                     let isFinished = receivedBytes >= totalBytes
                     let now = Date()
                     if !state.reportedIncomingProgress || isFinished || now.timeIntervalSince(state.lastProgressEmit) >= 0.08 {
@@ -322,17 +380,31 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                     }
                 }
 
-                if state.isChunked {
+                if state.streamBodyToDisk {
+                    if state.writtenBodyBytes >= state.contentLength, let tempURL = state.tempBodyURL {
+                        try? state.bodyWriteHandle?.close()
+                        state.bodyWriteHandle = nil
+                        state.tempBodyURL = nil
+                        state.hasRouted = true
+                        self.handleDiskBackedUpload(
+                            headers: state.headers,
+                            tempBodyURL: tempURL,
+                            connection: connection
+                        )
+                        return
+                    }
+                } else if state.isChunked {
                     let rawBody = state.data.subdata(in: state.bodyStart..<state.data.count)
                     if let decoded = self.decodeChunkedBodyIfComplete(rawBody) {
                         state.hasRouted = true
                         self.routeRequest(method: state.method, path: state.path, queryParams: state.queryParams, headers: state.headers, body: decoded, connection: connection)
                         return
                     }
-                } else if state.data.count >= state.bodyStart + state.contentLength {
+                } else if Int64(state.data.count) >= Int64(state.bodyStart) + state.contentLength {
                     state.hasRouted = true
+                    let endIdx = state.bodyStart + Int(state.contentLength)
                     let body = state.contentLength > 0
-                        ? state.data.subdata(in: state.bodyStart..<(state.bodyStart + state.contentLength))
+                        ? state.data.subdata(in: state.bodyStart..<endIdx)
                         : Data()
                     self.routeRequest(method: state.method, path: state.path, queryParams: state.queryParams, headers: state.headers, body: body, connection: connection)
                     return
@@ -340,9 +412,12 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             }
 
             if isComplete || error != nil {
+                if !state.hasRouted {
+                    self.cleanupStreamingTemp(state)
+                }
                 if state.reportedIncomingProgress && !state.hasRouted {
                     let tid = state.transferProgressId
-                    let totalBytes = Int64(max(1, state.contentLength))
+                    let totalBytes = max(Int64(1), state.contentLength)
                     DispatchQueue.main.async {
                         self.onIncomingTransferProgress?(tid, "Receiving File", "Network Peer", totalBytes, totalBytes, true)
                     }
@@ -428,6 +503,369 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             return saved.name
         }
         return peerId
+    }
+
+    private struct DiskMultipartPart {
+        let name: String
+        let fileName: String?
+        let contentType: String?
+        let smallData: Data
+        let fileURL: URL?
+        let sha256Hex: String
+        let byteCount: Int64
+    }
+
+    private func handleDiskBackedUpload(headers: [String: String], tempBodyURL: URL, connection: NWConnection) {
+        let senderId = headers["x-clipshare-id"] ?? ""
+        let targetId = headers["x-clipshare-target-id"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let isRelay = headers["x-clipshare-group-relay"] != nil
+
+        if !targetId.isEmpty && targetId != deviceId {
+            guard PairingManager.shared.snapshot().role == "admin",
+                  targetId != senderId,
+                  PairingManager.shared.isTrusted(targetId) else {
+                try? FileManager.default.removeItem(at: tempBodyURL)
+                sendJSON(["status": "failed", "error": "Invalid group destination"], statusCode: 403, connection: connection)
+                return
+            }
+        }
+
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else {
+                try? FileManager.default.removeItem(at: tempBodyURL)
+                connection.cancel()
+                return
+            }
+            defer { try? FileManager.default.removeItem(at: tempBodyURL) }
+
+            let parts = self.parseMultipartFromFile(at: tempBodyURL, contentType: headers["content-type"] ?? "")
+            defer {
+                for p in parts {
+                    if let u = p.fileURL { try? FileManager.default.removeItem(at: u) }
+                }
+            }
+
+            let formTransferId = parts.first(where: { $0.name == "transferId" })
+                .flatMap { String(data: $0.smallData, encoding: .utf8) }?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let headerTransferId = headers["x-clipshare-transfer-id"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let transferId = (headerTransferId?.isEmpty == false ? headerTransferId : nil)
+                ?? (formTransferId?.isEmpty == false ? formTransferId : nil)
+
+            let formSenderName = parts.first(where: { $0.name == "senderName" })
+                .flatMap { String(data: $0.smallData, encoding: .utf8) }?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let headerSenderName = headers["x-clipshare-sender-name"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedSenderName = (formSenderName?.isEmpty == false ? formSenderName : nil)
+                ?? (headerSenderName?.isEmpty == false ? headerSenderName : nil)
+                ?? self.resolvePeerDisplayName(peerId: senderId, headers: headers)
+
+            switch TransferDeduplicationService.shared.tryAcquire(transferId: transferId) {
+            case .alreadyProcessing:
+                ActivityLogger.shared.log("Rejected duplicate in-flight upload (transferId=\(transferId ?? "none"))", level: .warn)
+                self.sendJSON(["status": "saved", "file": "", "duplicate": "true"], connection: connection)
+                return
+            case .alreadyCompleted(let existingFile):
+                ActivityLogger.shared.log("Ignored duplicate completed upload (transferId=\(transferId ?? "none"), file=\(existingFile))", level: .info)
+                self.sendJSON(["status": "saved", "file": existingFile, "duplicate": "true"], connection: connection)
+                return
+            case .proceed:
+                break
+            }
+
+            let fileParts = parts.filter { $0.fileName != nil && $0.fileURL != nil }
+            guard !fileParts.isEmpty else {
+                TransferDeduplicationService.shared.markFailed(transferId: transferId, reason: "No file received")
+                DispatchQueue.main.async {
+                    self.onIncomingFileFailed?("unknown", "No file payload received.")
+                }
+                self.sendJSON(["status": "failed", "error": "No file received"], statusCode: 400, connection: connection)
+                return
+            }
+
+            let expectedHash = headers["x-clipshare-sha256"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+            if !targetId.isEmpty && targetId != self.deviceId {
+                guard let part = fileParts.first, let partURL = part.fileURL else {
+                    TransferDeduplicationService.shared.markFailed(transferId: transferId, reason: "No file received")
+                    self.sendJSON(["status": "failed", "error": "No file received"], statusCode: 400, connection: connection)
+                    return
+                }
+                if let expectedHash, !expectedHash.isEmpty, part.sha256Hex != expectedHash {
+                    TransferDeduplicationService.shared.markFailed(transferId: transferId, reason: "File checksum mismatch")
+                    self.sendJSON(["status": "failed", "error": "File checksum verification failed"], statusCode: 422, connection: connection)
+                    return
+                }
+                guard let targetPeer = (self.getActivePeers?() ?? []).first(where: { $0.id == targetId && PairingManager.shared.isTrusted($0.id) }) else {
+                    TransferDeduplicationService.shared.markFailed(transferId: transferId, reason: "Target offline")
+                    self.sendJSON(["status": "failed", "error": "Target device is offline"], statusCode: 502, connection: connection)
+                    return
+                }
+                let tid = transferId ?? UUID().uuidString
+                let ok = await self.relayUploadFile(
+                    at: partURL,
+                    fileName: FileValidationService.shared.sanitizeFileName(part.fileName ?? "clipshare_file"),
+                    mimeType: part.contentType ?? "application/octet-stream",
+                    senderName: resolvedSenderName,
+                    contentHash: "",
+                    transferId: tid,
+                    screenshot: false,
+                    to: targetPeer
+                )
+                if ok {
+                    TransferDeduplicationService.shared.markCompleted(transferId: transferId, fileName: part.fileName ?? "")
+                    self.sendJSON(["status": "saved", "relayed": true], connection: connection)
+                } else {
+                    TransferDeduplicationService.shared.markFailed(transferId: transferId, reason: "Relay failed")
+                    self.sendJSON(["status": "failed"], statusCode: 502, connection: connection)
+                }
+                return
+            }
+
+            var savedNames: [String] = []
+            var savedFilesForRelay: [(url: URL, name: String, mime: String)] = []
+            var lastErr = "Unable to save file."
+
+            for part in fileParts {
+                guard let partURL = part.fileURL else { continue }
+                if let expectedHash, !expectedHash.isEmpty, part.sha256Hex != expectedHash {
+                    lastErr = "File checksum verification failed"
+                    ActivityLogger.shared.log("Rejected upload due to SHA-256 mismatch", level: .error)
+                    continue
+                }
+                let rawName = part.fileName ?? "clipshare_received_file"
+                switch FileValidationService.shared.validateFile(
+                    at: partURL,
+                    originalFileName: rawName,
+                    declaredContentType: part.contentType,
+                    allowAnyNonEmptyDocument: true
+                ) {
+                case .failure(let err):
+                    lastErr = err.localizedDescription
+                    ActivityLogger.shared.log("Rejected incoming file \"\(rawName)\": \(lastErr)", level: .error)
+                    DispatchQueue.main.async {
+                        self.onIncomingFileFailed?(rawName, lastErr)
+                    }
+                case .success(let validated):
+                    do {
+                        let destURL = try MacFileStorageService.shared.saveIncomingFile(
+                            fromTempURL: partURL,
+                            desiredName: validated.sanitizedFileName
+                        )
+                        let attrs = try FileManager.default.attributesOfItem(atPath: destURL.path)
+                        let diskSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+                        guard diskSize == part.byteCount, diskSize > 0 else {
+                            throw NSError(domain: "ClipShare", code: -1, userInfo: [NSLocalizedDescriptionKey: "Disk write verification failed"])
+                        }
+
+                        savedNames.append(destURL.lastPathComponent)
+                        savedFilesForRelay.append((destURL, destURL.lastPathComponent, validated.mimeType))
+                        let record = FileTransferRecord(
+                            id: UUID(),
+                            fileName: destURL.lastPathComponent,
+                            direction: .received,
+                            peerName: resolvedSenderName,
+                            localPath: destURL.path,
+                            kind: validated.kind,
+                            mimeType: validated.mimeType,
+                            byteCount: diskSize,
+                            timestamp: Date(),
+                            status: .completed,
+                            statusMessage: "Saved in \(destURL.deletingLastPathComponent().lastPathComponent)"
+                        )
+                        ActivityLogger.shared.log("Received \"\(record.fileName)\" (\(diskSize) bytes, transferId=\(transferId ?? "legacy")) saved to \(destURL.path)", level: .success)
+                        DispatchQueue.main.async {
+                            self.onIncomingFileSaved?(record)
+                        }
+                    } catch {
+                        lastErr = error.localizedDescription
+                        ActivityLogger.shared.log("Failed saving \"\(validated.sanitizedFileName)\": \(lastErr)", level: .error)
+                        DispatchQueue.main.async {
+                            self.onIncomingFileFailed?(validated.sanitizedFileName, lastErr)
+                        }
+                    }
+                }
+            }
+
+            if !savedNames.isEmpty {
+                TransferDeduplicationService.shared.markCompleted(transferId: transferId, fileName: savedNames.first ?? "")
+                if !isRelay && targetId.isEmpty && PairingManager.shared.snapshot().role == "admin" && !senderId.isEmpty {
+                    let targets = PairingManager.shared.trustedPeers(self.getActivePeers?() ?? []).filter { $0.id != senderId }
+                    let tid = transferId ?? UUID().uuidString
+                    for item in savedFilesForRelay {
+                        for peer in targets {
+                            Task {
+                                _ = await self.relayUploadFile(
+                                    at: item.url,
+                                    fileName: item.name,
+                                    mimeType: item.mime,
+                                    senderName: resolvedSenderName,
+                                    contentHash: "",
+                                    transferId: tid,
+                                    screenshot: false,
+                                    to: peer
+                                )
+                            }
+                        }
+                    }
+                }
+                self.sendJSON([
+                    "status": "saved",
+                    "file": savedNames.first ?? "",
+                    "filesList": savedNames.joined(separator: ","),
+                    "count": "\(savedNames.count)"
+                ], connection: connection)
+            } else {
+                TransferDeduplicationService.shared.markFailed(transferId: transferId, reason: lastErr)
+                self.sendJSON(["status": "failed", "error": lastErr], statusCode: 422, connection: connection)
+            }
+        }
+    }
+
+    private func parseMultipartFromFile(at fileURL: URL, contentType: String) -> [DiskMultipartPart] {
+        guard let boundaryRange = contentType.range(of: "boundary=", options: .caseInsensitive) else { return [] }
+        var boundary = String(contentType[boundaryRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if let semi = boundary.firstIndex(of: ";") {
+            boundary = String(boundary[..<semi]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if boundary.hasPrefix("\"") && boundary.hasSuffix("\"") && boundary.count >= 2 {
+            boundary = String(boundary.dropFirst().dropLast())
+        }
+        guard !boundary.isEmpty, let fh = try? FileHandle(forReadingFrom: fileURL) else { return [] }
+        defer { try? fh.close() }
+
+        let startBoundary = Data("--\(boundary)".utf8)
+        let needleCRLF = Data("\r\n--\(boundary)".utf8)
+        let needleLF = Data("\n--\(boundary)".utf8)
+        let sepCRLF = Data("\r\n\r\n".utf8)
+        let sepLF = Data("\n\n".utf8)
+        let dashDash = Data("--".utf8)
+        let crlf = Data("\r\n".utf8)
+        let lf = Data("\n".utf8)
+
+        var buffer = Data()
+        var eof = false
+        func fillAtLeast(_ minBytes: Int) {
+            while buffer.count < minBytes && !eof {
+                let chunk = (try? fh.read(upToCount: 1_048_576)) ?? Data()
+                if chunk.isEmpty {
+                    eof = true
+                } else {
+                    buffer.append(chunk)
+                }
+            }
+        }
+
+        fillAtLeast(startBoundary.count + 4)
+        guard let firstRange = buffer.range(of: startBoundary) else { return [] }
+        buffer = Data(buffer[firstRange.upperBound...])
+
+        var results: [DiskMultipartPart] = []
+        while true {
+            fillAtLeast(4)
+            if buffer.prefix(2) == dashDash { break }
+            if buffer.prefix(2) == crlf {
+                buffer = Data(buffer.dropFirst(2))
+            } else if buffer.prefix(1) == lf {
+                buffer = Data(buffer.dropFirst(1))
+            }
+
+            fillAtLeast(8192)
+            var headerSep = buffer.range(of: sepCRLF) ?? buffer.range(of: sepLF)
+            if headerSep == nil && !eof {
+                fillAtLeast(65_536)
+                headerSep = buffer.range(of: sepCRLF) ?? buffer.range(of: sepLF)
+            }
+            guard let sep = headerSep,
+                  let hdrStr = String(data: buffer[..<sep.lowerBound], encoding: .utf8) else {
+                break
+            }
+            let name = extractAttr("name", in: hdrStr) ?? ""
+            let fileName = extractAttr("filename", in: hdrStr)
+            let partCT = extractHeaderValue("content-type", in: hdrStr)
+            buffer = Data(buffer[sep.upperBound...])
+
+            var partTempURL: URL?
+            var outHandle: FileHandle?
+            var hasher = SHA256()
+            var smallData = Data()
+            var byteCount: Int64 = 0
+
+            if fileName != nil {
+                let u = MacFileStorageService.shared.stagingDirectory
+                    .appendingPathComponent("part_\(UUID().uuidString).tmp")
+                FileManager.default.createFile(atPath: u.path, contents: nil)
+                guard let h = try? FileHandle(forWritingTo: u) else { break }
+                partTempURL = u
+                outHandle = h
+            }
+
+            var partDone = false
+            while !partDone {
+                if buffer.count < 1_048_576 && !eof {
+                    let chunk = (try? fh.read(upToCount: 1_048_576)) ?? Data()
+                    if chunk.isEmpty { eof = true } else { buffer.append(chunk) }
+                }
+
+                let m1 = buffer.range(of: needleCRLF)
+                let m2 = buffer.range(of: needleLF)
+                let match: Range<Data.Index>?
+                switch (m1, m2) {
+                case (let a?, let b?): match = a.lowerBound <= b.lowerBound ? a : b
+                case (let a?, nil): match = a
+                case (nil, let b?): match = b
+                case (nil, nil): match = nil
+                }
+
+                if let match {
+                    let slice = buffer[..<match.lowerBound]
+                    if !slice.isEmpty {
+                        if let outHandle {
+                            try? outHandle.write(contentsOf: slice)
+                            hasher.update(data: slice)
+                            byteCount += Int64(slice.count)
+                        } else if smallData.count < 1_048_576 {
+                            smallData.append(slice)
+                            byteCount += Int64(slice.count)
+                        }
+                    }
+                    buffer = Data(buffer[match.upperBound...])
+                    partDone = true
+                } else {
+                    let keepTail = eof ? 0 : (needleCRLF.count - 1)
+                    let flushCount = buffer.count - keepTail
+                    if flushCount > 0 {
+                        let slice = buffer.prefix(flushCount)
+                        if let outHandle {
+                            try? outHandle.write(contentsOf: slice)
+                            hasher.update(data: slice)
+                            byteCount += Int64(slice.count)
+                        } else if smallData.count < 1_048_576 {
+                            smallData.append(slice)
+                            byteCount += Int64(slice.count)
+                        }
+                        buffer = Data(buffer.dropFirst(flushCount))
+                    }
+                    if eof {
+                        partDone = true
+                    }
+                }
+            }
+
+            try? outHandle?.close()
+            let shaHex = fileName != nil ? hasher.finalize().map { String(format: "%02x", $0) }.joined() : ""
+            results.append(DiskMultipartPart(
+                name: name,
+                fileName: fileName,
+                contentType: partCT,
+                smallData: smallData,
+                fileURL: partTempURL,
+                sha256Hex: shaHex,
+                byteCount: byteCount
+            ))
+            if eof && buffer.isEmpty { break }
+        }
+        return results
     }
 
     private func routeRequest(method: String, path: String, queryParams: [String: String], headers: [String: String], body: Data, connection: NWConnection) {
@@ -1944,6 +2382,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
         let totalBytes = (try? FileManager.default.attributesOfItem(atPath: multipartURL.path)[.size] as? NSNumber)?.int64Value ?? 0
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        req.timeoutInterval = 1800
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         req.setValue(transferId, forHTTPHeaderField: "X-ClipShare-Transfer-Id")
         req.setValue(deviceName, forHTTPHeaderField: "X-ClipShare-Sender-Name")
@@ -1967,7 +2406,10 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                       let data,
                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       (json["status"] as? String) == "saved" else {
-                    continuation.resume(returning: (false, "Peer rejected or failed saving \(staged.fileName)"))
+                    let errMsg = data.flatMap { (try? JSONSerialization.jsonObject(with: $0) as? [String: Any])?["error"] as? String }
+                    let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    let detail = errMsg ?? (code > 0 ? "HTTP \(code)" : "Peer rejected or failed saving \(staged.fileName)")
+                    continuation.resume(returning: (false, detail))
                     return
                 }
                 continuation.resume(returning: (true, (json["file"] as? String) ?? staged.fileName))
@@ -1978,6 +2420,80 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
             progressCallbacks[tid] = onProgress
             progressLock.unlock()
 
+            task.resume()
+        }
+    }
+
+    private func relayUploadFile(
+        at fileURL: URL,
+        fileName: String,
+        mimeType: String,
+        senderName: String,
+        contentHash: String,
+        transferId: String,
+        screenshot: Bool,
+        to peer: DevicePeer
+    ) async -> Bool {
+        let route = screenshot ? "/api/upload-screenshot" : "/api/upload"
+        guard let url = URL(string: "http://\(formatURLHost(peer.host)):\(peer.port)\(route)") else { return false }
+
+        let boundary = "Boundary-\(UUID().uuidString)"
+        let multipartURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mac_relay_\(UUID().uuidString).tmp")
+        defer { try? FileManager.default.removeItem(at: multipartURL) }
+
+        var hasher = SHA256()
+        do {
+            FileManager.default.createFile(atPath: multipartURL.path, contents: nil)
+            let outHandle = try FileHandle(forWritingTo: multipartURL)
+            defer { try? outHandle.close() }
+
+            var pre = "--\(boundary)\r\nContent-Disposition: form-data; name=\"senderName\"\r\n\r\n\(senderName)\r\n"
+            if !contentHash.isEmpty {
+                pre += "--\(boundary)\r\nContent-Disposition: form-data; name=\"contentHash\"\r\n\r\n\(contentHash)\r\n"
+            }
+            pre += "--\(boundary)\r\nContent-Disposition: form-data; name=\"transferId\"\r\n\r\n\(transferId)\r\n"
+            pre += "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\nContent-Type: \(mimeType)\r\n\r\n"
+            let post = "\r\n--\(boundary)--\r\n"
+
+            try outHandle.write(contentsOf: Data(pre.utf8))
+            let inHandle = try FileHandle(forReadingFrom: fileURL)
+            defer { try? inHandle.close() }
+            while true {
+                let chunk = try inHandle.read(upToCount: 524_288) ?? Data()
+                if chunk.isEmpty { break }
+                hasher.update(data: chunk)
+                try outHandle.write(contentsOf: chunk)
+            }
+            try outHandle.write(contentsOf: Data(post.utf8))
+        } catch {
+            return false
+        }
+
+        let shaHex = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        let totalBytes = (try? FileManager.default.attributesOfItem(atPath: multipartURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 1800
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.setValue(transferId, forHTTPHeaderField: "X-ClipShare-Transfer-Id")
+        req.setValue(deviceId, forHTTPHeaderField: "X-ClipShare-Group-Relay")
+        req.setValue(senderName, forHTTPHeaderField: "X-ClipShare-Sender-Name")
+        req.setValue(fileName, forHTTPHeaderField: "X-ClipShare-File-Name")
+        req.setValue(shaHex, forHTTPHeaderField: "X-ClipShare-Sha256")
+        if totalBytes > 0 {
+            req.setValue("\(totalBytes)", forHTTPHeaderField: "Content-Length")
+        }
+        guard PairingManager.shared.authorize(&req, peerId: peer.id) else { return false }
+        return await withCheckedContinuation { continuation in
+            let task = uploadSession.uploadTask(with: req, fromFile: multipartURL) { _, response, error in
+                if error != nil {
+                    continuation.resume(returning: false)
+                    return
+                }
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                continuation.resume(returning: (200...299).contains(code))
+            }
             task.resume()
         }
     }
@@ -2009,7 +2525,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 30
+        req.timeoutInterval = 1800
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         req.setValue(transferId, forHTTPHeaderField: "X-ClipShare-Transfer-Id")
         req.setValue(deviceId, forHTTPHeaderField: "X-ClipShare-Group-Relay")

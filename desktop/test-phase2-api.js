@@ -23,7 +23,7 @@ test('Phase 3 live HTTP: documents, binary data, dedup, history and gated capabi
   async function json(route,body){return fetch(base+route,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});}
   shutdown=()=>json('/api/app/quit',{});
   assert.equal((await fetch(base+'/api/notch-state')).status,403);
-  const ping=await(await fetch(base+'/api/ping')).json();assert.equal(ping.buildId,'phase3-3.0.5');assert.equal(ping.capabilities.notch,true);assert.equal(ping.capabilities.mediaControl,true);assert.equal(ping.capabilities.phoneProjection,true);
+  const ping=await(await fetch(base+'/api/ping')).json();assert.equal(ping.buildId,'phase3-3.0.8');assert.equal(ping.capabilities.notch,true);assert.equal(ping.capabilities.mediaControl,true);assert.equal(ping.capabilities.phoneProjection,true);
   assert.equal((await fetch(base+'/api/phone-mirror/status',{headers})).status,200);
   // Reopen must request fresh approval, not inherit the Windows-rejection cooldown.
   let request=await phoneRequest('/api/screen-info',Buffer.alloc(0),true,'GET');assert.equal(request.status,403);
@@ -70,13 +70,26 @@ test('Phase 3 live HTTP: documents, binary data, dedup, history and gated capabi
     res.writeHead(404);res.end('{}');
   });
   await new Promise((resolve,reject)=>{fakePhone.once('error',reject);fakePhone.listen(52521,'127.0.0.2',resolve);});
+  async function submitNote(id) {
+    const payload=Buffer.from(JSON.stringify({...event,notificationId:id,timestamp:Date.now(),revision:Date.now()}));
+    return new Promise((resolve,reject)=>{
+      const request=http.request({hostname:'127.0.0.1',localAddress:'127.0.0.2',port,path:'/api/notifications/event',method:'POST',headers:{'Content-Type':'application/json','Content-Length':payload.length,...phone.sign(serverId,'POST','/api/notifications/event'),'X-ClipShare-Content-Signature':phone.signPayload(serverId,payload)}},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});
+      request.on('error',reject);request.end(payload);
+    });
+  }
   try{
+    assert.equal(await submitNote('connected-note'),200);
+    const liveState=await(await fetch(base+'/api/notch-state',{headers})).json();
+    assert.equal(liveState.latestActivity.notification.key,`${phoneId}:connected-note`);
     assert.equal((await json('/api/devices/add',{address:'127.0.0.2',port:52521})).status,200);
     const callback=await json('/api/call/callback',{sourceId:phoneId,displayName:'Example Contact',preview:true});
     assert.equal(callback.status,202);
     const result=await callback.json();assert.equal(result.status,'review_on_phone');assert.equal(result.requiresPhoneAction,true);
     assert.equal(callbackReceived.phoneNumber,'');assert.equal(callbackReceived.displayName,'Example Contact');assert.equal(callbackReceived.preview,true);
   }finally{await new Promise(resolve=>fakePhone.close(resolve));}
+  assert.equal(await submitNote('disconnected-note'),200);
+  const offlineState=await(await fetch(base+'/api/notch-state',{headers})).json();
+  assert.notEqual(offlineState.latestActivity?.notification?.key,`${phoneId}:disconnected-note`,'Offline phone must not create a popup');
   assert.equal((await json('/api/notifications/read',{key:inbox[0].key,read:true})).status,200);
   assert.equal((await json('/api/notifications/clear',{})).status,200);
   const jpeg=Buffer.from([255,216,255,217]);

@@ -8,7 +8,7 @@ if(!$AndroidOnly){
  Push-Location (Join-Path $root 'desktop')
  try { & cmd /c build.bat; if($LASTEXITCODE -ne 0){throw 'Desktop build failed'} }
  finally { Pop-Location }
- Copy-Item (Join-Path $root 'desktop\Nearbind-Setup-3.0.5.exe') $artifacts -Force
+ Copy-Item (Join-Path $root 'desktop\Nearbind-Setup-3.0.8.exe') $artifacts -Force
 }
 if(!$SkipAndroid){
  $androidConfig=Get-Content (Join-Path $root 'android\app\build.gradle.kts') -Raw

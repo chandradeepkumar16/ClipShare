@@ -13,7 +13,7 @@ const {spawn}=require('node:child_process');const fs=require('node:fs');const pa
   assert.equal(await page.locator('#mediaIslandCard').isVisible(),false);
   assert.equal(await page.locator('[data-tab="notifications"]').isVisible(),true);
   assert.equal(await page.locator('#mainIsland').evaluate(el=>el.classList.contains('notch')),false);
-  assert.match(await page.locator('#releaseBuild').innerText(),/3.0.5/);
+  assert.match(await page.locator('#releaseBuild').innerText(),/3.0.8/);
   assert.equal(await page.locator('#guideBar').count(),0);await page.locator('[data-tab="devices"]').click();
   await page.locator('#btnSettings').click();
   await page.locator('#startupToggle').waitFor();
