@@ -45,6 +45,7 @@ import io.ktor.server.netty.NettyApplicationEngine
 import io.ktor.server.request.receive
 import io.ktor.server.request.receiveMultipart
 import io.ktor.server.request.receiveText
+import io.ktor.server.response.respondText
 import io.ktor.server.request.path
 import io.ktor.server.request.httpMethod
 import io.ktor.server.response.respond
@@ -179,7 +180,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                         "/api/upload", "/api/upload-screenshot", "/api/media", "/api/media/control",
                         "/api/screen-frame", "/api/screen-info", "/api/input",
                         "/api/phone-mirror/frame", "/api/phone-mirror/stop",
-                        "/api/ring", "/api/call/action", "/api/notifications/dismiss"
+                        "/api/ring", "/api/call/action", "/api/call/callback", "/api/notifications/dismiss"
                     )
                     if (!open && targetId.isNotEmpty() && targetId != deviceId && path in forwardPaths) {
                         val requesterId = headers["x-clipshare-id"].orEmpty()
@@ -349,6 +350,22 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                         } catch (error: Exception) {
                             Log.w(TAG, "Call action request failed: ${error.message}")
                             call.respond(HttpStatusCode.BadRequest, ApiErrorResponse("Invalid call action request"))
+                        }
+                    }
+                    post("/api/call/callback") {
+                        val requester = call.request.headers["X-ClipShare-Id"].orEmpty()
+                        val state = PairingManager.state.value
+                        if (!PairingManager.isTrusted(requester) ||
+                            (state.role == "member" && requester != state.adminId)) {
+                            call.respond(HttpStatusCode.Forbidden, ApiErrorResponse("Callback is only accepted from a trusted group device"))
+                            return@post
+                        }
+                        try {
+                            val result = CallbackManager.request(this@ClipboardSyncEngine.context, JSONObject(call.receiveText()))
+                            call.respondText(result.json.toString(), ContentType.Application.Json, HttpStatusCode.fromValue(result.http))
+                        } catch (error: Exception) {
+                            Log.w(TAG, "Callback request failed: ${error.javaClass.simpleName}")
+                            call.respond(HttpStatusCode.BadRequest, ApiErrorResponse("The callback request could not be processed. Open NearBind on your phone."))
                         }
                     }
                     get("/api/ping") {

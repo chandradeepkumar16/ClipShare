@@ -9,6 +9,7 @@ enum DashboardTab: String, CaseIterable {
     case photos = "Photos"
     case devices = "Devices"
     case transfers = "Transfers"
+    case calls = "Calls"
     case notifications = "Notifications"
 }
 
@@ -92,6 +93,9 @@ struct MainDashboardView: View {
         }
         .sheet(item: $vm.activePhoneMirrorPeer) { peer in
             MacPhoneMirrorSheet(peer: peer, phoneMirrorModel: vm.phoneMirrorModel)
+        }
+        .sheet(item: $vm.pendingCallbackEdit) { record in
+            MacCallbackNumberSheet(record: record, vm: vm)
         }
     }
 
@@ -276,6 +280,9 @@ struct MainDashboardView: View {
                 guidePill(icon: "bell.badge", title: "Notifications (\(vm.unreadNotificationsCount))") {
                     selectedTab = .notifications
                 }
+                guidePill(icon: "phone.fill", title: "Recent Calls (\(vm.recentCalls.count))") {
+                    selectedTab = .calls
+                }
                 guidePill(icon: "arrow.up.arrow.down.circle", title: "Transfer History (\(vm.transferHistory.count))") {
                     selectedTab = .transfers
                 }
@@ -457,6 +464,12 @@ struct MainDashboardView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
+            } else if selectedTab == .calls && !vm.recentCalls.isEmpty {
+                Button("Clear Calls") {
+                    vm.clearRecentCalls()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
             } else if selectedTab == .notifications && !vm.mirroredNotifications.isEmpty {
                 Button("Clear All") {
                     vm.clearMirroredNotifications()
@@ -475,6 +488,7 @@ struct MainDashboardView: View {
         case .photos: return vm.recentPhotos.count
         case .devices: return vm.discoveredPeers().count
         case .transfers: return vm.transferHistory.count
+        case .calls: return vm.recentCalls.count
         case .notifications: return vm.mirroredNotifications.count
         }
     }
@@ -492,6 +506,8 @@ struct MainDashboardView: View {
             devicesTabView
         case .transfers:
             transfersTabView
+        case .calls:
+            callsTabView
         case .notifications:
             notificationsTabView
         }
@@ -1255,6 +1271,120 @@ extension MainDashboardView {
         .background(Color.orange.opacity(0.08))
     }
 
+    private var callsTabView: some View {
+        let filtered = vm.recentCalls.filter { item in
+            searchQuery.isEmpty
+                || item.displayName.localizedCaseInsensitiveContains(searchQuery)
+                || item.phoneNumber.localizedCaseInsensitiveContains(searchQuery)
+                || item.appName.localizedCaseInsensitiveContains(searchQuery)
+                || item.callKind.displayLabel.localizedCaseInsensitiveContains(searchQuery)
+        }
+        return Group {
+            if filtered.isEmpty {
+                VStack(spacing: 8) {
+                    Spacer()
+                    Image(systemName: "phone.badge.waveform")
+                        .font(.system(size: 32))
+                        .foregroundStyle(mutedText)
+                    Text("No recent calls captured yet.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white)
+                    Text("Incoming, outgoing, and missed Phone & WhatsApp calls from your connected phone appear here (top 5).")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(secondaryText)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 420)
+                    Spacer()
+                }
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(filtered.prefix(5)) { call in
+                            let isWhatsApp = call.callKind == .whatsapp
+                            let kindTint = isWhatsApp ? Color(red: 0x25 / 255, green: 0xD3 / 255, blue: 0x66 / 255) : appleBlue
+                            let phaseLabel = call.lastPhase == "missed" ? "Missed"
+                                : call.lastPhase == "incoming" ? "Incoming"
+                                : call.lastPhase == "outgoing" ? "Outgoing"
+                                : call.lastPhase == "active" ? "Active"
+                                : "Ended"
+
+                            HStack(spacing: 12) {
+                                CachedNotificationIconView(
+                                    base64: call.appIconBase64,
+                                    isCall: true,
+                                    fallbackColor: kindTint
+                                )
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(call.displayName)
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+
+                                        Label(
+                                            isWhatsApp ? "WhatsApp Call" : "Normal Phone Call",
+                                            systemImage: isWhatsApp ? "phone.bubble.left.fill" : "phone.fill"
+                                        )
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(kindTint)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(kindTint.opacity(0.16), in: Capsule())
+                                    }
+
+                                    HStack(spacing: 6) {
+                                        Text(phaseLabel)
+                                            .foregroundStyle(call.lastPhase == "missed" ? .red : secondaryText)
+                                        if !call.phoneNumber.isEmpty {
+                                            Text("• \(call.phoneNumber)")
+                                                .foregroundStyle(secondaryText)
+                                        }
+                                        Text("• \(call.sourceName)")
+                                            .foregroundStyle(secondaryText)
+                                        Text("• \(Date(timeIntervalSince1970: TimeInterval(call.timestampMs) / 1000.0), style: .time)")
+                                            .foregroundStyle(mutedText)
+                                    }
+                                    .font(.system(size: 11))
+                                    .lineLimit(1)
+                                }
+
+                                Spacer()
+
+                                HStack(spacing: 6) {
+                                    Button {
+                                        vm.pendingCallbackEdit = call
+                                    } label: {
+                                        Image(systemName: "pencil")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .help("Edit or set phone number")
+
+                                    Button {
+                                        vm.callBack(call)
+                                    } label: {
+                                        Label("Call Back", systemImage: "phone.arrow.up.right.fill")
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(kindTint)
+                                    .controlSize(.small)
+                                }
+                            }
+                            .padding(11)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .fill(Color.white.opacity(0.05))
+                                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                            )
+                        }
+                    }
+                    .padding(18)
+                }
+            }
+        }
+    }
+
     private var notificationsTabView: some View {
         let filtered = vm.mirroredNotifications.filter { item in
             searchQuery.isEmpty
@@ -1352,6 +1482,59 @@ extension MainDashboardView {
                 }
             }
         }
+    }
+}
+
+struct MacCallbackNumberSheet: View {
+    let record: RecentCallRecord
+    @ObservedObject var vm: ClipShareMacViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var phoneInput: String
+
+    init(record: RecentCallRecord, vm: ClipShareMacViewModel) {
+        self.record = record
+        self.vm = vm
+        _phoneInput = State(initialValue: record.phoneNumber)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: record.callKind == .whatsapp ? "phone.bubble.left.fill" : "phone.fill")
+                    .foregroundStyle(record.callKind == .whatsapp ? Color(red: 0x25 / 255, green: 0xD3 / 255, blue: 0x66 / 255) : .blue)
+                Text("Call Back \(record.displayName)")
+                    .font(.headline)
+            }
+
+            Text("Enter the phone number with country code to place this callback from \(record.sourceName):")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            TextField("+919876543210", text: $phoneInput)
+                .textFieldStyle(.roundedBorder)
+
+            HStack {
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("WhatsApp (Phone)") {
+                    let num = phoneInput
+                    dismiss()
+                    vm.callBack(record, overrideNumber: num, forceKind: .whatsapp)
+                }
+                .buttonStyle(.bordered)
+                Button("Phone Call") {
+                    let num = phoneInput
+                    dismiss()
+                    vm.callBack(record, overrideNumber: num, forceKind: .phone)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 400)
+        .preferredColorScheme(.dark)
     }
 }
 

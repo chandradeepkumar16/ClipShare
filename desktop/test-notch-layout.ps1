@@ -63,4 +63,33 @@ if ($heights['notification'] -le $heights['idle']) { throw 'Notification message
 if ($heights['long-notification'] -gt $heights['idle'] + 280) { throw 'Long notifications must scroll instead of exceeding the screen' }
 if ($heights['call-timeline'] -le $heights['call']) { throw 'Timeline must grow the notch' }
 if ($heights['idle'] -ne $heights['restored']) { throw 'Notch must shrink after banners disappear' }
+foreach ($name in @('NotchTabPanel','AlertsTabPanel','CallsTabPanel','DevicesTabPanel','ExpandedCallBanner','ExpandedNotificationBanner','PendingScreenshotBanner','ExpandedTransferBanner')) {
+    $window.FindName($name).Visibility = 'Collapsed'
+}
+$window.FindName('TrayTabPanel').Visibility = 'Visible'
+$history = $window.FindName('TrayHistoryList')
+$scroll = $window.FindName('TrayHistoryScroll')
+$trayHeights = @{}
+foreach ($count in @(0, 1, 12, 100)) {
+    $history.Children.Clear()
+    for ($i = 0; $i -lt $count; $i++) {
+        $row = New-Object System.Windows.Controls.Border
+        $row.Height = 42
+        $history.Children.Add($row) | Out-Null
+    }
+    $window.UpdateLayout()
+    $height = Get-ExpandedNotchHeight
+    $trayHeights[$count] = $height
+    $shell.Height = $height
+    $window.Measure([System.Windows.Size]::new(664,$height))
+    $window.Arrange([System.Windows.Rect]::new(0,0,664,$height)); $window.UpdateLayout()
+    if ($scroll.ActualHeight -gt 169) { throw 'Transfer history exceeds Alerts viewport limit' }
+    if ($count -ge 12) {
+        if ($scroll.ScrollableHeight -le 0) { throw 'Transfer history must scroll' }
+        $scroll.ScrollToEnd(); $window.UpdateLayout()
+        if ($scroll.VerticalOffset -le 0) { throw 'Older transfers are inaccessible' }
+    }
+    Write-Output "tray-$count passed: height=$height scrollable=$($scroll.ScrollableHeight)"
+}
+if ($trayHeights[12] -ne $trayHeights[100]) { throw 'Tray grows as transfer history increases' }
 $window.Close()

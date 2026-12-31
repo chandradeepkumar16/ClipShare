@@ -6,6 +6,7 @@ import SwiftUI
 enum NotchTab: String, CaseIterable {
     case notch = "Notch"
     case tray = "Tray"
+    case calls = "Calls"
     case devices = "Devices"
 }
 
@@ -57,10 +58,38 @@ final class MacNotchWindowController: NSObject {
     private var shrinkPanelFrameWork: DispatchWorkItem?
     private var tuckRestoreWork: DispatchWorkItem?
     private var contextDebounceWork: DispatchWorkItem?
+    private var globalMouseMonitor: Any?
+    private var localMouseMonitor: Any?
+    private var isTransitioningToNotchMode = false
 
     private(set) var isVisible = false
     var openMainWindowAction: (() -> Void)?
     var openSettingsAction: (() -> Void)?
+
+    var canPresentNotch: Bool {
+        guard let vm = viewModel else { return false }
+        return shouldDisplayNotch(for: vm)
+    }
+
+    private func isMainDashboardWindow(_ win: NSWindow) -> Bool {
+        !(win is ClipShareNotchPanel)
+        && !String(describing: type(of: win)).contains("StatusBar")
+        && (win.identifier?.rawValue.contains("main") == true
+            || win.title == "NearBind"
+            || win.title == "ClipShare")
+    }
+
+    func isDashboardWindowVisible() -> Bool {
+        NSApp.windows.contains { win in
+            isMainDashboardWindow(win) && win.isVisible && !win.isMiniaturized
+        }
+    }
+
+    private func shouldDisplayNotch(for vm: ClipShareMacViewModel) -> Bool {
+        guard !vm.isNotchHiddenByFullScreen else { return false }
+        if vm.isNotchMode { return true }
+        return vm.alwaysShowNotch && !isDashboardWindowVisible()
+    }
 
     private override init() {
         super.init()
@@ -83,8 +112,10 @@ final class MacNotchWindowController: NSObject {
 
         refreshFullScreenContext()
 
-        if (viewModel.isNotchMode || viewModel.alwaysShowNotch) && !viewModel.isNotchHiddenByFullScreen {
+        if shouldDisplayNotch(for: viewModel) {
             showPanel(initialState: viewModel.isNotchMode ? .expanded : .collapsed)
+        } else {
+            hidePanel()
         }
     }
 
@@ -112,6 +143,7 @@ final class MacNotchWindowController: NSObject {
         if !vm.isNotchHiddenByFullScreen {
             panel?.orderFrontRegardless()
             isVisible = true
+            installMouseProximityMonitors()
         }
     }
 
@@ -119,23 +151,30 @@ final class MacNotchWindowController: NSObject {
         hoverExpandWork?.cancel()
         hoverCollapseWork?.cancel()
         shrinkPanelFrameWork?.cancel()
+        removeMouseProximityMonitors()
         panel?.orderOut(nil)
         isVisible = false
+        viewModel?.isNotchHovered = false
         viewModel?.notchPresentation = .hidden
     }
 
     func enterNotchMode() {
         guard let vm = viewModel else { return }
+        isTransitioningToNotchMode = true
         vm.isNotchMode = true
         vm.isNotchHovered = false
         vm.isNotchHiddenByFullScreen = false
         showPanel(initialState: .expanded)
         let exitedFullScreen = hideDashboardWindows()
 
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.isTransitioningToNotchMode = false
+        }
+
         let collapseDelay: TimeInterval = exitedFullScreen ? 3.5 : 2.6
         DispatchQueue.main.asyncAfter(deadline: .now() + collapseDelay) { [weak self] in
             guard let self, let vm = self.viewModel else { return }
-            if !vm.isNotchHovered && !vm.notchDragTargeted && vm.pendingScreenshots.isEmpty && !vm.isNotchPinnedOpen {
+            if vm.isNotchMode && !vm.isNotchHovered && !vm.notchDragTargeted && vm.pendingScreenshots.isEmpty && !vm.isNotchPinnedOpen {
                 self.collapseToRestingState()
             }
         }
@@ -143,17 +182,10 @@ final class MacNotchWindowController: NSObject {
 
     func restoreDashboard() {
         guard let vm = viewModel else { return }
+        isTransitioningToNotchMode = false
         vm.isNotchMode = false
         vm.isNotchPinnedOpen = false
-        if vm.alwaysShowNotch && !vm.isNotchHiddenByFullScreen {
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
-                vm.notchPresentation = .collapsed
-            }
-            vm.recomputeNotchLayout()
-            syncPanelFrame(for: .collapsed, layout: vm.notchLayout, metrics: vm.notchMetrics)
-        } else {
-            hidePanel()
-        }
+        hidePanel()
 
         NSApp.activate(ignoringOtherApps: true)
         if let mainWin = findMainDashboardWindow() {
@@ -204,20 +236,23 @@ final class MacNotchWindowController: NSObject {
             vm.isNotchTucked = false
         }
         panel?.alphaValue = 1.0
-        if (vm.alwaysShowNotch || vm.isNotchMode) && !vm.isNotchHiddenByFullScreen && panel?.isVisible == false {
+        if shouldDisplayNotch(for: vm) && panel?.isVisible == false {
             panel?.orderFrontRegardless()
             isVisible = true
+            installMouseProximityMonitors()
         }
     }
 
     func expandInteractive(tab: NotchTab? = nil, pin: Bool = false) {
         guard let vm = viewModel else { return }
+        guard shouldDisplayNotch(for: vm) || pin else { return }
         tuckRestoreWork?.cancel()
         vm.isNotchTucked = false
         vm.isNotchHiddenByFullScreen = false
         panel?.alphaValue = 1.0
         shrinkPanelFrameWork?.cancel()
         hoverCollapseWork?.cancel()
+        hoverExpandWork?.cancel()
 
         if let tab {
             vm.selectedNotchTab = tab
@@ -230,15 +265,18 @@ final class MacNotchWindowController: NSObject {
             showPanel(initialState: .expanded)
         } else {
             vm.notchMetrics = NotchGeometryHelper.metrics()
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.84, blendDuration: 0.08)) {
+            withAnimation(.spring(response: 0.20, dampingFraction: 0.86, blendDuration: 0.05)) {
                 vm.notchPresentation = .expanded
+                vm.recomputeNotchLayout(animated: false)
             }
-            vm.recomputeNotchLayout()
             syncPanelFrame(for: .expanded, layout: vm.notchLayout, metrics: vm.notchMetrics)
             panel?.orderFrontRegardless()
             isVisible = true
+            installMouseProximityMonitors()
         }
-        vm.pollMediaImmediate()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak vm] in
+            vm?.pollMediaImmediate()
+        }
     }
 
     func collapseToRestingState() {
@@ -252,14 +290,81 @@ final class MacNotchWindowController: NSObject {
             || !vm.remoteSessionSnapshot.pending.isEmpty
             || vm.hasInteractivePairingPrompt
         let nextState: NotchPresentationState = hasUrgentPeek ? .peek : .collapsed
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.86, blendDuration: 0.08)) {
+        withAnimation(.spring(response: 0.20, dampingFraction: 0.86, blendDuration: 0.05)) {
             vm.notchPresentation = nextState
+            vm.recomputeNotchLayout(animated: false)
         }
-        vm.recomputeNotchLayout()
         syncPanelFrame(for: nextState, layout: vm.notchLayout, metrics: vm.notchMetrics)
     }
 
     // MARK: - Pointer & Drag Events
+
+    private func installMouseProximityMonitors() {
+        if globalMouseMonitor == nil {
+            globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handlePointerProximityTick()
+                }
+            }
+        }
+        if localMouseMonitor == nil {
+            localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
+                Task { @MainActor [weak self] in
+                    self?.handlePointerProximityTick()
+                }
+                return event
+            }
+        }
+    }
+
+    private func removeMouseProximityMonitors() {
+        if let globalMouseMonitor {
+            NSEvent.removeMonitor(globalMouseMonitor)
+            self.globalMouseMonitor = nil
+        }
+        if let localMouseMonitor {
+            NSEvent.removeMonitor(localMouseMonitor)
+            self.localMouseMonitor = nil
+        }
+    }
+
+    private func handlePointerProximityTick() {
+        guard let vm = viewModel, isVisible, !vm.isNotchTucked else { return }
+        if vm.notchPresentation == .collapsed || (vm.notchPresentation == .peek && vm.activeCallBanner == nil) {
+            if isPointerNearVisualNotch(horizontalCushion: 14, verticalCushion: 12) {
+                hoverCollapseWork?.cancel()
+                vm.isNotchHovered = true
+                expandInteractive()
+            }
+        } else if vm.notchPresentation == .expanded {
+            if isPointerInsideInteractiveZone(cushion: 10) {
+                hoverCollapseWork?.cancel()
+                vm.isNotchHovered = true
+            } else if vm.isNotchHovered
+                        && NSEvent.pressedMouseButtons == 0
+                        && !vm.isNotchPinnedOpen
+                        && !vm.notchDragTargeted
+                        && vm.pendingScreenshots.isEmpty
+                        && !vm.notchHasOpenMenu {
+                vm.isNotchHovered = false
+                scheduleHoverCollapseCheck(delay: 0.12)
+            }
+        }
+    }
+
+    func isPointerNearVisualNotch(horizontalCushion: CGFloat = 14, verticalCushion: CGFloat = 12) -> Bool {
+        guard let vm = viewModel, let panel, panel.isVisible else { return false }
+        let screenPoint = NSEvent.mouseLocation
+        let metrics = vm.notchMetrics
+        let layout = vm.notchLayout
+        let visualWidth = layout.width
+        let visualHeight = layout.height
+        let minX = metrics.notchCenterX - (visualWidth / 2.0) - horizontalCushion
+        let maxX = metrics.notchCenterX + (visualWidth / 2.0) + horizontalCushion
+        let maxY = metrics.screenTopY + 2
+        let minY = metrics.screenTopY - visualHeight - verticalCushion
+        return screenPoint.x >= minX && screenPoint.x <= maxX && screenPoint.y >= minY && screenPoint.y <= maxY
+    }
 
     func isPointerInsideInteractiveZone(cushion: CGFloat = 8) -> Bool {
         guard let panel, let containerView, panel.isVisible else { return false }
@@ -277,37 +382,23 @@ final class MacNotchWindowController: NSObject {
         if vm.notchPresentation == .expanded { return }
 
         hoverExpandWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, let vm = self.viewModel else { return }
-            if vm.isNotchHovered || self.isPointerInsideInteractiveZone(cushion: 4) {
-                self.expandInteractive()
-            }
-        }
-        hoverExpandWork = work
-        let delay: TimeInterval
         if vm.notchPresentation == .peek && vm.activeCallBanner != nil {
-            // Keep Answer / Mute / Decline / End pills stationary under the cursor during active call peeks.
-            delay = 0.45
+            // Keep Answer / Mute / Decline / End pills stationary briefly during active call peeks.
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, let vm = self.viewModel else { return }
+                if vm.isNotchHovered || self.isPointerInsideInteractiveZone(cushion: 6) {
+                    self.expandInteractive()
+                }
+            }
+            hoverExpandWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
         } else {
-            delay = (vm.notchPresentation == .peek) ? 0.03 : 0.04
+            expandInteractive()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     func handleMouseMoved() {
-        guard let vm = viewModel else { return }
-        if vm.isNotchHovered && vm.notchPresentation == .expanded {
-            return
-        }
-        if isPointerInsideInteractiveZone(cushion: 4) {
-            hoverCollapseWork?.cancel()
-            if !vm.isNotchHovered {
-                vm.isNotchHovered = true
-            }
-            if vm.notchPresentation == .collapsed && !vm.isNotchTucked {
-                handleMouseEntered()
-            }
-        }
+        handlePointerProximityTick()
     }
 
     func handleMouseExited() {
@@ -315,9 +406,9 @@ final class MacNotchWindowController: NSObject {
         hoverExpandWork?.cancel()
 
         // Never drop hover mid-drag (e.g. timeline/volume slider scrubbing) or if cursor is still within visual cushion
-        if NSEvent.pressedMouseButtons != 0 || isPointerInsideInteractiveZone(cushion: 8) {
+        if NSEvent.pressedMouseButtons != 0 || isPointerInsideInteractiveZone(cushion: 10) {
             vm.isNotchHovered = true
-            scheduleHoverCollapseCheck(delay: 0.22)
+            scheduleHoverCollapseCheck(delay: 0.12)
             return
         }
 
@@ -325,7 +416,7 @@ final class MacNotchWindowController: NSObject {
         if vm.isNotchPinnedOpen || vm.notchDragTargeted || !vm.pendingScreenshots.isEmpty || vm.notchHasOpenMenu {
             return
         }
-        scheduleHoverCollapseCheck(delay: 0.28)
+        scheduleHoverCollapseCheck(delay: 0.12)
     }
 
     private func scheduleHoverCollapseCheck(delay: TimeInterval) {
@@ -335,9 +426,9 @@ final class MacNotchWindowController: NSObject {
             if vm.isNotchPinnedOpen || vm.notchDragTargeted || !vm.pendingScreenshots.isEmpty || vm.notchHasOpenMenu {
                 return
             }
-            if NSEvent.pressedMouseButtons != 0 || self.isPointerInsideInteractiveZone(cushion: 8) {
+            if NSEvent.pressedMouseButtons != 0 || self.isPointerInsideInteractiveZone(cushion: 10) {
                 vm.isNotchHovered = true
-                self.scheduleHoverCollapseCheck(delay: 0.22)
+                self.scheduleHoverCollapseCheck(delay: 0.12)
                 return
             }
             vm.isNotchHovered = false
@@ -373,9 +464,10 @@ final class MacNotchWindowController: NSObject {
         if shouldHide != vm.isNotchHiddenByFullScreen {
             vm.isNotchHiddenByFullScreen = shouldHide
             if shouldHide {
+                removeMouseProximityMonitors()
                 panel?.orderOut(nil)
                 isVisible = false
-            } else if vm.alwaysShowNotch || vm.isNotchMode {
+            } else if shouldDisplayNotch(for: vm) {
                 showPanel(initialState: vm.notchPresentation == .hidden ? .collapsed : vm.notchPresentation)
             }
         }
@@ -498,10 +590,10 @@ final class MacNotchWindowController: NSObject {
         let bPad: CGFloat
         switch state {
         case .hidden, .collapsed:
-            hPad = 2
-            bPad = 2
+            hPad = 14
+            bPad = 10
         case .peek:
-            hPad = 10
+            hPad = 12
             bPad = 12
         case .expanded:
             hPad = 14
@@ -562,7 +654,7 @@ final class MacNotchWindowController: NSObject {
             }
         }
         shrinkPanelFrameWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.21, execute: work)
     }
 
     private func bindViewModel(_ vm: ClipShareMacViewModel) {
@@ -619,6 +711,15 @@ final class MacNotchWindowController: NSObject {
         }
         .store(in: &cancellables)
 
+        vm.$recentCalls
+            .map(\.count)
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak vm] _ in
+                vm?.recomputeNotchLayout()
+            }
+            .store(in: &cancellables)
+
         vm.$notchClipboardPreviewLength
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
@@ -629,13 +730,11 @@ final class MacNotchWindowController: NSObject {
 
         vm.$alwaysShowNotch
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] enabled in
+            .sink { [weak self] _ in
                 guard let self else { return }
-                if enabled || vm.isNotchMode {
-                    self.refreshFullScreenContext()
-                    if !vm.isNotchHiddenByFullScreen {
-                        self.showPanel()
-                    }
+                self.refreshFullScreenContext()
+                if self.shouldDisplayNotch(for: vm) {
+                    self.showPanel()
                 } else {
                     self.hidePanel()
                 }
@@ -646,7 +745,7 @@ final class MacNotchWindowController: NSObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] pending in
                 guard let self, let vm = self.viewModel else { return }
-                if !pending.isEmpty && (vm.alwaysShowNotch || vm.isNotchMode) {
+                if !pending.isEmpty && self.shouldDisplayNotch(for: vm) {
                     self.expandInteractive(tab: .notch, pin: false)
                 }
             }
@@ -666,8 +765,8 @@ final class MacNotchWindowController: NSObject {
                 self.wakeNotchIfNeeded()
             }
             let needsAttention = hasLiveCall || !remote.pending.isEmpty || vm.hasInteractivePairingPrompt
-            if needsAttention && (vm.alwaysShowNotch || vm.isNotchMode) && vm.notchPresentation == .collapsed && !vm.isNotchHiddenByFullScreen {
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+            if needsAttention && self.shouldDisplayNotch(for: vm) && vm.notchPresentation == .collapsed && !vm.isNotchHiddenByFullScreen {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
                     vm.notchPresentation = .peek
                 }
                 self.syncPanelFrame(for: .peek, layout: vm.notchLayout, metrics: vm.notchMetrics)
@@ -702,10 +801,75 @@ final class MacNotchWindowController: NSObject {
             Task { @MainActor [weak self] in
                 guard let self, let vm = self.viewModel else { return }
                 self.refreshFullScreenContext()
-                if (vm.alwaysShowNotch || vm.isNotchMode) && !vm.isNotchHiddenByFullScreen {
+                if self.shouldDisplayNotch(for: vm) {
                     self.showPanel()
+                } else {
+                    self.hidePanel()
                 }
                 vm.pollMediaImmediate()
+            }
+        }
+
+        let appCenter = NotificationCenter.default
+        appCenter.addObserver(
+            forName: NSWindow.didBecomeKeyNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let win = note.object as? NSWindow else { return }
+            Task { @MainActor [weak self] in
+                guard let self, let vm = self.viewModel else { return }
+                guard !self.isTransitioningToNotchMode, self.isMainDashboardWindow(win) else { return }
+                if vm.isNotchMode || self.isVisible {
+                    vm.isNotchMode = false
+                    vm.isNotchPinnedOpen = false
+                    self.hidePanel()
+                }
+            }
+        }
+
+        appCenter.addObserver(
+            forName: NSWindow.didDeminiaturizeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let win = note.object as? NSWindow else { return }
+            Task { @MainActor [weak self] in
+                guard let self, let vm = self.viewModel else { return }
+                guard !self.isTransitioningToNotchMode, self.isMainDashboardWindow(win) else { return }
+                vm.isNotchMode = false
+                vm.isNotchPinnedOpen = false
+                self.hidePanel()
+            }
+        }
+
+        appCenter.addObserver(
+            forName: NSWindow.didMiniaturizeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let win = note.object as? NSWindow else { return }
+            Task { @MainActor [weak self] in
+                guard let self, let vm = self.viewModel, self.isMainDashboardWindow(win) else { return }
+                if self.shouldDisplayNotch(for: vm) {
+                    self.showPanel(initialState: .collapsed)
+                }
+            }
+        }
+
+        appCenter.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let win = note.object as? NSWindow else { return }
+            Task { @MainActor [weak self] in
+                DispatchQueue.main.async {
+                    guard let self, let vm = self.viewModel, self.isMainDashboardWindow(win) else { return }
+                    if self.shouldDisplayNotch(for: vm) {
+                        self.showPanel(initialState: .collapsed)
+                    }
+                }
             }
         }
 
@@ -759,12 +923,15 @@ final class MacNotchWindowController: NSObject {
         let work = DispatchWorkItem { [weak self] in
             guard let self, let vm = self.viewModel else { return }
             self.refreshFullScreenContext()
-            if (vm.alwaysShowNotch || vm.isNotchMode) && !vm.isNotchHiddenByFullScreen {
+            if self.shouldDisplayNotch(for: vm) {
                 self.applyPanelFrameImmediately(for: vm.notchPresentation, layout: vm.notchLayout, metrics: vm.notchMetrics)
                 if self.panel?.isVisible == false {
                     self.panel?.orderFrontRegardless()
                     self.isVisible = true
+                    self.installMouseProximityMonitors()
                 }
+            } else if self.isVisible {
+                self.hidePanel()
             }
         }
         contextDebounceWork = work
@@ -773,25 +940,19 @@ final class MacNotchWindowController: NSObject {
 
     private func findMainDashboardWindow() -> NSWindow? {
         NSApp.windows.first { win in
-            !(win is ClipShareNotchPanel)
-            && !String(describing: type(of: win)).contains("StatusBar")
-            && (win.identifier?.rawValue.contains("main") == true || win.title == "ClipShare")
+            isMainDashboardWindow(win)
         }
     }
 
     @discardableResult
     private func hideDashboardWindows() -> Bool {
         var exitedFullScreen = false
-        for win in NSApp.windows {
-            if !(win is ClipShareNotchPanel) && !String(describing: type(of: win)).contains("StatusBar") {
-                if win.title == "ClipShare" || win.identifier?.rawValue.contains("main") == true {
-                    if win.styleMask.contains(.fullScreen) {
-                        exitedFullScreen = true
-                        dismissFullScreenDashboardWindow(win)
-                    } else {
-                        win.orderOut(nil)
-                    }
-                }
+        for win in NSApp.windows where isMainDashboardWindow(win) {
+            if win.styleMask.contains(.fullScreen) {
+                exitedFullScreen = true
+                dismissFullScreenDashboardWindow(win)
+            } else {
+                win.orderOut(nil)
             }
         }
         return exitedFullScreen
@@ -889,7 +1050,9 @@ final class NotchHostContainerView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        guard isPointInsideVisualNotch(local, cushion: 2) else { return nil }
+        let isCollapsed = MainActor.assumeIsolated { viewModel?.notchPresentation == .collapsed || viewModel?.notchPresentation == .hidden }
+        let cushion: CGFloat = isCollapsed ? 2 : 4
+        guard isPointInsideVisualNotch(local, cushion: cushion) else { return nil }
         return super.hitTest(point)
     }
 
@@ -898,7 +1061,7 @@ final class NotchHostContainerView: NSView {
         if let existing = trackingArea {
             removeTrackingArea(existing)
         }
-        let rect = activeInteractiveLayout().rect.insetBy(dx: -4, dy: -4)
+        let rect = activeInteractiveLayout().rect.insetBy(dx: -14, dy: -10)
         let area = NSTrackingArea(
             rect: rect,
             options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways],
@@ -951,7 +1114,7 @@ final class NotchHostContainerView: NSView {
 
             menu.addItem(NSMenuItem.separator())
 
-            let dashItem = NSMenuItem(title: "Open ClipShare Dashboard", action: #selector(NotchMenuTarget.openDash), keyEquivalent: "")
+            let dashItem = NSMenuItem(title: "Open NearBind Dashboard", action: #selector(NotchMenuTarget.openDash), keyEquivalent: "")
             dashItem.target = NotchMenuTarget.shared
             menu.addItem(dashItem)
 
@@ -961,7 +1124,7 @@ final class NotchHostContainerView: NSView {
 
             menu.addItem(NSMenuItem.separator())
 
-            let quitItem = NSMenuItem(title: "Quit ClipShare", action: #selector(NotchMenuTarget.quitApp), keyEquivalent: "")
+            let quitItem = NSMenuItem(title: "Quit NearBind", action: #selector(NotchMenuTarget.quitApp), keyEquivalent: "")
             quitItem.target = NotchMenuTarget.shared
             menu.addItem(quitItem)
 

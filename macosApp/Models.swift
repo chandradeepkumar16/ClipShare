@@ -384,3 +384,30 @@ struct ActiveCallBanner: Equatable {
     let actions: [MirroredCallAction]
     let ended: Bool
 }
+
+enum CallSourceKind: String, Codable, Equatable, Hashable {
+    case phone
+    case whatsapp
+
+    var displayLabel: String {
+        switch self {
+        case .phone: return "Phone Call"
+        case .whatsapp: return "WhatsApp Call"
+        }
+    }
+}
+
+struct RecentCallRecord: Identifiable, Codable, Equatable {
+    let id: String
+    let sourceId: String
+    let sourceName: String
+    let notificationId: String
+    let packageName: String
+    let appName: String
+    let callKind: CallSourceKind
+    var displayName: String
+    var phoneNumber: String
+    var lastPhase: String
+    var timestampMs: Int64
+    var appIconBase64: String
+}

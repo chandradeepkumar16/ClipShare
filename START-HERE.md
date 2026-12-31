@@ -1,3 +1,7 @@
+> **Installed callback update:** [CALLBACK-SETUP.md](CALLBACK-SETUP.md) covers Windows 3.0.3 / Android 3.0.6 (code 14). Both are installed, callback permissions are enabled, and a Windows-to-phone preview passed without placing a call. Android's callback page now matches NearBind's dark UI. Earlier deployment notes below describe previous versions.
+
+> **Latest imported-project build:** see [BUILD-UPDATED.md](BUILD-UPDATED.md). Windows 3.0.2 and signed Android 3.0.4 (code 12) were built from this folder and deployed. The earlier notes below are historical.
+
 # NearBind Phase 3 test candidate
 
 Workspace: `E:\NearBind\phase-3`. Local branch: `phase-3`, based on the latest `phase-2` commit `9a15360`. Reference: `dev` at `09546ba0`. Source updates belong to the `phase-3` branch only: https://github.com/chandradeepkumar16/ClipShare/tree/phase-3. Phase 1 and Phase 2 workspaces are unchanged by this work.

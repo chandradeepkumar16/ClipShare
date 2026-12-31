@@ -255,6 +255,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.getBooleanExtra("open_callback_setup", false)) {
+            intent.removeExtra("open_callback_setup")
+            startActivity(Intent(this, CallbackActivity::class.java).putExtra("setup_only", true))
+        }
         val quitFilter = IntentFilter(ClipSyncService.ACTION_QUIT)
         androidx.core.content.ContextCompat.registerReceiver(
             this, quitReceiver, quitFilter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED

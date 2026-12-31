@@ -24,7 +24,7 @@ struct HardwareNotchView: View {
     private var nearbyPeers: [DevicePeer] { vm.discoveredPeers() }
 
     private var fluidSpring: Animation {
-        .spring(response: 0.22, dampingFraction: 0.90)
+        .spring(response: 0.20, dampingFraction: 0.86, blendDuration: 0.05)
     }
 
     var body: some View {
@@ -57,8 +57,8 @@ struct HardwareNotchView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(fluidSpring, value: presentation)
-        .animation(.easeOut(duration: 0.16), value: vm.selectedNotchTab)
-        .animation(.easeInOut(duration: 0.14), value: vm.notchDragTargeted)
+        .animation(.easeOut(duration: 0.12), value: vm.selectedNotchTab)
+        .animation(.easeInOut(duration: 0.10), value: vm.notchDragTargeted)
         .onAppear {
             refreshClipboardSnapshot()
             updateSystemAppearanceFlag()
@@ -106,10 +106,10 @@ struct HardwareNotchView: View {
                 .transition(.opacity)
         case .peek:
             peekView
-                .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
+                .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
         case .expanded:
             expandedView
-                .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
+                .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
         }
     }
 
@@ -437,6 +437,8 @@ struct HardwareNotchView: View {
                     mainNotchHubView
                 case .tray:
                     trayTabView
+                case .calls:
+                    callsTabView
                 case .devices:
                     devicesTabView
                 }
@@ -589,6 +591,7 @@ struct HardwareNotchView: View {
             switch tab {
             case .notch: return 0
             case .tray: return vm.pendingScreenshots.count + (vm.notchDroppedURLs.isEmpty ? 0 : 1)
+            case .calls: return vm.recentCalls.count
             case .devices: return nearbyPeers.count
             }
         }()
@@ -639,6 +642,7 @@ struct HardwareNotchView: View {
         switch tab {
         case .notch: return "sparkles"
         case .tray: return "tray.fill"
+        case .calls: return "phone.fill"
         case .devices: return "laptopcomputer.and.iphone"
         }
     }
@@ -1643,7 +1647,115 @@ struct HardwareNotchView: View {
         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(glassCardRim, lineWidth: 0.5))
     }
 
-    // MARK: - Tab 3: Connected Devices & Network Control
+    // MARK: - Tab 3: Combined Recent Calls Tray (Top 5 Phone & WhatsApp Calls)
+
+    private var callsTabView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("Recent Calls (Top 5)")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.84))
+                Spacer()
+                if !vm.recentCalls.isEmpty {
+                    Button("Clear") {
+                        vm.clearRecentCalls()
+                    }
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if vm.recentCalls.isEmpty {
+                Spacer()
+                Text("No recent phone or WhatsApp calls captured yet.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .frame(maxWidth: .infinity, alignment: .center)
+                Spacer()
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 4) {
+                        ForEach(vm.recentCalls.prefix(5)) { call in
+                            notchCallHistoryRow(call)
+                        }
+                    }
+                }
+                .frame(maxHeight: 158)
+            }
+        }
+    }
+
+    private func notchCallHistoryRow(_ call: RecentCallRecord) -> some View {
+        let isWhatsApp = call.callKind == .whatsapp
+        let kindTint = isWhatsApp ? Color(red: 0x25 / 255, green: 0xD3 / 255, blue: 0x66 / 255) : accentBlue
+        let phaseLabel = call.lastPhase == "missed" ? "Missed"
+            : call.lastPhase == "incoming" ? "Incoming"
+            : call.lastPhase == "outgoing" ? "Outgoing"
+            : "Call"
+
+        return HStack(spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(kindTint.opacity(0.18))
+                    .frame(width: 24, height: 24)
+                Image(systemName: isWhatsApp ? "phone.bubble.left.fill" : "phone.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(kindTint)
+            }
+
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 5) {
+                    Text(call.displayName)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(isWhatsApp ? "WhatsApp" : "Phone")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(kindTint)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(kindTint.opacity(0.16), in: Capsule())
+                }
+                HStack(spacing: 4) {
+                    Text(phaseLabel)
+                        .foregroundStyle(call.lastPhase == "missed" ? accentRed : .white.opacity(0.62))
+                    if !call.phoneNumber.isEmpty && call.phoneNumber != call.displayName {
+                        Text("• \(call.phoneNumber)")
+                            .foregroundStyle(.white.opacity(0.54))
+                    }
+                    Text("• \(Date(timeIntervalSince1970: TimeInterval(call.timestampMs) / 1000.0), style: .time)")
+                        .foregroundStyle(.white.opacity(0.50))
+                }
+                .font(.system(size: 9))
+                .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                vm.callBack(call)
+            } label: {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "phone.arrow.up.right.fill")
+                        .font(.system(size: 8.5, weight: .bold))
+                    Text("Call Back")
+                        .font(.system(size: 9.5, weight: .semibold))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(kindTint, in: Capsule())
+                .foregroundStyle(isWhatsApp ? Color.black : Color.white)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4.5)
+        .background(glassCardFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(glassCardRim, lineWidth: 0.5))
+    }
+
+    // MARK: - Tab 4: Connected Devices & Network Control
 
     private var devicesTabView: some View {
         VStack(alignment: .leading, spacing: 6) {

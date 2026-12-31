@@ -1,4 +1,5 @@
 import AppKit
+import Contacts
 import CryptoKit
 import Foundation
 
@@ -402,6 +403,7 @@ final class MacNotificationSyncStore {
         saveItemsLocked()
 
         if item.callNotification {
+            MacCallHistoryStore.shared.record(from: item)
             endedCallClearWork?.cancel()
             endedCallClearWork = nil
             let appName = item.appName.isEmpty ? "Phone" : String(item.appName.prefix(60))
@@ -474,6 +476,8 @@ final class MacNotificationSyncStore {
                     ended: false
                 )
             }
+        } else {
+            MacCallHistoryStore.shared.recordIfMissedOrCallNotification(item)
         }
         lock.unlock()
         notifyChanged()
@@ -629,6 +633,304 @@ final class MacNotificationSyncStore {
     private func saveRelayLocked() {
         if let data = try? JSONEncoder().encode(relayQueue) {
             try? data.write(to: relayURL, options: [.atomic])
+        }
+    }
+
+    private func notifyChanged() {
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: Self.changedNotification, object: nil)
+        }
+    }
+}
+
+// MARK: - Top 5 Recent Call History Store (Phone + WhatsApp combined, persists past call removal)
+
+final class MacCallHistoryStore {
+    static let shared = MacCallHistoryStore()
+    static let changedNotification = Notification.Name("ClipShareMacRecentCallsChanged")
+
+    private let maxCalls = 5
+    private let lock = NSLock()
+    private var calls: [RecentCallRecord] = []
+
+    private var fileURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ClipShare", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("recent_calls.json")
+    }
+
+    private init() {
+        load()
+        if calls.isEmpty {
+            for item in MacNotificationSyncStore.shared.list().reversed() {
+                if item.callNotification || Self.looksLikeCallOrMissed(item) {
+                    record(from: item)
+                }
+            }
+        }
+    }
+
+    func list() -> [RecentCallRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        return calls
+    }
+
+    func updatePhoneNumber(id: String, phoneNumber: String) {
+        let cleaned = Self.sanitizePhoneNumber(phoneNumber)
+        guard !cleaned.isEmpty else { return }
+        lock.lock()
+        if let idx = calls.firstIndex(where: { $0.id == id }) {
+            calls[idx].phoneNumber = cleaned
+            saveLocked()
+        }
+        lock.unlock()
+        notifyChanged()
+    }
+
+    func remove(id: String) {
+        lock.lock()
+        calls.removeAll { $0.id == id }
+        saveLocked()
+        lock.unlock()
+        notifyChanged()
+    }
+
+    func clearAll() {
+        lock.lock()
+        calls.removeAll()
+        saveLocked()
+        lock.unlock()
+        notifyChanged()
+    }
+
+    func recordIfMissedOrCallNotification(_ item: MirroredNotificationItem) {
+        guard Self.looksLikeCallOrMissed(item) else { return }
+        record(from: item)
+    }
+
+    func record(from item: MirroredNotificationItem) {
+        let kind = Self.detectCallKind(packageName: item.packageName, appName: item.appName)
+        let extractedNum = Self.extractPhoneNumber(from: [item.callDisplayName, item.title, item.message])
+        let cleanName = Self.cleanCallerDisplayName(
+            callDisplayName: item.callDisplayName,
+            title: item.title,
+            message: item.message,
+            appName: item.appName,
+            fallbackNumber: extractedNum,
+            kind: kind
+        )
+        let normalizedPhase = Self.normalizeCallPhase(item.callPhase, title: item.title, message: item.message)
+
+        // Ignore generic synthetic SIM fallback notifications that carry no caller name or phone number
+        if item.notificationId == "clipshare-sim-call",
+           extractedNum.isEmpty,
+           (cleanName == "Unknown Caller" || cleanName == "Private Caller" || cleanName == "Incoming phone call" || cleanName == "Outgoing phone call" || cleanName == "SIM phone call") {
+            return
+        }
+
+        lock.lock()
+        if kind == .phone && item.notificationId != "clipshare-sim-call" {
+            // Retire any earlier synthetic SIM fallback row from the same phone
+            calls.removeAll { existing in
+                existing.sourceId == item.sourceId
+                && existing.notificationId == "clipshare-sim-call"
+                && abs(item.timestampMs - existing.timestampMs) < 120_000
+            }
+        }
+        var existingIdx = calls.firstIndex { $0.id == item.key }
+        if existingIdx == nil, !cleanName.isEmpty, cleanName != "Unknown Caller", cleanName != "Private Caller" {
+            // Merge repeated notifications for the same caller within 20s
+            existingIdx = calls.firstIndex { existing in
+                existing.sourceId == item.sourceId
+                && existing.callKind == kind
+                && existing.displayName.caseInsensitiveCompare(cleanName) == .orderedSame
+                && abs(item.timestampMs - existing.timestampMs) < 20_000
+            }
+        }
+
+        let record: RecentCallRecord
+        if let idx = existingIdx {
+            var prev = calls.remove(at: idx)
+            let keepOldName = (cleanName == "Unknown Caller" || cleanName == "Private Caller")
+                && prev.displayName != "Unknown Caller" && prev.displayName != "Private Caller"
+            if !keepOldName { prev.displayName = cleanName }
+            if !extractedNum.isEmpty { prev.phoneNumber = extractedNum }
+            if !item.appIconBase64.isEmpty { prev.appIconBase64 = item.appIconBase64 }
+            prev.lastPhase = normalizedPhase
+            prev.timestampMs = max(prev.timestampMs, item.timestampMs)
+            record = prev
+        } else {
+            record = RecentCallRecord(
+                id: item.key,
+                sourceId: item.sourceId,
+                sourceName: item.sourceName.isEmpty ? "Phone" : item.sourceName,
+                notificationId: item.notificationId,
+                packageName: item.packageName,
+                appName: item.appName.isEmpty ? kind.displayLabel : item.appName,
+                callKind: kind,
+                displayName: cleanName,
+                phoneNumber: extractedNum,
+                lastPhase: normalizedPhase,
+                timestampMs: item.timestampMs,
+                appIconBase64: item.appIconBase64
+            )
+        }
+
+        calls.insert(record, at: 0)
+        calls.sort { $0.timestampMs > $1.timestampMs }
+        if calls.count > maxCalls {
+            calls = Array(calls.prefix(maxCalls))
+        }
+        saveLocked()
+        lock.unlock()
+        notifyChanged()
+    }
+
+    static func detectCallKind(packageName: String, appName: String) -> CallSourceKind {
+        let pkg = packageName.lowercased()
+        let app = appName.lowercased()
+        if pkg.contains("whatsapp") || app.contains("whatsapp") {
+            return .whatsapp
+        }
+        return .phone
+    }
+
+    static func looksLikeCallOrMissed(_ item: MirroredNotificationItem) -> Bool {
+        if item.callNotification { return true }
+        let pkg = item.packageName.lowercased()
+        let app = item.appName.lowercased()
+        let isWhatsApp = pkg.contains("whatsapp") || app.contains("whatsapp")
+        let isDialer = pkg.contains("dialer") || pkg.contains("incall") || pkg.contains("telecom") || pkg == "com.android.phone" || pkg.contains("oplus.phone") || pkg.contains("coloros.phone")
+        guard isWhatsApp || isDialer else { return false }
+        let titleTrimmed = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let msgTrimmed = item.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let strictMissedPattern = #"^(?i)(\d+\s+)?missed\s+(voice\s+|video\s+|whatsapp\s+)?calls?(\s+from\b.*)?$"#
+        return titleTrimmed.range(of: strictMissedPattern, options: .regularExpression) != nil
+            || msgTrimmed.range(of: strictMissedPattern, options: .regularExpression) != nil
+    }
+
+    static func normalizeCallPhase(_ rawPhase: String, title: String, message: String) -> String {
+        let combined = "\(title) \(message)".lowercased()
+        if combined.contains("missed") { return "missed" }
+        switch rawPhase.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "incoming", "ringing": return "incoming"
+        case "outgoing", "dialing", "placing": return "outgoing"
+        case "active", "connected", "talking": return "active"
+        case "missed": return "missed"
+        case "ended", "disconnected", "declined": return "ended"
+        default: return "ended"
+        }
+    }
+
+    static func cleanCallerDisplayName(
+        callDisplayName: String,
+        title: String,
+        message: String,
+        appName: String,
+        fallbackNumber: String,
+        kind: CallSourceKind
+    ) -> String {
+        let privacyPlaceholder = "Content hidden by your NearBind privacy setting"
+        if message == privacyPlaceholder || title == "New notification" {
+            return fallbackNumber.isEmpty ? "Private Caller" : fallbackNumber
+        }
+        let stripPattern = #"(?i)^(whatsapp\s+)?(missed|incoming|outgoing|ringing|ongoing|active)?\s*(voice\s+|video\s+)?calls?(\s+(from|with))?\s*[:·-]?\s*"#
+        let candidates = [callDisplayName, title, message].map { raw -> String in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.replacingOccurrences(of: stripPattern, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let genericNoise: Set<String> = [
+            "", "phone", "whatsapp", "whatsapp call", "sim phone call",
+            "new notification", "call", "incoming call", "outgoing call",
+            "missed call", "call in progress", "tap to respond on your phone"
+        ]
+        for candidate in candidates {
+            let lower = candidate.lowercased()
+            if !genericNoise.contains(lower) && lower != appName.lowercased() && candidate.count >= 2 {
+                return String(candidate.prefix(80))
+            }
+        }
+        if !fallbackNumber.isEmpty { return fallbackNumber }
+        return kind == .whatsapp ? "WhatsApp Caller" : "Unknown Caller"
+    }
+
+    static func extractPhoneNumber(from candidates: [String]) -> String {
+        let pattern = #"(\+?\d[\d\s\-\(\)]{5,18}\d)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return "" }
+        for text in candidates {
+            let range = NSRange(text.startIndex..., in: text)
+            for match in regex.matches(in: text, range: range) {
+                guard let swiftRange = Range(match.range(at: 1), in: text) else { continue }
+                let cleaned = sanitizePhoneNumber(String(text[swiftRange]))
+                let digitsCount = cleaned.filter(\.isNumber).count
+                if digitsCount >= 7 && digitsCount <= 15 {
+                    return cleaned
+                }
+            }
+        }
+        return ""
+    }
+
+    static func sanitizePhoneNumber(_ raw: String) -> String {
+        var result = ""
+        for (idx, ch) in raw.trimmingCharacters(in: .whitespacesAndNewlines).enumerated() {
+            if ch.isNumber || (ch == "+" && idx == 0) {
+                result.append(ch)
+            }
+        }
+        return result
+    }
+
+    static func resolveNumberFromMacContacts(displayName: String) async -> String? {
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed != "Unknown Caller",
+              trimmed != "Private Caller",
+              trimmed != "WhatsApp Caller" else {
+            return nil
+        }
+        let store = CNContactStore()
+        let status = CNContactStore.authorizationStatus(for: .contacts)
+        if status == .notDetermined {
+            let granted = (try? await store.requestAccess(for: .contacts)) ?? false
+            if !granted { return nil }
+        } else if status != .authorized {
+            return nil
+        }
+
+        let keys: [CNKeyDescriptor] = [
+            CNContactGivenNameKey as CNKeyDescriptor,
+            CNContactFamilyNameKey as CNKeyDescriptor,
+            CNContactPhoneNumbersKey as CNKeyDescriptor
+        ]
+        let predicate = CNContact.predicateForContacts(matchingName: trimmed)
+        guard let matches = try? store.unifiedContacts(matching: predicate, keysToFetch: keys),
+              let first = matches.first(where: { !$0.phoneNumbers.isEmpty }),
+              let rawNum = first.phoneNumbers.first?.value.stringValue else {
+            return nil
+        }
+        let cleaned = sanitizePhoneNumber(rawNum)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    private func load() {
+        guard let data = try? Data(contentsOf: fileURL),
+              let decoded = try? JSONDecoder().decode([RecentCallRecord].self, from: data) else { return }
+        let filtered = decoded.filter {
+            $0.notificationId != "clipshare-sim-call" || !$0.phoneNumber.isEmpty
+        }
+        calls = Array(filtered.sorted { $0.timestampMs > $1.timestampMs }.prefix(maxCalls))
+        if filtered.count != decoded.count {
+            saveLocked()
+        }
+    }
+
+    private func saveLocked() {
+        if let data = try? JSONEncoder().encode(calls) {
+            try? data.write(to: fileURL, options: [.atomic])
         }
     }
 

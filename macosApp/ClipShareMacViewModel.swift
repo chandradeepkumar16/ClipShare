@@ -16,6 +16,8 @@ final class ClipShareMacViewModel: ObservableObject {
     @Published var groupMembers: [GroupDeviceInfo] = []
     @Published var remoteSessionSnapshot: RemoteControlSnapshot = MacRemoteSessionService.shared.snapshot()
     @Published var mirroredNotifications: [MirroredNotificationItem] = MacNotificationSyncStore.shared.list()
+    @Published var recentCalls: [RecentCallRecord] = MacCallHistoryStore.shared.list()
+    @Published var pendingCallbackEdit: RecentCallRecord?
     @Published var activeCallBanner: ActiveCallBanner? = MacNotificationSyncStore.shared.currentActiveCall()
     @Published var activePhoneMirrorPeer: DevicePeer?
     @Published var clipboardHistory: [ClipboardHistoryItem] = []
@@ -153,6 +155,15 @@ final class ClipShareMacViewModel: ObservableObject {
                 if let call = self.activeCallBanner, !call.ended {
                     self.presentNotchPeekIfResting(wakeFromTuck: true)
                 }
+                self.recomputeNotchLayout()
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: MacCallHistoryStore.changedNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.recentCalls = MacCallHistoryStore.shared.list()
                 self.recomputeNotchLayout()
             }
             .store(in: &cancellables)
@@ -705,6 +716,71 @@ final class ClipShareMacViewModel: ObservableObject {
         }
     }
 
+    func clearRecentCalls() {
+        MacCallHistoryStore.shared.clearAll()
+        recentCalls = []
+        showToast("Cleared recent call history")
+    }
+
+    func removeRecentCall(_ record: RecentCallRecord) {
+        MacCallHistoryStore.shared.remove(id: record.id)
+        recentCalls = MacCallHistoryStore.shared.list()
+    }
+
+    func callBack(_ record: RecentCallRecord, overrideNumber: String? = nil, forceKind: CallSourceKind? = nil) {
+        let targetKind = forceKind ?? record.callKind
+        Task {
+            var number = MacCallHistoryStore.sanitizePhoneNumber(overrideNumber ?? record.phoneNumber)
+            if number.isEmpty {
+                if let resolved = await MacCallHistoryStore.resolveNumberFromMacContacts(displayName: record.displayName) {
+                    number = resolved
+                }
+            }
+            if !number.isEmpty && number != record.phoneNumber {
+                MacCallHistoryStore.shared.updatePhoneNumber(id: record.id, phoneNumber: number)
+            }
+
+            if number.isEmpty && overrideNumber == nil {
+                pendingCallbackEdit = record
+                if isNotchMode {
+                    MacNotchWindowController.shared.restoreDashboard()
+                }
+                showToast("Enter phone number to dial \(record.displayName) on your phone")
+                return
+            }
+
+            // Dial exclusively through the connected Android phone (Phone dialer or phone WhatsApp)
+            let result = await syncEngine.sendCallCallback(
+                sourceId: record.sourceId,
+                displayName: record.displayName,
+                phoneNumber: number,
+                callKind: targetKind
+            )
+            if result.ok {
+                showToast("Opening \(targetKind.displayLabel) on \(record.sourceName) for \(record.displayName)…")
+                showNotchActivity(
+                    title: "Calling Back on Phone",
+                    subtitle: "\(record.displayName) • \(targetKind.displayLabel)",
+                    kind: .info
+                )
+            } else if result.statusCode == 404 {
+                showToast("Update NearBind Android app on \(record.sourceName) to enable phone callback")
+                showNotchActivity(
+                    title: "Phone Update Needed",
+                    subtitle: "Install updated NearBind APK on \(record.sourceName)",
+                    kind: .error
+                )
+            } else {
+                showToast(result.error ?? "Could not reach \(record.sourceName) for callback")
+                showNotchActivity(
+                    title: "Callback Failed",
+                    subtitle: result.error ?? "\(record.sourceName) is unreachable",
+                    kind: .error
+                )
+            }
+        }
+    }
+
     func clearRecentPhotos() {
         MacPhotoDismissalStore.shared.dismissAll(recentPhotos)
         recentPhotos = []
@@ -1002,6 +1078,7 @@ final class ClipShareMacViewModel: ObservableObject {
             pendingScreenshotsCount: pendingScreenshots.count,
             transferHistoryCount: transferHistory.count,
             droppedURLsCount: notchDroppedURLs.count,
+            recentCallsCount: recentCalls.count,
             peersCount: selectedNotchTab == .devices ? discoveredPeers().count : deduplicatedPeers().count,
             activity: notchActivity,
             clipboardPreviewLength: notchClipboardPreviewLength,
@@ -1014,7 +1091,7 @@ final class ClipShareMacViewModel: ObservableObject {
         )
         guard next != notchLayout else { return }
         if animated {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.84, blendDuration: 0.08)) {
+            withAnimation(.spring(response: 0.20, dampingFraction: 0.86, blendDuration: 0.05)) {
                 notchLayout = next
             }
         } else {
@@ -1097,12 +1174,11 @@ final class ClipShareMacViewModel: ObservableObject {
             kind: kind,
             localPath: localPath
         )
-        let shouldPeek = (alwaysShowNotch || isNotchMode)
-            && !isNotchHiddenByFullScreen
+        let shouldPeek = MacNotchWindowController.shared.canPresentNotch
             && notchPresentation == .collapsed
             && !isNotchTucked
 
-        withAnimation(.spring(response: 0.33, dampingFraction: 0.84, blendDuration: 0.08)) {
+        withAnimation(.spring(response: 0.20, dampingFraction: 0.86, blendDuration: 0.05)) {
             notchActivity = alert
             if shouldPeek {
                 notchPresentation = .peek
@@ -1113,7 +1189,7 @@ final class ClipShareMacViewModel: ObservableObject {
         notchActivityTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+            withAnimation(.spring(response: 0.20, dampingFraction: 0.86)) {
                 self.notchActivity = nil
             }
             self.recomputeNotchLayout()
@@ -1134,11 +1210,10 @@ final class ClipShareMacViewModel: ObservableObject {
         if wakeFromTuck && isNotchTucked {
             MacNotchWindowController.shared.wakeNotchIfNeeded()
         }
-        guard (alwaysShowNotch || isNotchMode),
-              !isNotchHiddenByFullScreen,
+        guard MacNotchWindowController.shared.canPresentNotch,
               notchPresentation == .collapsed,
               !isNotchTucked else { return }
-        withAnimation(.spring(response: 0.33, dampingFraction: 0.84, blendDuration: 0.08)) {
+        withAnimation(.spring(response: 0.20, dampingFraction: 0.86, blendDuration: 0.05)) {
             notchPresentation = .peek
         }
         recomputeNotchLayout()

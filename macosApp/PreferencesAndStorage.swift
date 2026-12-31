@@ -32,6 +32,7 @@ final class MacPreferences {
         static let manualPeers = "clipshare_mac_manual_peers"
         static let screenshotHashes = "clipshare_mac_ss_hashes"
         static let initializedDefaults = "clipshare_mac_defaults_init"
+        static let notchDefaultMigratedV3 = "clipshare_mac_notch_default_v3"
     }
 
     private init() {
@@ -40,10 +41,13 @@ final class MacPreferences {
             defaults.set(true, forKey: Keys.autoSyncScreenshots)
             defaults.set(true, forKey: Keys.keepRunningInMenuBar)
             defaults.set(true, forKey: Keys.notificationsEnabled)
-            defaults.set(true, forKey: Keys.alwaysShowNotch)
+            defaults.set(false, forKey: Keys.alwaysShowNotch)
             defaults.set(true, forKey: Keys.initializedDefaults)
-        } else if defaults.object(forKey: Keys.alwaysShowNotch) == nil {
-            defaults.set(true, forKey: Keys.alwaysShowNotch)
+            defaults.set(true, forKey: Keys.notchDefaultMigratedV3)
+        } else if !defaults.bool(forKey: Keys.notchDefaultMigratedV3) {
+            // Ensure Phase 3 starts in Dashboard mode without an overlapping Notch overlay by default.
+            defaults.set(false, forKey: Keys.alwaysShowNotch)
+            defaults.set(true, forKey: Keys.notchDefaultMigratedV3)
         }
     }
 

@@ -39,11 +39,13 @@ const { RemoteSessions } = require('./remote-sessions');
 const { upsertDiscoveredPeer } = require('./device-registry');
 const { getGroupConnectionState: resolveGroupConnectionState } = require('./group-connection-state');
 const { NotificationStore, NotificationRelayQueue } = require('./notification-store');
+const { CallHistoryStore, sanitizePhoneNumber } = require('./call-history-store');
 const { notificationPresentation } = require('./notification-presentation');
+const { callbackPayload } = require('./callback-payload');
 const { EXTENSION_ROUTES, isLocalHost, originPolicy, validToken } = require('./local-auth');
 
 const PORT = Number(process.env.NEARBIND_PORT || 52520);
-const BUILD_ID = 'phase3-3.0.1';
+const BUILD_ID = 'phase3-3.0.5';
 const NOTCH_ON_STARTUP = process.argv.includes('--notch-on-startup');
 const LOCAL_SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
 
@@ -74,10 +76,21 @@ const DEVICE_NAME = os.hostname() + " (PC)";
 const OS_TYPE = 'windows';
 const pairing = new PairingManager(path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), '.nearbind_phase1_pairing.json'), DEVICE_ID, DEVICE_NAME, PORT);
 const notificationStore = new NotificationStore(path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), '.clipshare_notifications.json'));
+const callHistoryStore = new CallHistoryStore(path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), '.clipshare_recent_calls.json'), 5);
+if (callHistoryStore.list().length === 0) {
+  for (const item of notificationStore.list().slice().reverse()) {
+    callHistoryStore.recordIfMissedOrCallNotification(item);
+  }
+}
 const notificationRelayQueue = new NotificationRelayQueue(path.join((process.env.NEARBIND_DATA_DIR || os.homedir()), '.clipshare_notification_delivery.json'));
 const remoteSessions = new RemoteSessions({ onRequest: pending => {
   console.log(`[remote] approval requested peer=${pending.peerId}`);
-  showNativeToast({ label: 'REMOTE CONTROL REQUEST', title: pending.name,
+  emitNotchActivity({
+    title: 'Remote Control Request',
+    subtitle: `${pending.name} wants screen & input access`,
+    kind: 'info'
+  });
+  toastIfNotNotch({ label: 'REMOTE CONTROL REQUEST', title: pending.name,
     body: 'Allow this trusted device to view and control this PC for five minutes?', glyph: 'E7F4',
     width: 440, height: 220, duration: 60000,
     resolveUrl: `http://127.0.0.1:${PORT}/api/remote/session/decide`, resolveId: pending.id,
@@ -144,7 +157,9 @@ function recordTransfer(entry) {
   saveTransferHistory();
 }
 
-function emitNotchActivity({ title, subtitle = '', kind = 'info', localPath = null, call = null, notification = null }) {
+function emitNotchActivity({ title, subtitle = '', kind = 'info', localPath = null, call = null, notification = null, systemNotification = true }) {
+  const notice = require('./activity-notification').activityNotification({ title, subtitle, systemNotification });
+  if (notice) showActivityNotification(notice);
   // Keep live call controls visible when unrelated notifications arrive.
   if (activeCallKey && kind !== 'call' && kind !== 'call-ended') return;
   activitySeq += 1;
@@ -327,7 +342,7 @@ app.use('/api', (req, res, next) => {
 });
 
 app.post('/api/remote/session/stop', (req,res)=>{ remoteSessions.end(req.pairedDeviceId || '');res.json({status:'stopped'}); });
-app.post('/api/window/open',(req,res)=>{if(process.env.NEARBIND_HEADLESS!=='1')launchNativeAppWindow();res.json({status:'opened'});});
+app.post('/api/window/open',(req,res)=>{notchActive=false;if(process.env.NEARBIND_HEADLESS!=='1')restoreMainWindow(true);res.json({status:'opened'});});
 app.get('/api/settings',(req,res)=>res.json(desktopSettings.value));
 app.post('/api/settings',async(req,res)=>{
   if(typeof req.body?.launchAtLogin!=='boolean')return res.status(400).json({error:'launchAtLogin must be boolean'});
@@ -370,7 +385,12 @@ app.post('/api/pair/invite', async (req, res) => {
   catch (error) { res.status(409).json({ error: error.message }); }
 });
 app.post('/api/pair/request', (req, res) => {
-  try { pairing.receiveRequest(req.body, req.socket.remoteAddress); res.json({ status: 'pending_user_approval' }); }
+  try {
+    pairing.receiveRequest(req.body, req.socket.remoteAddress);
+    const reqName = String(req.body?.name || 'Nearby device').slice(0, 80);
+    emitNotchActivity({ title: 'Trust Request', subtitle: `${reqName} wants to join your group`, kind: 'info' });
+    res.json({ status: 'pending_user_approval' });
+  }
   catch (error) { res.status(409).json({ error: error.message }); }
 });
 app.post('/api/pair/respond', async (req, res) => {
@@ -380,7 +400,11 @@ app.post('/api/pair/respond', async (req, res) => {
   } catch (error) { res.status(409).json({ error: error.message }); }
 });
 app.post('/api/pair/accept', (req, res) => {
-  try { pairing.receiveAccept(req.body, req.socket.remoteAddress); res.json({ status: 'awaiting_code_confirmation' }); }
+  try {
+    pairing.receiveAccept(req.body, req.socket.remoteAddress);
+    emitNotchActivity({ title: 'Pairing Code Ready', subtitle: 'Confirm the 6-digit code to connect', kind: 'info' });
+    res.json({ status: 'awaiting_code_confirmation' });
+  }
   catch (error) { res.status(409).json({ error: error.message }); }
 });
 app.post('/api/pair/confirm', async (req, res) => {
@@ -476,7 +500,8 @@ function showNativeToast(opts) {
 }
 
 function toastIfNotNotch(opts) {
-  if (!notchActive) {
+  // Ordinary activities use Windows Notification Center. Keep actionable prompts.
+  if (!notchActive && opts.resolveUrl) {
     showNativeToast(opts);
   }
 }
@@ -682,7 +707,7 @@ app.get('/api/ping', (req, res) => {
     port: PORT,
     localIp: getLocalIPv4(),
     version: 1,
-    appVersion: '3.0.1',
+    appVersion: '3.0.5',
     buildId: BUILD_ID,
     capabilities: { files: true, groups: true, pcScreen: true, pcInput: true, notch: true, mediaControl: true, notifications: true, phoneProjection: true }
   });
@@ -814,6 +839,7 @@ app.post('/api/notifications/event', async (req, res) => {
       }
     } else {
       notificationStore.upsert(enriched);
+      callHistoryStore.recordIfMissedOrCallNotification(enriched);
       showMirroredNotification(enriched);
       const safeCallActions = event.callNotification === true && Array.isArray(event.callActions)
         ? event.callActions.filter(action => action && ['answer', 'decline', 'mute', 'unmute', 'end'].includes(action.id)).map(action => ({ id: action.id, label: String(action.label || action.id).slice(0, 24) }))
@@ -830,10 +856,10 @@ app.post('/api/notifications/event', async (req, res) => {
         : safeCallActions.some(action => ['answer', 'decline'].includes(action.id)) ? 'Tap to respond on your phone' : 'Open your phone to answer';
       const endedCall = event.callNotification === true && event.callPhase === 'ended';
       if (!call && !endedCall) {
-        emitNotchActivity(notificationPresentation(enriched));
+        emitNotchActivity({ ...notificationPresentation(enriched), systemNotification: false });
       } else {
         emitNotchActivity({ title: endedCall ? `${appName} call ended` : (callPhase === 'active' ? `${appName} call in progress` : callPhase === 'outgoing' ? `Calling with ${appName}` : callPhase === 'connecting' ? `Connecting ${appName} call` : `Incoming ${appName} call`),
-          subtitle, kind: endedCall ? 'call-ended' : 'call', call });
+          subtitle, kind: endedCall ? 'call-ended' : 'call', call, systemNotification: false });
       }
     }
   }
@@ -933,6 +959,73 @@ app.post('/api/call/action', async (req, res) => {
   });
   if (!delivered.ok) return res.status(delivered.status || 502).json({ error: delivered.body || 'Phone could not perform this call action' });
   res.json({ status: 'action_sent', action });
+});
+
+app.get('/api/calls', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(callHistoryStore.list());
+});
+
+app.post('/api/calls/clear', (req, res) => {
+  callHistoryStore.clear();
+  res.json({ status: 'cleared' });
+});
+
+app.post('/api/calls/update-number', (req, res) => {
+  const id = String(req.body?.id || '');
+  const phoneNumber = sanitizePhoneNumber(req.body?.phoneNumber || '');
+  if (!id || !phoneNumber) return res.status(400).json({ error: 'Valid call id and phoneNumber required' });
+  if (!callHistoryStore.updatePhoneNumber(id, phoneNumber)) return res.status(404).json({ error: 'Call entry not found' });
+  res.json({ status: 'updated', phoneNumber });
+});
+
+app.post('/api/call/callback', async (req, res) => {
+  const callId = String(req.body?.id || '');
+  const record = callId ? callHistoryStore.list().find(c => c.id === callId) : null;
+  let callback;
+  try { callback = callbackPayload(req.body, record); }
+  catch (error) { return res.status(400).json({error: error.message}); }
+  const {sourceId, displayName, phoneNumber, callKind} = callback;
+  if (callId && record && phoneNumber && phoneNumber !== record.phoneNumber) callHistoryStore.updatePhoneNumber(callId, phoneNumber);
+  if (!pairing.isTrusted(sourceId) && !(pairing.role === 'member' && pairing.adminId)) {
+    return res.status(403).json({ error: 'Phone is no longer trusted' });
+  }
+  const peer = deduplicatedPeerList().find(candidate => candidate.id === sourceId)
+    || (pairing.role === 'member' && pairing.adminId ? deduplicatedPeerList().find(c => c.id === pairing.adminId) : null);
+  if (!peer) return res.status(503).json({ error: 'The phone is currently offline' });
+  const route = '/api/call/callback';
+  const payload = { displayName: displayName || phoneNumber, phoneNumber, callKind, preview: callback.preview };
+  const body = Buffer.from(JSON.stringify(payload), 'utf8');
+  const headers = {
+    'Content-Type': 'application/json',
+    'Content-Length': body.length,
+    ...pairing.sign(peer.id, 'POST', route)
+  };
+  if (peer.id !== sourceId) headers['X-ClipShare-Target-Id'] = sourceId;
+  const delivered = await new Promise(resolve => {
+    const request = http.request({ hostname: peer.address || peer.host, port: peer.port, path: route, method: 'POST', timeout: 4500, headers }, response => {
+      let responseBody = '';
+      response.setEncoding('utf8'); response.on('data', chunk => { responseBody += chunk; });
+      response.on('end', () => resolve({ ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode, body: responseBody }));
+    });
+    request.on('error', error => resolve({ ok: false, status: 0, body: error.message }));
+    request.on('timeout', () => request.destroy(new Error('timeout')));
+    request.end(body);
+  });
+  let phoneResult;
+  try { phoneResult = JSON.parse(delivered.body); } catch { phoneResult = {}; }
+  if (!delivered.ok) {
+    if (delivered.status === 404) {
+      return res.status(404).json({ error: 'Update NearBind Android app on your phone to enable phone callback' });
+    }
+    return res.status(delivered.status || 502).json({ error: phoneResult.message || phoneResult.error || 'Phone could not process the callback', status: phoneResult.status || 'callback_failed' });
+  }
+  emitNotchActivity({
+    title: phoneResult.status === 'call_requested' ? 'Call requested on phone' : 'Action needed on phone',
+    subtitle: phoneResult.message || 'Review the callback on your phone.',
+    kind: 'info'
+  });
+  res.status(delivered.status).json({ status: phoneResult.status || 'review_on_phone', message: phoneResult.message || 'Review the callback on your phone.', requiresPhoneAction: phoneResult.requiresPhoneAction !== false, callKind });
 });
 
 app.post('/api/devices/add', async (req, res) => {
@@ -1308,6 +1401,22 @@ async function flushNotificationRelayQueue() {
 }
 setInterval(() => { flushNotificationRelayQueue().catch(error => console.warn(`[notifications] queue retry failed: ${error.message}`)); }, 12000).unref();
 
+let systemNotificationQueue = Promise.resolve();
+function dispatchSystemNotification(args) {
+  if (process.env.NEARBIND_HEADLESS === '1' || process.platform !== 'win32') return;
+  systemNotificationQueue = systemNotificationQueue.then(() => new Promise(resolve => {
+    const child = spawn('powershell', args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    let errorText = '';
+    child.stderr.on('data', chunk => { errorText = (errorText + chunk).slice(-800); });
+    child.on('error', error => { console.warn(`[notifications] Launch failed: ${error.message}`); resolve(); });
+    child.on('exit', code => { if (code) console.warn(`[notifications] Windows notification failed (${code}): ${errorText.trim()}`); resolve(); });
+  })).catch(error => console.warn(`[notifications] ${error.message}`));
+}
+function showActivityNotification(notice) {
+  dispatchSystemNotification(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(appDir, 'native-notification.ps1'),
+    '-AppName', 'NearBind', '-Title', notice.title, '-Body', notice.body,
+    '-Tag', crypto.randomUUID().replace(/-/g, '').slice(0, 16), '-Group', 'nearbind-activity']);
+}
 function showMirroredNotification(item) {
   const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(appDir, 'native-notification.ps1'),
     '-Action', 'show', '-AppName', `${item.appName} · ${item.sourceName}`, '-Title', item.title, '-Body', item.message,
@@ -1324,9 +1433,7 @@ function showMirroredNotification(item) {
         args.push('-IconPath', iconPath);
       }
     }
-    const child = spawn('powershell', args, { windowsHide: true, stdio: 'ignore' });
-    child.on('error', error => console.warn(`[notifications] Windows toast launch failed: ${error.message}`));
-    child.unref();
+    dispatchSystemNotification(args);
   } catch (error) { console.warn(`[notifications] Windows toast failed: ${error.message}`); }
 }
 
@@ -2347,6 +2454,23 @@ app.get('/api/notch-state', (req, res) => {
       senderName: p.senderName,
       time: p.time
     })),
+    notifications: notificationStore.list().slice(0, 25).map(n => ({
+      key: n.key,
+      appName: n.appName || 'Notification',
+      sourceId: n.sourceId || '',
+      sourceName: n.sourceName || 'Phone',
+      notificationId: n.notificationId || '',
+      title: n.title || 'New notification',
+      message: n.message || '',
+      receivedAt: n.receivedAt || n.updatedAt || Date.now(),
+      read: Boolean(n.read),
+      callNotification: Boolean(n.callNotification),
+      callPhase: n.callPhase || '',
+      callActions: Array.isArray(n.callActions) ? n.callActions : [],
+      appIcon: n.appIcon || ''
+    })),
+    unreadNotifications: notificationStore.list().filter(n => !n.read).length,
+    recentCalls: callHistoryStore.list(),
     latestActivity,
     media: cachedMediaState
   });
@@ -2356,27 +2480,30 @@ app.get('/api/notch-state', (req, res) => {
 // Keep the main-window restore path for unexpected notch exits.
 let notchActive = false;
 
-function restoreMainWindow() {
+function restoreMainWindow(launchIfMissing = false) {
   const script = `Add-Type -AssemblyName System.Windows.Forms
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 public class W {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 }
 "@
-$all = Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
+$all = @(Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match 'NearBind' })
 foreach ($p in $all) {
-  if ($p.MainWindowTitle -match 'NearBind') {
-    [W]::ShowWindow($p.MainWindowHandle, 3) | Out-Null
-    [W]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
-  }
+  $cmd = if ([W]::IsIconic($p.MainWindowHandle)) { 9 } else { 5 }
+  [W]::ShowWindow($p.MainWindowHandle, $cmd) | Out-Null
+  [W]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
 }
+if ($all.Count -eq 0) { exit 2 }
 `;
   const tmpPath = path.join(os.tmpdir(), 'clipshare_restore_main.ps1');
   try { fs.writeFileSync(tmpPath, script, 'utf8'); } catch (e) {}
-  exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000, windowsHide: true }, () => {});
+  exec('powershell -NoProfile -ExecutionPolicy Bypass -File "' + tmpPath + '"', { timeout: 4000, windowsHide: true }, (err) => {
+    if (launchIfMissing && err && err.code === 2) launchNativeAppWindow();
+  });
 }
 
 let notchProc = null;
@@ -2448,6 +2575,7 @@ app.post('/api/window/minimize', async (req, res) => {
 
 app.post('/api/window/restore', (req, res) => {
   notchActive = false;
+  if (process.env.NEARBIND_HEADLESS !== '1') restoreMainWindow(false);
   res.json({ status: 'restored' });
 });
 

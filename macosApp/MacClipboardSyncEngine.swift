@@ -1551,6 +1551,59 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
         }
     }
 
+    func sendCallCallback(sourceId: String, displayName: String, phoneNumber: String, callKind: CallSourceKind) async -> (ok: Bool, statusCode: Int, error: String?) {
+        let snap = PairingManager.shared.snapshot()
+        let activePeers = getActivePeers?() ?? []
+
+        let destinationPeer: DevicePeer?
+        let isRelayed: Bool
+        if snap.role == "member", let adminId = snap.adminId, sourceId != adminId {
+            destinationPeer = activePeers.first(where: { $0.id == adminId })
+            isRelayed = true
+            guard destinationPeer != nil else {
+                return (false, 503, "Group admin is currently offline")
+            }
+        } else {
+            guard PairingManager.shared.isTrusted(sourceId) else {
+                return (false, 403, "Phone is no longer trusted")
+            }
+            destinationPeer = activePeers.first(where: { $0.id == sourceId })
+            isRelayed = false
+            guard destinationPeer != nil else {
+                return (false, 503, "Phone is currently offline")
+            }
+        }
+
+        guard let peer = destinationPeer,
+              let url = URL(string: "http://\(formatURLHost(peer.host)):\(peer.port)/api/call/callback") else {
+            return (false, 0, "Invalid phone address")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 4.5
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if isRelayed {
+            req.setValue(sourceId, forHTTPHeaderField: "X-ClipShare-Target-Id")
+        }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "displayName": displayName,
+            "phoneNumber": phoneNumber,
+            "callKind": callKind.rawValue
+        ])
+        guard PairingManager.shared.authorize(&req, peerId: peer.id) else {
+            return (false, 403, "Authorization failed")
+        }
+        do {
+            let (data, response) = try await quickSession.data(for: req)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if (200...299).contains(code) { return (true, code, nil) }
+            let err = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? String
+            return (false, code, err ?? "Phone returned status \(code)")
+        } catch {
+            return (false, 0, error.localizedDescription)
+        }
+    }
+
     func fetchGroupDevices(admin: DevicePeer) async -> [GroupDeviceInfo] {
         guard let url = URL(string: "http://\(formatURLHost(admin.host)):\(admin.port)/api/group/devices") else { return [] }
         var req = URLRequest(url: url)

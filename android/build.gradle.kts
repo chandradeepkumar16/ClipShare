@@ -7,6 +7,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization") version "2.0.0" apply false
 }
 
-tasks.register("clean", Delete) {
+tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
 }

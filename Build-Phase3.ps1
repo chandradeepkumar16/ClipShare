@@ -8,7 +8,7 @@ if(!$AndroidOnly){
  Push-Location (Join-Path $root 'desktop')
  try { & cmd /c build.bat; if($LASTEXITCODE -ne 0){throw 'Desktop build failed'} }
  finally { Pop-Location }
- Copy-Item (Join-Path $root 'desktop\Nearbind-Setup-3.0.1.exe') $artifacts -Force
+ Copy-Item (Join-Path $root 'desktop\Nearbind-Setup-3.0.5.exe') $artifacts -Force
 }
 if(!$SkipAndroid){
  $androidConfig=Get-Content (Join-Path $root 'android\app\build.gradle.kts') -Raw
@@ -20,7 +20,7 @@ if(!$SkipAndroid){
  $env:ANDROID_HOME=Join-Path $env:LOCALAPPDATA 'Android\Sdk'
  Push-Location (Join-Path $root 'android')
  try {
-  & .\gradlew.bat :app:assembleRelease :app:bundleRelease :app:lintRelease --console=plain
+  & .\gradlew.bat :app:assembleRelease :app:bundleRelease :app:lintRelease :app:testReleaseUnitTest --console=plain
   if($LASTEXITCODE -ne 0){throw 'Android build or lint failed'}
   $apkSigner=Join-Path $env:ANDROID_HOME 'build-tools\35.0.0\apksigner.bat'
   if(!(Test-Path -LiteralPath $apkSigner)){throw 'Install Android build-tools 35.0.0 to verify the signed release APK'}

@@ -5,6 +5,22 @@ param(
   [string]$AppId = 'ClipShare.Desktop'
 )
 $ErrorActionPreference = 'Stop'
+# Register under the interactive user's identity, including after an elevated install.
+# A Start menu shortcut with an AppUserModelID is needed for unpackaged Win32 toasts.
+if ($Action -eq 'show') {
+  $shortcut = Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs\Nearbind\Nearbind notifications.lnk'
+  $shell = New-Object -ComObject WScript.Shell
+  $existing = $shell.CreateShortcut($shortcut)
+  if (!(Test-Path -LiteralPath $shortcut) -or $existing.TargetPath -ne (Join-Path $PSScriptRoot 'NearBind.exe') -or !(Test-Path "HKCU:\Software\Classes\AppUserModelId\$AppId")) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $shortcut) | Out-Null
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+    $link.TargetPath = Join-Path $PSScriptRoot 'NearBind.exe'
+    $link.Arguments = '--app-window'
+    $link.IconLocation = Join-Path $PSScriptRoot 'icon.ico'
+    $link.Save()
+    & (Join-Path $PSScriptRoot 'register-notification-app.ps1') -Shortcut $shortcut -AppId $AppId -DisplayName 'NearBind'
+  }
+}
 [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
 $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($AppId)

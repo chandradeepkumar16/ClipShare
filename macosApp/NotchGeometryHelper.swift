@@ -86,6 +86,7 @@ enum NotchLayoutEngine {
         pendingScreenshotsCount: Int,
         transferHistoryCount: Int,
         droppedURLsCount: Int,
+        recentCallsCount: Int = 0,
         peersCount: Int,
         activity: NotchActivityAlert?,
         clipboardPreviewLength: Int,
@@ -242,6 +243,15 @@ enum NotchLayoutEngine {
                 } else {
                     let shownRows = min(max(transferHistoryCount, 1), 3)
                     contentH = min(148, max(116, 36 + CGFloat(shownRows) * 32))
+                }
+
+            case .calls:
+                desiredW = max(536, metrics.notchWidth + 318)
+                if recentCallsCount == 0 {
+                    contentH = 108
+                } else {
+                    let shownCalls = min(recentCallsCount, 5)
+                    contentH = min(192, max(124, 34 + CGFloat(shownCalls) * 34))
                 }
 
             case .devices:

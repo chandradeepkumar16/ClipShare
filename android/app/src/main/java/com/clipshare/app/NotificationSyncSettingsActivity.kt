@@ -220,6 +220,13 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                             }
                         }
                         item {
+                            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                                Text("Call back from your computer", color = MaterialTheme.colorScheme.onSurface)
+                                Text("Set up Phone and optional Contacts permissions. Caller lookup stays on your phone; you can choose a contact instead of typing a number.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                                Button(onClick = { startActivity(Intent(this@NotificationSyncSettingsActivity, CallbackActivity::class.java).putExtra("setup_only", true)) }) { Text("Set up phone callbacks") }
+                            }
+                        }
+                        item {
                             Text("Answer calls while using other apps", color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp)
                             Text("Android requires Display over other apps to let a trusted laptop open a calling app when you press Answer. NearBind briefly shows an answering status during the handoff. Calls are never answered automatically.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                             Button(onClick = {

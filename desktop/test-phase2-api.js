@@ -23,13 +23,20 @@ test('Phase 3 live HTTP: documents, binary data, dedup, history and gated capabi
   async function json(route,body){return fetch(base+route,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)});}
   shutdown=()=>json('/api/app/quit',{});
   assert.equal((await fetch(base+'/api/notch-state')).status,403);
-  const ping=await(await fetch(base+'/api/ping')).json();assert.equal(ping.buildId,'phase3-3.0.1');assert.equal(ping.capabilities.notch,true);assert.equal(ping.capabilities.mediaControl,true);assert.equal(ping.capabilities.phoneProjection,true);
+  const ping=await(await fetch(base+'/api/ping')).json();assert.equal(ping.buildId,'phase3-3.0.5');assert.equal(ping.capabilities.notch,true);assert.equal(ping.capabilities.mediaControl,true);assert.equal(ping.capabilities.phoneProjection,true);
   assert.equal((await fetch(base+'/api/phone-mirror/status',{headers})).status,200);
   // Reopen must request fresh approval, not inherit the Windows-rejection cooldown.
   let request=await phoneRequest('/api/screen-info',Buffer.alloc(0),true,'GET');assert.equal(request.status,403);
   let remote=await(await fetch(base+'/api/remote/session',{headers})).json();assert.equal(remote.pending.length,1);
   await json('/api/remote/session/decide',{id:remote.pending[0].id,accept:true});
-  assert.equal((await phoneRequest('/api/screen-info',Buffer.alloc(0),true,'GET')).status,200);
+  // The native PowerShell helper may still be compiling just after startup.
+  let metricsReady;
+  for(let attempt=0;attempt<25;attempt++){
+    metricsReady=await phoneRequest('/api/screen-info',Buffer.alloc(0),true,'GET');
+    if(metricsReady.status!==503)break;
+    await new Promise(r=>setTimeout(r,200));
+  }
+  assert.equal(metricsReady.status,200,metricsReady.text);
   const udp=require('node:dgram').createSocket('udp4');
   const command='move 0 0';const proof=phone.sign(serverId,'UDP',command);
   const packet=Buffer.from(`CS1|${proof['X-ClipShare-Id']}|${proof['X-ClipShare-Time']}|${proof['X-ClipShare-Nonce']}|${command}:${proof['X-ClipShare-Signature']}`);
@@ -49,6 +56,27 @@ test('Phase 3 live HTTP: documents, binary data, dedup, history and gated capabi
   const eventBody=Buffer.from(JSON.stringify(event));
   const eventResult=await new Promise((resolve,reject)=>{const q=http.request({hostname:'127.0.0.1',localAddress:'127.0.0.2',port,path:'/api/notifications/event',method:'POST',headers:{'Content-Type':'application/json','Content-Length':eventBody.length,...phone.sign(serverId,'POST','/api/notifications/event'),'X-ClipShare-Content-Signature':phone.signPayload(serverId,eventBody)}},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});q.on('error',reject);q.end(eventBody);});assert.equal(eventResult,200);
   const inbox=await(await fetch(base+'/api/notifications',{headers})).json();assert.ok(inbox.length>=1);
+  // Exercise the Windows callback relay against a fake phone: never dial a real number.
+  let callbackReceived;
+  const fakePhone=http.createServer((req,res)=>{
+    res.setHeader('Content-Type','application/json');
+    if(req.url==='/api/ping'){res.end(JSON.stringify({status:'ok',id:phoneId,name:'Test phone',os:'android',port:52521}));return;}
+    if(req.url==='/api/call/callback'){
+      let body='';req.on('data',b=>body+=b);req.on('end',()=>{
+        callbackReceived=JSON.parse(body);res.writeHead(202);
+        res.end(JSON.stringify({status:'review_on_phone',message:'Preview only; no call placed',requiresPhoneAction:true}));
+      });return;
+    }
+    res.writeHead(404);res.end('{}');
+  });
+  await new Promise((resolve,reject)=>{fakePhone.once('error',reject);fakePhone.listen(52521,'127.0.0.2',resolve);});
+  try{
+    assert.equal((await json('/api/devices/add',{address:'127.0.0.2',port:52521})).status,200);
+    const callback=await json('/api/call/callback',{sourceId:phoneId,displayName:'Example Contact',preview:true});
+    assert.equal(callback.status,202);
+    const result=await callback.json();assert.equal(result.status,'review_on_phone');assert.equal(result.requiresPhoneAction,true);
+    assert.equal(callbackReceived.phoneNumber,'');assert.equal(callbackReceived.displayName,'Example Contact');assert.equal(callbackReceived.preview,true);
+  }finally{await new Promise(resolve=>fakePhone.close(resolve));}
   assert.equal((await json('/api/notifications/read',{key:inbox[0].key,read:true})).status,200);
   assert.equal((await json('/api/notifications/clear',{})).status,200);
   const jpeg=Buffer.from([255,216,255,217]);

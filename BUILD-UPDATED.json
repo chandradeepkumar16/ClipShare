@@ -1,0 +1,65 @@
+{
+  "source_folder": "E:\\NearBind\\phase-3-wios\\Clipshare_phase3",
+  "source_base_commit": "41a777dcb4a591eb8249d2749c85c823fb493c67",
+  "source_includes": "Supplied uncommitted Windows/Android/macOS updates, including call history and callback flows; not replaced with the older checkout.",
+  "android": {
+    "version": "3.0.4",
+    "versionCode": 12,
+    "applicationId": "app.nearbind.phase1",
+    "minSdk": 26,
+    "targetSdk": 36,
+    "signed": true,
+    "build": "assembleRelease, bundleRelease, lintRelease passed",
+    "lint_errors": 0,
+    "lint_warnings": 99
+  },
+  "windows": {
+    "version": "3.0.2",
+    "installer_built": true,
+    "updated_install_folder": "D:\\nearbindphase3",
+    "installer_execution": "Existing installed files updated directly; administrator NSIS installer was built but its wizard was not run.",
+    "new_call_history_endpoint": "GET /api/calls responds successfully",
+    "pairing_preserved": true
+  },
+  "checks": {
+    "desktop_tests": {
+      "passed": 24,
+      "failed": 0
+    },
+    "notch_layouts": 7,
+    "dashboard_javascript_syntax": "passed",
+    "physical_android_smoke": {
+      "android_version": "3.0.4",
+      "versionCode": 12,
+      "install": "Success",
+      "launcher": "ok",
+      "process_running": true,
+      "fatal_crash": false,
+      "local_service": "ok",
+      "device_identity_preserved": true,
+      "signing_certificate_matches_preinstalled_app": true,
+      "windows_version": "3.0.2",
+      "windows_pairing_preserved": true
+    }
+  },
+  "apple_sources": "All supplied iOS/macOS files preserved unchanged; no Apple installers requested or built.",
+  "other_checkouts": "No edits to E:/NearBind/phase-1, phase-2, or phase-3.",
+  "publication": "No Git push or store submission performed.",
+  "artifacts": [
+    {
+      "name": "Nearbind-Setup-3.0.2.exe",
+      "bytes": 16377051,
+      "sha256": "91eef30861886304021d0d5b24cf3334fff218f9a1f4236c1da30a2769b05d3f"
+    },
+    {
+      "name": "Nearbind-Phase3-3.0.4.apk",
+      "bytes": 14502338,
+      "sha256": "496c88040580b0b0b9560da0581a738dac63e7f8a1d7fad644a364885701d91f"
+    },
+    {
+      "name": "Nearbind-Phase3-3.0.4.aab",
+      "bytes": 14182496,
+      "sha256": "7f5c534c4d206422ed83d8aa4e28d7a4c6b17f8132513b9aeef8d20799406d03"
+    }
+  ]
+}

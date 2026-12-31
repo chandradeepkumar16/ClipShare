@@ -1,0 +1,53 @@
+{
+  "versions": {
+    "windows": "3.0.3",
+    "android": "3.0.6",
+    "versionCode": 14
+  },
+  "fixes": [
+    "Caller lookup on the phone, without requiring a typed number on Windows",
+    "Exact local contact matching and a phone contact picker for ambiguous/unknown callers",
+    "Opt-in CALL_PHONE and optional READ_CONTACTS setup; no call-log permissions",
+    "Phone calls requested through TelecomManager.placeCall instead of opening ACTION_DIAL",
+    "Background setup/selection delivered as a tappable notification",
+    "Truthful statuses: call_requested versus action needed on phone",
+    "WhatsApp contact handoff labelled accurately, with separate Call via phone option",
+    "Consistent dark Compose callback UI, blue controls, permission status and remote-callback toggle"
+  ],
+  "tests": {
+    "desktop_passed": 27,
+    "desktop_failed": 0,
+    "android_unit_passed": 3,
+    "android_unit_failed": 0,
+    "android_lint_errors": 0,
+    "android_lint_warnings": 99,
+    "notch_layout_scenarios_passed": 7,
+    "real_outgoing_calls_placed": 0,
+    "packaged_windows_callback_relay": "passed against a fake phone; preview is non-dialling",
+    "installed_windows_to_android_preview": "passed: HTTP 202 review_on_phone; name-only request; preview UI visible with no call action",
+    "android_callback_ui": "visually checked top and bottom on device; dark system bars, matching cards and controls, both permissions Allowed",
+    "carrier_dialing_and_ringing": "not tested, as requested; no real call placed"
+  },
+  "deployment": {
+    "phone": "Signed 3.0.6 code 14 installed on connected Android device; CALL_PHONE and READ_CONTACTS granted; remote callbacks enabled.",
+    "windows": "NSIS upgrade installed 3.0.3 at D:\\nearbindphase3; previous instance removed; one installed NearBind process running; pairing preserved."
+  },
+  "artifacts": [
+    {
+      "name": "Nearbind-Setup-3.0.3.exe",
+      "bytes": 16378619,
+      "sha256": "676607292c57b246716025cbff53552d0e029dc2f880da5e8c43e3489588b9da"
+    },
+    {
+      "name": "Nearbind-Phase3-3.0.6.apk",
+      "bytes": 14518990,
+      "sha256": "04076b3f88504e0d998bd86d623a5f08f3c98c5b9b4a49cd32aa5554b623a6a9"
+    },
+    {
+      "name": "Nearbind-Phase3-3.0.6.aab",
+      "bytes": 14202115,
+      "sha256": "165ea2993bdc63dfb07f4f514caa318e98b93cbb8704015111e2fed57df58ff9"
+    }
+  ],
+  "git_push": false
+}

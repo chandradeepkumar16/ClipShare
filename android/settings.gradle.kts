@@ -5,7 +5,7 @@ pluginManagement {
         gradlePluginPortal()
     }
     plugins {
-        id("com.android.application") version "8.5.2"
+        id("com.android.application") version "8.10.1"
         id("org.jetbrains.kotlin.android") version "2.0.0"
         id("org.jetbrains.kotlin.jvm") version "2.0.0"
         id("org.jetbrains.kotlin.plugin.compose") version "2.0.0"
@@ -21,6 +21,8 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "ClipShare"
+// This import also contains a legacy Groovy root file; use the release Kotlin build.
+rootProject.buildFileName = "build.gradle.kts"
 include(":app")
 include(":desktop-app")
 project(":desktop-app").projectDir = file("../desktop-kmp")

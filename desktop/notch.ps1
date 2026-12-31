@@ -447,7 +447,7 @@ $xaml = @'
               <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
-            <!-- Left Tabs: Notch / Tray / Devices -->
+            <!-- Left Tabs: Notch / Tray / Alerts / Devices -->
             <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
               <Button x:Name="TabNotchBtn" Style="{StaticResource TabPillBtn}" Background="#29FFFFFF" Foreground="#FFFFFF" Margin="0,0,4,0">
                 <TextBlock Text="Notch" FontSize="10.5" FontWeight="SemiBold"/>
@@ -457,6 +457,22 @@ $xaml = @'
                   <TextBlock Text="Tray" FontSize="10.5" FontWeight="Medium"/>
                   <Border x:Name="TrayTabBadge" Background="#FF9F0A" CornerRadius="6" Padding="4,0" Margin="4,0,0,0" Visibility="Collapsed">
                     <TextBlock x:Name="TrayTabBadgeText" Text="1" Foreground="#000000" FontSize="9" FontWeight="Bold"/>
+                  </Border>
+                </StackPanel>
+              </Button>
+              <Button x:Name="TabAlertsBtn" Style="{StaticResource TabPillBtn}" Margin="0,0,4,0">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="Alerts" FontSize="10.5" FontWeight="Medium"/>
+                  <Border x:Name="AlertsTabBadge" Background="#0A84FF" CornerRadius="6" Padding="5,0" Margin="4,0,0,0" Visibility="Collapsed">
+                    <TextBlock x:Name="AlertsTabBadgeText" Text="0" Foreground="#FFFFFF" FontSize="9" FontWeight="Bold"/>
+                  </Border>
+                </StackPanel>
+              </Button>
+              <Button x:Name="TabCallsBtn" Style="{StaticResource TabPillBtn}" Margin="0,0,4,0">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="Calls" FontSize="10.5" FontWeight="Medium"/>
+                  <Border x:Name="CallsTabBadge" Background="#30D158" CornerRadius="6" Padding="5,0" Margin="4,0,0,0" Visibility="Collapsed">
+                    <TextBlock x:Name="CallsTabBadgeText" Text="0" Foreground="#000000" FontSize="9" FontWeight="Bold"/>
                   </Border>
                 </StackPanel>
               </Button>
@@ -553,6 +569,12 @@ $xaml = @'
                 <Button x:Name="PeekCallDeclineBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Margin="0,0,5,0" Background="#24FF453A" Visibility="Collapsed" ToolTip="Decline this call on your phone">
                   <TextBlock x:Name="PeekCallDeclineText" Text="Decline" Foreground="#FF8A82" FontSize="10.5" FontWeight="SemiBold"/>
                 </Button>
+                <Button x:Name="PeekNotifReadBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="8,4" Margin="0,0,5,0" Background="#240A84FF" Visibility="Collapsed" ToolTip="Mark notification as read">
+                  <TextBlock Text="Read" Foreground="#FFFFFF" FontSize="10" FontWeight="SemiBold"/>
+                </Button>
+                <Button x:Name="PeekNotifDismissBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="8,4" Margin="0,0,5,0" Background="#22FFFFFF" Visibility="Collapsed" ToolTip="Dismiss notification">
+                  <TextBlock Text="Dismiss" Foreground="#E5FFFFFF" FontSize="10" FontWeight="SemiBold"/>
+                </Button>
                 <Button x:Name="PeekRevealBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="9,4" Background="#22FFFFFF" Visibility="Collapsed">
                   <TextBlock Text="Reveal" Foreground="#FFFFFF" FontSize="10.5" FontWeight="SemiBold"/>
                 </Button>
@@ -572,12 +594,76 @@ $xaml = @'
               <Border x:Name="ExpandedNotificationBanner" Background="#120A84FF" BorderBrush="#330A84FF" BorderThickness="0.8"
                       CornerRadius="11" Padding="11,8" Margin="0,0,0,6" Visibility="Collapsed">
                 <StackPanel>
-                  <TextBlock x:Name="ExpandedNotificationSource" Foreground="#A8FFFFFF" FontSize="10" TextWrapping="Wrap"/>
+                  <DockPanel LastChildFill="True">
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                      <Button x:Name="NotifBannerReadBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="7,2.5" Margin="0,0,4,0" Background="#240A84FF" Visibility="Collapsed">
+                        <TextBlock x:Name="NotifBannerReadText" Text="Mark read" Foreground="#FFFFFF" FontSize="9.5" FontWeight="SemiBold"/>
+                      </Button>
+                      <Button x:Name="NotifBannerDismissBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="7,2.5" Margin="0,0,4,0" Background="#1FFFFFFF" Visibility="Collapsed">
+                        <TextBlock Text="Dismiss" Foreground="#E5FFFFFF" FontSize="9.5" FontWeight="SemiBold"/>
+                      </Button>
+                      <Button x:Name="NotifBannerCloseBtn" Style="{StaticResource HeaderCircleBtn}" Width="18" Height="18" Background="#18FFFFFF" Visibility="Collapsed" ToolTip="Hide notification prompt">
+                        <TextBlock Text="✕" FontSize="8.5" FontWeight="Bold"/>
+                      </Button>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                      <Border x:Name="ExpandedNotificationIconBorder" Width="16" Height="16" CornerRadius="4" Background="#220A84FF" Margin="0,0,6,0" Visibility="Collapsed" ClipToBounds="True">
+                        <Image x:Name="ExpandedNotificationIcon" Stretch="UniformToFill"/>
+                      </Border>
+                      <TextBlock x:Name="ExpandedNotificationSource" Foreground="#A8FFFFFF" FontSize="10" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </DockPanel>
                   <TextBlock x:Name="ExpandedNotificationTitle" Foreground="#FFFFFF" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,3,0,3"/>
                   <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <TextBlock x:Name="ExpandedNotificationMessage" Foreground="#DCFFFFFF" FontSize="11" TextWrapping="Wrap"/>
                   </ScrollViewer>
                 </StackPanel>
+              </Border>
+              <Border x:Name="ExpandedRemotePendingBanner" Background="#24FF9F0A" BorderBrush="#54FF9F0A" BorderThickness="0.8"
+                      CornerRadius="11" Padding="10,6" Margin="0,0,0,6" Visibility="Collapsed">
+                <DockPanel LastChildFill="True">
+                  <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <Button x:Name="RemoteAllowBtn" Style="{StaticResource BluePrimaryBtn}" Padding="9,4" Margin="0,0,5,0">
+                      <TextBlock Text="Allow 5m" FontSize="10.5" FontWeight="SemiBold"/>
+                    </Button>
+                    <Button x:Name="RemoteDeclineBtn" Style="{StaticResource FlatCapsuleBtn}" Background="#24FFFFFF" Padding="9,4">
+                      <TextBlock Text="Decline" FontSize="10.5" FontWeight="SemiBold"/>
+                    </Button>
+                  </StackPanel>
+                  <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                    <TextBlock Text="Remote Control Request" Foreground="#FFFFFF" FontSize="11" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="RemotePendingSub" Text="" Foreground="#B8FFFFFF" FontSize="10" TextTrimming="CharacterEllipsis"/>
+                  </StackPanel>
+                </DockPanel>
+              </Border>
+              <Border x:Name="ExpandedRemoteActiveBanner" Background="#1EFF9F0A" BorderBrush="#48FF9F0A" BorderThickness="0.8"
+                      CornerRadius="10" Padding="10,5" Margin="0,0,0,6" Visibility="Collapsed">
+                <DockPanel LastChildFill="True">
+                  <Button x:Name="RemoteBannerStopBtn" DockPanel.Dock="Right" Style="{StaticResource FlatCapsuleBtn}" Background="#D9FF453A" Padding="9,3">
+                    <TextBlock Text="Stop" Foreground="#FFFFFF" FontSize="10" FontWeight="Bold"/>
+                  </Button>
+                  <TextBlock x:Name="RemoteActiveLabel" Text="REMOTE ACTIVE" Foreground="#FFB340" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+              </Border>
+              <Border x:Name="ExpandedPairingBanner" Background="#1C0A84FF" BorderBrush="#4C0A84FF" BorderThickness="0.8"
+                      CornerRadius="11" Padding="10,6" Margin="0,0,0,6" Visibility="Collapsed">
+                <DockPanel LastChildFill="True">
+                  <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <Button x:Name="PairingTrustBtn" Style="{StaticResource BluePrimaryBtn}" Padding="9,4" Margin="0,0,5,0" Visibility="Collapsed">
+                      <TextBlock Text="Trust" FontSize="10.5" FontWeight="SemiBold"/>
+                    </Button>
+                    <Button x:Name="PairingDeclineBtn" Style="{StaticResource FlatCapsuleBtn}" Background="#24FFFFFF" Padding="9,4" Margin="0,0,5,0" Visibility="Collapsed">
+                      <TextBlock Text="Decline" FontSize="10.5" FontWeight="SemiBold"/>
+                    </Button>
+                    <Button x:Name="PairingConnectBtn" Style="{StaticResource FlatCapsuleBtn}" Background="#30D158" Padding="9,4" Visibility="Collapsed">
+                      <TextBlock Text="Connect" Foreground="#000000" FontSize="10.5" FontWeight="Bold"/>
+                    </Button>
+                  </StackPanel>
+                  <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                    <TextBlock x:Name="PairingBannerTitle" Text="Pairing Request" Foreground="#FFFFFF" FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="PairingBannerSub" Text="" Foreground="#B8FFFFFF" FontSize="10" TextTrimming="CharacterEllipsis"/>
+                  </StackPanel>
+                </DockPanel>
               </Border>
               <Border x:Name="ExpandedCallBanner" Background="#1E0A84FF" BorderBrush="#550A84FF" BorderThickness="0.8"
                       CornerRadius="11" Padding="10,7" Margin="0,0,0,6" Visibility="Collapsed">
@@ -872,14 +958,71 @@ $xaml = @'
                   </DockPanel>
                   <TextBlock x:Name="TrayEmptyLabel" Text="No sent or received files yet." Foreground="#78FFFFFF" FontSize="11"
                              HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
-                  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <ScrollViewer x:Name="TrayHistoryScroll" MaxHeight="168" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel x:Name="TrayHistoryList"/>
                   </ScrollViewer>
                 </DockPanel>
               </Grid>
             </Grid>
 
-            <!-- TAB 3: Devices Tab (Peers List + Manual IP + Scan + Clip / Ping / Send File) -->
+            <!-- TAB 3: Alerts / Synced Notification Panel -->
+            <DockPanel x:Name="AlertsTabPanel" Grid.Row="1" Visibility="Collapsed">
+              <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="Synced Notifications" Foreground="#DCFFFFFF" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  <TextBlock x:Name="AlertsSummaryCount" Text="" Foreground="#8EFFFFFF" FontSize="10.5" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                </StackPanel>
+                <Button x:Name="AlertsClearAllBtn" DockPanel.Dock="Right" Style="{StaticResource FlatCapsuleBtn}" Padding="9,3.5" HorizontalAlignment="Right">
+                  <TextBlock Text="Clear All" Foreground="#E5FFFFFF" FontSize="10" FontWeight="SemiBold"/>
+                </Button>
+              </DockPanel>
+              <TextBlock x:Name="AlertsEmptyLabel" Text="No notifications from trusted devices yet."
+                         Foreground="#82FFFFFF" FontSize="11.5" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+              <ScrollViewer MaxHeight="168" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="AlertsListPanel"/>
+              </ScrollViewer>
+            </DockPanel>
+
+            <!-- TAB 4: Recent Top 5 Phone & WhatsApp Calls + Phone Callback -->
+            <DockPanel x:Name="CallsTabPanel" Grid.Row="1" Visibility="Collapsed">
+              <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="Recent Calls (Top 5)" Foreground="#DCFFFFFF" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  <TextBlock x:Name="CallsSummaryCount" Text="" Foreground="#8EFFFFFF" FontSize="10.5" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                </StackPanel>
+                <Button x:Name="CallsClearBtn" DockPanel.Dock="Right" Style="{StaticResource FlatCapsuleBtn}" Padding="9,3.5" HorizontalAlignment="Right">
+                  <TextBlock Text="Clear" Foreground="#E5FFFFFF" FontSize="10" FontWeight="SemiBold"/>
+                </Button>
+              </DockPanel>
+              <Border x:Name="CallbackNumberRow" DockPanel.Dock="Top" Background="#16FFFFFF" BorderBrush="#33FFFFFF" BorderThickness="0.8" CornerRadius="10" Padding="8,6" Margin="0,0,0,8" Visibility="Collapsed">
+                <DockPanel>
+                  <TextBlock x:Name="CallbackNumberTitle" DockPanel.Dock="Top" Text="Enter phone number to call back on phone" Foreground="#DCFFFFFF" FontSize="10" FontWeight="SemiBold" Margin="0,0,0,5" TextTrimming="CharacterEllipsis"/>
+                  <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                      <Button x:Name="CallbackDialWaBtn" Style="{StaticResource FlatCapsuleBtn}" Padding="8,3.5" Margin="0,0,4,0">
+                        <TextBlock Text="WhatsApp" Foreground="#FF5EF084" FontSize="9.5" FontWeight="SemiBold"/>
+                      </Button>
+                      <Button x:Name="CallbackDialPhoneBtn" Style="{StaticResource BluePrimaryBtn}" Padding="9,3.5" Margin="0,0,4,0">
+                        <TextBlock Text="Phone" FontSize="9.5" FontWeight="SemiBold"/>
+                      </Button>
+                      <Button x:Name="CallbackNumberCancelBtn" Style="{StaticResource HeaderCircleBtn}" Width="20" Height="20">
+                        <TextBlock Text="✕" FontSize="9" FontWeight="Bold"/>
+                      </Button>
+                    </StackPanel>
+                    <TextBox x:Name="CallbackNumberInput" Background="#1AFFFFFF" Foreground="#FFFFFF" CaretBrush="#FFFFFF"
+                             BorderBrush="#33FFFFFF" BorderThickness="0.8" FontSize="11" Padding="6,3" Margin="0,0,6,0"
+                             VerticalContentAlignment="Center"/>
+                  </DockPanel>
+                </DockPanel>
+              </Border>
+              <TextBlock x:Name="CallsEmptyLabel" Text="No Phone or WhatsApp calls captured yet."
+                         Foreground="#82FFFFFF" FontSize="11.5" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+              <ScrollViewer MaxHeight="168" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="CallsListPanel"/>
+              </ScrollViewer>
+            </DockPanel>
+
+            <!-- TAB 5: Devices Tab (Peers List + Manual IP + Scan + Clip / Ping / Send File) -->
             <DockPanel x:Name="DevicesTabPanel" Grid.Row="1" Visibility="Collapsed">
               <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                 <TextBlock Text="LAN Discovery Active" Foreground="#30D158" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
@@ -938,22 +1081,33 @@ using System;
 using System.Runtime.InteropServices;
 public static class ClipShareWindowSwitch {
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr handle, int command);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr handle);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr handle, out RECT rect);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 }
 '@
-$script:dashboardHandle = [IntPtr]::Zero
+$script:dashboardHandles = [System.Collections.Generic.List[IntPtr]]::new()
 function Hide-DashboardWindow {
     $windows = @(Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match 'NearBind' })
     foreach ($process in $windows) {
-        $script:dashboardHandle = $process.MainWindowHandle
-        [ClipShareWindowSwitch]::ShowWindow($script:dashboardHandle, 0) | Out-Null
+        if (-not $script:dashboardHandles.Contains($process.MainWindowHandle)) {
+            [void]$script:dashboardHandles.Add($process.MainWindowHandle)
+        }
+        [ClipShareWindowSwitch]::ShowWindow($process.MainWindowHandle, 0) | Out-Null
     }
 }
 function Show-DashboardWindow {
-    if ($script:dashboardHandle -eq [IntPtr]::Zero) { return $false }
-    [ClipShareWindowSwitch]::ShowWindow($script:dashboardHandle, 3) | Out-Null
-    [ClipShareWindowSwitch]::SetForegroundWindow($script:dashboardHandle) | Out-Null
-    return $true
+    $restored = $false
+    foreach ($h in @($script:dashboardHandles)) {
+        if ($h -ne [IntPtr]::Zero) {
+            $cmd = if ([ClipShareWindowSwitch]::IsIconic($h)) { 9 } else { 5 }
+            [ClipShareWindowSwitch]::ShowWindow($h, $cmd) | Out-Null
+            [ClipShareWindowSwitch]::SetForegroundWindow($h) | Out-Null
+            $restored = $true
+        }
+    }
+    return $restored
 }
 $win.Dispatcher.Add_UnhandledException({
     param($sender, $eventArgs)
@@ -1006,9 +1160,30 @@ $peekCallDeclineBtn = $win.FindName("PeekCallDeclineBtn")
 $peekCallDeclineText = $win.FindName("PeekCallDeclineText")
 $expandedCallBanner = $win.FindName("ExpandedCallBanner")
 $expandedNotificationBanner = $win.FindName("ExpandedNotificationBanner")
+$expandedNotificationIconBorder = $win.FindName("ExpandedNotificationIconBorder")
+$expandedNotificationIcon = $win.FindName("ExpandedNotificationIcon")
 $expandedNotificationSource = $win.FindName("ExpandedNotificationSource")
 $expandedNotificationTitle = $win.FindName("ExpandedNotificationTitle")
 $expandedNotificationMessage = $win.FindName("ExpandedNotificationMessage")
+$notifBannerReadBtn = $win.FindName("NotifBannerReadBtn")
+$notifBannerReadText = $win.FindName("NotifBannerReadText")
+$notifBannerDismissBtn = $win.FindName("NotifBannerDismissBtn")
+$notifBannerCloseBtn = $win.FindName("NotifBannerCloseBtn")
+$peekNotifReadBtn = $win.FindName("PeekNotifReadBtn")
+$peekNotifDismissBtn = $win.FindName("PeekNotifDismissBtn")
+$expandedRemotePendingBanner = $win.FindName("ExpandedRemotePendingBanner")
+$remotePendingSub = $win.FindName("RemotePendingSub")
+$remoteAllowBtn = $win.FindName("RemoteAllowBtn")
+$remoteDeclineBtn = $win.FindName("RemoteDeclineBtn")
+$expandedRemoteActiveBanner = $win.FindName("ExpandedRemoteActiveBanner")
+$remoteActiveLabel = $win.FindName("RemoteActiveLabel")
+$remoteBannerStopBtn = $win.FindName("RemoteBannerStopBtn")
+$expandedPairingBanner = $win.FindName("ExpandedPairingBanner")
+$pairingBannerTitle = $win.FindName("PairingBannerTitle")
+$pairingBannerSub = $win.FindName("PairingBannerSub")
+$pairingTrustBtn = $win.FindName("PairingTrustBtn")
+$pairingDeclineBtn = $win.FindName("PairingDeclineBtn")
+$pairingConnectBtn = $win.FindName("PairingConnectBtn")
 $expandedCallTitle = $win.FindName("ExpandedCallTitle")
 $expandedCallSubtitle = $win.FindName("ExpandedCallSubtitle")
 $expandedCallDuration = $win.FindName("ExpandedCallDuration")
@@ -1024,9 +1199,15 @@ $expandedHeader = $win.FindName("ExpandedHeader")
 $expandedBody = $win.FindName("ExpandedBody")
 $tabNotchBtn = $win.FindName("TabNotchBtn")
 $tabTrayBtn = $win.FindName("TabTrayBtn")
+$tabAlertsBtn = $win.FindName("TabAlertsBtn")
+$tabCallsBtn = $win.FindName("TabCallsBtn")
 $tabDevicesBtn = $win.FindName("TabDevicesBtn")
 $trayTabBadge = $win.FindName("TrayTabBadge")
 $trayTabBadgeText = $win.FindName("TrayTabBadgeText")
+$alertsTabBadge = $win.FindName("AlertsTabBadge")
+$alertsTabBadgeText = $win.FindName("AlertsTabBadgeText")
+$callsTabBadge = $win.FindName("CallsTabBadge")
+$callsTabBadgeText = $win.FindName("CallsTabBadgeText")
 $devicesTabBadgeText = $win.FindName("DevicesTabBadgeText")
 $headerActivityPill = $win.FindName("HeaderActivityPill")
 $headerActivityDot = $win.FindName("HeaderActivityDot")
@@ -1052,7 +1233,23 @@ $expTransferPct = $win.FindName("ExpTransferPct")
 
 $notchTabPanel = $win.FindName("NotchTabPanel")
 $trayTabPanel = $win.FindName("TrayTabPanel")
+$alertsTabPanel = $win.FindName("AlertsTabPanel")
+$callsTabPanel = $win.FindName("CallsTabPanel")
 $devicesTabPanel = $win.FindName("DevicesTabPanel")
+$alertsSummaryCount = $win.FindName("AlertsSummaryCount")
+$alertsClearAllBtn = $win.FindName("AlertsClearAllBtn")
+$alertsEmptyLabel = $win.FindName("AlertsEmptyLabel")
+$alertsListPanel = $win.FindName("AlertsListPanel")
+$callsSummaryCount = $win.FindName("CallsSummaryCount")
+$callsClearBtn = $win.FindName("CallsClearBtn")
+$callbackNumberRow = $win.FindName("CallbackNumberRow")
+$callbackNumberTitle = $win.FindName("CallbackNumberTitle")
+$callbackNumberInput = $win.FindName("CallbackNumberInput")
+$callbackDialWaBtn = $win.FindName("CallbackDialWaBtn")
+$callbackDialPhoneBtn = $win.FindName("CallbackDialPhoneBtn")
+$callbackNumberCancelBtn = $win.FindName("CallbackNumberCancelBtn")
+$callsEmptyLabel = $win.FindName("CallsEmptyLabel")
+$callsListPanel = $win.FindName("CallsListPanel")
 
 $mediaFallbackNote = $win.FindName("MediaFallbackNote")
 $mediaArtImage = $win.FindName("MediaArtImage")
@@ -1138,7 +1335,7 @@ $script:brushDropBorder = Get-Brush "#D90A84FF"
 $script:baseUrl = "http://127.0.0.1:$($env:NEARBIND_PORT)"
 if (-not $env:NEARBIND_PORT) { $script:baseUrl = "http://127.0.0.1:52520" }
 $script:presentation = "collapsed"  # 'collapsed' | 'peek' | 'expanded'
-$script:selectedTab = "notch"       # 'notch' | 'tray' | 'devices'
+$script:selectedTab = "notch"       # 'notch' | 'tray' | 'alerts' | 'calls' | 'devices'
 $script:isPinnedOpen = $false
 $script:isTucked = $false
 $script:isDragTargeted = $false
@@ -1153,12 +1350,24 @@ $script:connectedPeers = @()
 $script:pendingScreenshots = @()
 $script:activeTransfers = @()
 $script:transferHistory = @()
+$script:notificationsList = @()
+$script:recentCalls = @()
+$script:pendingCallbackCall = $null
+$script:lastCallsSig = ""
 $script:droppedPaths = @()
 $script:currentClipboard = ""
 $script:lastActivitySeq = 0
 $script:currentAlert = $null
+$script:activeBannerNotifKey = ""
+$script:dismissedBannerNotifKey = ""
+$script:lastRemotePendingId = ""
+$script:lastPairingPromptSig = ""
+$script:pendingRemoteId = ""
+$script:activeRemotePeerId = ""
+$script:pairingConfirmReqId = ""
 $script:currentArtworkB64 = ""
 $script:pollInFlight = $false
+$script:isHovered = $false
 
 # Dimensions matching macOS HardwareNotchMetrics
 $script:W_COLLAPSED = 352.0
@@ -1273,6 +1482,14 @@ function Invoke-ApiPostAsync([string]$path, $bodyObj) {
             if ($args.Error -and $requestPath -eq "/api/call/action") {
                 $script:peekAlertSubtitle.Text = "Call control failed · check phone permission or call availability"
                 $script:expandedCallSubtitle.Text = "Call control failed · check phone permission or call availability"
+            } elseif ($args.Error -and $requestPath -eq "/api/call/callback") {
+                Set-NotchLocalAlert "Callback Failed" "Ensure your phone is connected & NearBind APK supports calls" "error"
+            } elseif (-not $args.Error -and $requestPath -eq "/api/call/callback") {
+                try {
+                    $result = $args.Result | ConvertFrom-Json
+                    $label = if ($result.status -eq "call_requested") { "Call requested on phone" } else { "Action needed on phone" }
+                    Set-NotchLocalAlert $label ([string]$result.message) "phone"
+                } catch {}
             }
             try { $sender.Dispose() } catch {}
         }.GetNewClosure()
@@ -1285,16 +1502,23 @@ function Select-NotchTab([string]$tab) {
     $script:selectedTab = $tab
     $notchTabPanel.Visibility = if ($tab -eq "notch") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $trayTabPanel.Visibility = if ($tab -eq "tray") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    $alertsTabPanel.Visibility = if ($tab -eq "alerts") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+    $callsTabPanel.Visibility = if ($tab -eq "calls") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     $devicesTabPanel.Visibility = if ($tab -eq "devices") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
 
     $tabNotchBtn.Background = if ($tab -eq "notch") { Get-Brush "#29FFFFFF" } else { [System.Windows.Media.Brushes]::Transparent }
     $tabNotchBtn.Foreground = if ($tab -eq "notch") { $script:brushWhite } else { Get-Brush "#94FFFFFF" }
     $tabTrayBtn.Background = if ($tab -eq "tray") { Get-Brush "#29FFFFFF" } else { [System.Windows.Media.Brushes]::Transparent }
     $tabTrayBtn.Foreground = if ($tab -eq "tray") { $script:brushWhite } else { Get-Brush "#94FFFFFF" }
+    $tabAlertsBtn.Background = if ($tab -eq "alerts") { Get-Brush "#29FFFFFF" } else { [System.Windows.Media.Brushes]::Transparent }
+    $tabAlertsBtn.Foreground = if ($tab -eq "alerts") { $script:brushWhite } else { Get-Brush "#94FFFFFF" }
+    $tabCallsBtn.Background = if ($tab -eq "calls") { Get-Brush "#29FFFFFF" } else { [System.Windows.Media.Brushes]::Transparent }
+    $tabCallsBtn.Foreground = if ($tab -eq "calls") { $script:brushWhite } else { Get-Brush "#94FFFFFF" }
     $tabDevicesBtn.Background = if ($tab -eq "devices") { Get-Brush "#29FFFFFF" } else { [System.Windows.Media.Brushes]::Transparent }
     $tabDevicesBtn.Foreground = if ($tab -eq "devices") { $script:brushWhite } else { Get-Brush "#94FFFFFF" }
 
     if ($tab -ne "notch") { Close-QuickNoteInput }
+    if ($tab -ne "calls") { Close-CallbackNumberInput }
     if ($tab -ne "devices") { Close-ManualIpInput }
     Update-ExpandedNotchHeight
 }
@@ -1329,18 +1553,18 @@ function Set-NotchPresentation([string]$targetState) {
 
     $targetW = $script:W_COLLAPSED
     $targetH = $script:H_COLLAPSED
-    $durMs = 150
+    $durMs = 140
     $ease = $easeInOut
 
     if ($targetState -eq "peek") {
         $targetW = $script:W_PEEK
         $targetH = $script:H_PEEK
-        $durMs = 170
+        $durMs = 155
         $ease = $easeOut
     } elseif ($targetState -eq "expanded") {
         $targetW = $script:W_EXPANDED
         $targetH = $script:H_EXPANDED
-        $durMs = 190
+        $durMs = 165
         $ease = $easeOut
     }
 
@@ -1367,8 +1591,8 @@ function Set-NotchPresentation([string]$targetState) {
     $notchShell.BeginAnimation([System.Windows.FrameworkElement]::HeightProperty, $animH)
 
     if ($targetState -eq "expanded") {
-        $animSX = New-Object System.Windows.Media.Animation.DoubleAnimation(0.96, 1.0, [TimeSpan]::FromMilliseconds(240))
-        $animSY = New-Object System.Windows.Media.Animation.DoubleAnimation(0.94, 1.0, [TimeSpan]::FromMilliseconds(240))
+        $animSX = New-Object System.Windows.Media.Animation.DoubleAnimation(0.97, 1.0, [TimeSpan]::FromMilliseconds(170))
+        $animSY = New-Object System.Windows.Media.Animation.DoubleAnimation(0.96, 1.0, [TimeSpan]::FromMilliseconds(170))
         $animSX.EasingFunction = $easeOut
         $animSY.EasingFunction = $easeOut
         $notchScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $animSX)
@@ -1377,6 +1601,7 @@ function Set-NotchPresentation([string]$targetState) {
 
     if ($targetState -ne "expanded") {
         Close-QuickNoteInput
+        Close-CallbackNumberInput
         Close-ManualIpInput
     }
 }
@@ -1401,7 +1626,8 @@ function Collapse-ToRestingState {
     if ($script:pendingScreenshots.Count -gt 0 -or $script:droppedPaths.Count -gt 0) { return }
     $script:isPinnedOpen = $false
     Update-PinVisual
-    $next = if ($script:currentAlert -or $script:activeTransfers.Count -gt 0) { "peek" } else { "collapsed" }
+    $hasUrgentPeek = ($null -ne $script:currentAlert) -or ($script:activeTransfers.Count -gt 0) -or ([bool]$script:pendingRemoteId) -or ([bool]$script:pairingConfirmReqId) -or ($expandedPairingBanner.Visibility -eq [System.Windows.Visibility]::Visible)
+    $next = if ($hasUrgentPeek) { "peek" } else { "collapsed" }
     Set-NotchPresentation $next
 }
 
@@ -1415,13 +1641,22 @@ function Update-PinVisual {
     }
 }
 
-# Timers (snappy hover expand, immediate leave collapse, peek auto-dismiss, 25s tuck restore)
+# Timers (0ms proximity hover expand, snappy leave collapse, peek auto-dismiss, 25s tuck restore)
 $script:hoverExpandTimer = New-Object System.Windows.Threading.DispatcherTimer
-$script:hoverExpandTimer.Interval = [TimeSpan]::FromMilliseconds(20)
+$script:hoverExpandTimer.Interval = [TimeSpan]::FromMilliseconds(15)
 $script:hoverExpandTimer.Add_Tick({
     $script:hoverExpandTimer.Stop()
     if (-not $script:isTucked -and $script:presentation -ne "expanded") {
         Expand-Interactive "" $false
+    }
+})
+
+$script:enterModeCollapseTimer = New-Object System.Windows.Threading.DispatcherTimer
+$script:enterModeCollapseTimer.Interval = [TimeSpan]::FromSeconds(2.6)
+$script:enterModeCollapseTimer.Add_Tick({
+    $script:enterModeCollapseTimer.Stop()
+    if ($script:notchVisible -and -not $script:isHovered -and -not $script:isPinnedOpen -and -not $script:isDragTargeted -and $script:pendingScreenshots.Count -eq 0 -and -not $script:isEditingInput) {
+        Collapse-ToRestingState
     }
 })
 
@@ -1435,14 +1670,60 @@ $script:collapseDelayTimer.Add_Tick({
             $script:collapseDelayTimer.Start()
             return
         }
-        $mp = [System.Windows.Input.Mouse]::GetPosition($notchShell)
-        if ($mp.X -ge 0 -and $mp.X -le $notchShell.ActualWidth -and $mp.Y -ge 0 -and $mp.Y -le $notchShell.ActualHeight) {
+        if (Test-PointerNearNotch 10 10) {
             $script:collapseDelayTimer.Start()
             return
         }
     } catch {}
+    $script:isHovered = $false
     Collapse-ToRestingState
 })
+
+function Test-PointerNearNotch([double]$hCushion = 16.0, [double]$vCushion = 14.0) {
+    try {
+        $pt = [System.Windows.Forms.Cursor]::Position
+        $src = [System.Windows.PresentationSource]::FromVisual($win)
+        $scaleX = if ($src -and $src.CompositionTarget) { $src.CompositionTarget.TransformToDevice.M11 } else { 1.0 }
+        $scaleY = if ($src -and $src.CompositionTarget) { $src.CompositionTarget.TransformToDevice.M22 } else { 1.0 }
+        if ($scaleX -le 0) { $scaleX = 1.0 }
+        if ($scaleY -le 0) { $scaleY = 1.0 }
+        $dipX = $pt.X / $scaleX
+        $dipY = $pt.Y / $scaleY
+        $w = if ($notchShell.ActualWidth -gt 1) { $notchShell.ActualWidth } else { $win.Width }
+        $h = if ($notchShell.ActualHeight -gt 1) { $notchShell.ActualHeight } else { $script:H_COLLAPSED }
+        $minX = $win.Left - $hCushion
+        $maxX = $win.Left + $w + $hCushion
+        $minY = [Math]::Max(0.0, $win.Top - 4.0)
+        $maxY = $win.Top + $h + $vCushion
+        return ($dipX -ge $minX -and $dipX -le $maxX -and $dipY -ge $minY -and $dipY -le $maxY)
+    } catch {
+        return $false
+    }
+}
+
+$script:proximityTimer = New-Object System.Windows.Threading.DispatcherTimer
+$script:proximityTimer.Interval = [TimeSpan]::FromMilliseconds(45)
+$script:proximityTimer.Add_Tick({
+    if (-not $script:notchVisible -or $script:isTucked) { return }
+    $isCallPeek = ($script:presentation -eq "peek" -and $null -ne $script:currentAlert -and $null -ne $script:currentAlert.call)
+    if ($script:presentation -eq "collapsed" -or ($script:presentation -eq "peek" -and -not $isCallPeek)) {
+        if (Test-PointerNearNotch 16.0 14.0) {
+            $script:isHovered = $true
+            $script:collapseDelayTimer.Stop()
+            $script:enterModeCollapseTimer.Stop()
+            Expand-Interactive "" $false
+        }
+    } elseif ($script:presentation -eq "expanded") {
+        if (Test-PointerNearNotch 10.0 10.0) {
+            $script:isHovered = $true
+            $script:collapseDelayTimer.Stop()
+        } elseif ($script:isHovered -and -not $script:isPinnedOpen -and -not $script:isMenuOpen -and -not $script:isDialogOpen -and -not $script:isDragTargeted -and -not $script:isEditingInput) {
+            $script:isHovered = $false
+            $script:collapseDelayTimer.Start()
+        }
+    }
+})
+$script:proximityTimer.Start()
 
 $script:peekDismissTimer = New-Object System.Windows.Threading.DispatcherTimer
 $script:peekDismissTimer.Interval = [TimeSpan]::FromSeconds(3.2)
@@ -1638,19 +1919,40 @@ function Update-CallDurationUI {
     $expandedCallDuration.Visibility = [System.Windows.Visibility]::Visible
 }
 
+function Decode-PngBase64([string]$b64) {
+    if (-not $b64) { return $null }
+    try {
+        $bytes = [Convert]::FromBase64String($b64)
+        $ms = [System.IO.MemoryStream]::new($bytes)
+        $bmp = New-Object System.Windows.Media.Imaging.BitmapImage
+        $bmp.BeginInit()
+        $bmp.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+        $bmp.StreamSource = $ms
+        $bmp.EndInit()
+        $bmp.Freeze()
+        $ms.Dispose()
+        return $bmp
+    } catch { return $null }
+}
+
 function Apply-AlertUI($alert) {
     $script:currentAlert = $alert
     if (-not $alert) {
+        $script:activeBannerNotifKey = ""
         $peekCallDuration.Visibility = [System.Windows.Visibility]::Collapsed
         $expandedCallDuration.Visibility = [System.Windows.Visibility]::Collapsed
         $headerActivityPill.Visibility = [System.Windows.Visibility]::Collapsed
         $peekAlertPanel.Visibility = [System.Windows.Visibility]::Collapsed
+        $peekNotifReadBtn.Visibility = [System.Windows.Visibility]::Collapsed
+        $peekNotifDismissBtn.Visibility = [System.Windows.Visibility]::Collapsed
         $peekCallAnswerBtn.Visibility = [System.Windows.Visibility]::Collapsed
         $peekCallMuteBtn.Visibility = [System.Windows.Visibility]::Collapsed
         $peekCallEndBtn.Visibility = [System.Windows.Visibility]::Collapsed
         $peekCallDeclineBtn.Visibility = [System.Windows.Visibility]::Collapsed
         $expandedCallBanner.Visibility = [System.Windows.Visibility]::Collapsed
         $expandedNotificationBanner.Visibility = [System.Windows.Visibility]::Collapsed
+        $expandedNotificationIconBorder.Visibility = [System.Windows.Visibility]::Collapsed
+        $expandedNotificationIcon.Source = $null
         Update-ExpandedNotchHeight
         return
     }
@@ -1668,14 +1970,43 @@ function Apply-AlertUI($alert) {
     $expandedNotificationBanner.Visibility = if ($hasNotification) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
     if ($hasNotification) {
         $note = $alert.notification
+        $nKey = [string]$note.key
+        $script:activeBannerNotifKey = $nKey
         $peekAlertTitle.Text = [string]$note.title
         $peekAlertSubtitle.Text = [string]$note.message
         $peekAlertPanel.ToolTip = ([string]$note.title + "`n" + [string]$note.message)
         $expandedNotificationSource.Text = ([string]$note.appName + " · " + [string]$note.sourceName)
         $expandedNotificationTitle.Text = [string]$note.title
         $expandedNotificationMessage.Text = [string]$note.message
+
+        $matchingNote = @($script:notificationsList | Where-Object { [string]$_.key -eq $nKey } | Select-Object -First 1)
+        $isRead = if ($matchingNote.Count -gt 0) { [bool]$matchingNote[0].read } else { $false }
+        $iconB64 = if ($matchingNote.Count -gt 0) { [string]$matchingNote[0].appIcon } else { "" }
+        $iconBmp = Decode-PngBase64 $iconB64
+        if ($iconBmp) {
+            $expandedNotificationIcon.Source = $iconBmp
+            $expandedNotificationIconBorder.Visibility = [System.Windows.Visibility]::Visible
+        } else {
+            $expandedNotificationIcon.Source = $null
+            $expandedNotificationIconBorder.Visibility = [System.Windows.Visibility]::Collapsed
+        }
+        $canActOnNote = [bool]$nKey
+        $peekNotifReadBtn.Visibility = if ($canActOnNote -and -not $isRead) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        $peekNotifDismissBtn.Visibility = if ($canActOnNote) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        $notifBannerReadBtn.Visibility = if ($canActOnNote) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        $notifBannerReadText.Text = if ($isRead) { "Mark unread" } else { "Mark read" }
+        $notifBannerDismissBtn.Visibility = if ($canActOnNote) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        $notifBannerCloseBtn.Visibility = [System.Windows.Visibility]::Visible
     } else {
+        $script:activeBannerNotifKey = ""
         $peekAlertPanel.ToolTip = $null
+        $peekNotifReadBtn.Visibility = [System.Windows.Visibility]::Collapsed
+        $peekNotifDismissBtn.Visibility = [System.Windows.Visibility]::Collapsed
+        $notifBannerReadBtn.Visibility = [System.Windows.Visibility]::Collapsed
+        $notifBannerDismissBtn.Visibility = [System.Windows.Visibility]::Collapsed
+        $notifBannerCloseBtn.Visibility = [System.Windows.Visibility]::Collapsed
+        $expandedNotificationIconBorder.Visibility = [System.Windows.Visibility]::Collapsed
+        $expandedNotificationIcon.Source = $null
     }
 
     $callActionIds = @()
@@ -2151,6 +2482,346 @@ function Invoke-PickAndSendFolder([string]$targetIp = "", [int]$targetPort = 525
     }
 }
 
+$script:lastAlertsSig = ""
+function Rebuild-AlertsUI($notifications, [int]$unreadCount = 0) {
+    $items = @($notifications | Where-Object { $_ -and $_.key })
+    if ($unreadCount -gt 0) {
+        $alertsTabBadge.Visibility = [System.Windows.Visibility]::Visible
+        $alertsTabBadgeText.Text = "$unreadCount"
+        $alertsSummaryCount.Text = "$unreadCount unread"
+    } else {
+        $alertsTabBadge.Visibility = [System.Windows.Visibility]::Collapsed
+        $alertsSummaryCount.Text = if ($items.Count -gt 0) { "$($items.Count) total" } else { "" }
+    }
+
+    $sig = (@($items | ForEach-Object { "$([string]$_.key)|$([bool]$_.read)|$([string]$_.title)|$([string]$_.message)|$([string]$_.callPhase)" }) -join ";")
+    if ($sig -eq $script:lastAlertsSig) { return }
+    $script:lastAlertsSig = $sig
+    $alertsListPanel.Children.Clear()
+
+    if ($items.Count -eq 0) {
+        $alertsEmptyLabel.Visibility = [System.Windows.Visibility]::Visible
+        return
+    }
+    $alertsEmptyLabel.Visibility = [System.Windows.Visibility]::Collapsed
+
+    foreach ($n in $items) {
+        $nKey = [string]$n.key
+        $nRead = [bool]$n.read
+        $card = New-Object System.Windows.Controls.Border
+        $card.Background = if ($nRead) { Get-Brush "#0BFFFFFF" } else { Get-Brush "#160A84FF" }
+        $card.BorderBrush = if ($nRead) { Get-Brush "#18FFFFFF" } else { Get-Brush "#380A84FF" }
+        $card.BorderThickness = New-Object System.Windows.Thickness(0.8)
+        $card.CornerRadius = New-Object System.Windows.CornerRadius(10)
+        $card.Padding = New-Object System.Windows.Thickness(10, 7, 10, 7)
+        $card.Margin = New-Object System.Windows.Thickness(0, 0, 0, 6)
+
+        $dp = New-Object System.Windows.Controls.DockPanel
+
+        $btnCol = New-Object System.Windows.Controls.StackPanel
+        $btnCol.Orientation = [System.Windows.Controls.Orientation]::Horizontal
+        $btnCol.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+        [System.Windows.Controls.DockPanel]::SetDock($btnCol, [System.Windows.Controls.Dock]::Right)
+
+        $readBtn = New-Object System.Windows.Controls.Button
+        $readBtn.Style = $win.FindResource("FlatCapsuleBtn")
+        $readBtn.Padding = New-Object System.Windows.Thickness(8, 3.5, 8, 3.5)
+        $readBtn.Margin = New-Object System.Windows.Thickness(0, 0, 5, 0)
+        $readBtn.Content = if ($nRead) { "Unread" } else { "Read" }
+        $readBtn.FontSize = 9.5
+        $readBtn.FontWeight = [System.Windows.FontWeights]::SemiBold
+        $readBtn.Tag = [PSCustomObject]@{ key = $nKey; nextRead = (-not $nRead) }
+        $readBtn.Add_Click({
+            param($s, $e)
+            $t = $s.Tag
+            Invoke-ApiPostAsync "/api/notifications/read" @{ key = [string]$t.key; read = [bool]$t.nextRead }
+            Request-NotchStateRefresh
+        })
+        $btnCol.Children.Add($readBtn) | Out-Null
+
+        $dismissBtn = New-Object System.Windows.Controls.Button
+        $dismissBtn.Style = $win.FindResource("FlatCapsuleBtn")
+        $dismissBtn.Padding = New-Object System.Windows.Thickness(8, 3.5, 8, 3.5)
+        $dismissBtn.Content = "Dismiss"
+        $dismissBtn.FontSize = 9.5
+        $dismissBtn.FontWeight = [System.Windows.FontWeights]::SemiBold
+        $dismissBtn.Tag = $nKey
+        $dismissBtn.Add_Click({
+            param($s, $e)
+            $k = [string]$s.Tag
+            if ($k -eq $script:activeBannerNotifKey) {
+                $script:dismissedBannerNotifKey = $k
+                Apply-AlertUI $null
+            }
+            Invoke-ApiPostAsync "/api/notifications/dismiss" @{ key = $k }
+            Request-NotchStateRefresh
+        })
+        $btnCol.Children.Add($dismissBtn) | Out-Null
+        $dp.Children.Add($btnCol) | Out-Null
+
+        $infoCol = New-Object System.Windows.Controls.StackPanel
+        $infoCol.Margin = New-Object System.Windows.Thickness(0, 0, 10, 0)
+
+        $metaRow = New-Object System.Windows.Controls.StackPanel
+        $metaRow.Orientation = [System.Windows.Controls.Orientation]::Horizontal
+        $metaRow.Margin = New-Object System.Windows.Thickness(0, 0, 0, 2)
+
+        if (-not $nRead) {
+            $dot = New-Object System.Windows.Shapes.Ellipse
+            $dot.Width = 6
+            $dot.Height = 6
+            $dot.Fill = $script:brushBlue
+            $dot.Margin = New-Object System.Windows.Thickness(0, 0, 5, 0)
+            $dot.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+            $metaRow.Children.Add($dot) | Out-Null
+        }
+
+        $iconBmp = Decode-PngBase64 ([string]$n.appIcon)
+        if ($iconBmp) {
+            $img = New-Object System.Windows.Controls.Image
+            $img.Source = $iconBmp
+            $img.Width = 13
+            $img.Height = 13
+            $img.Margin = New-Object System.Windows.Thickness(0, 0, 5, 0)
+            $img.Stretch = [System.Windows.Media.Stretch]::UniformToFill
+            $metaRow.Children.Add($img) | Out-Null
+        }
+
+        $timeLabel = ""
+        if ($n.receivedAt) {
+            try {
+                $dt = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$n.receivedAt).ToLocalTime()
+                $timeLabel = " · " + $dt.ToString("HH:mm")
+            } catch {}
+        }
+        $metaTxt = New-Object System.Windows.Controls.TextBlock
+        $metaTxt.Text = "$([string]$n.appName) · $([string]$n.sourceName)$timeLabel"
+        $metaTxt.Foreground = Get-Brush "#9EFFFFFF"
+        $metaTxt.FontSize = 9.5
+        $metaTxt.FontWeight = [System.Windows.FontWeights]::SemiBold
+        $metaTxt.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
+        $metaRow.Children.Add($metaTxt) | Out-Null
+        $infoCol.Children.Add($metaRow) | Out-Null
+
+        $titleTxt = New-Object System.Windows.Controls.TextBlock
+        $titleTxt.Text = [string]$n.title
+        $titleTxt.Foreground = $script:brushWhite
+        $titleTxt.FontSize = 11
+        $titleTxt.FontWeight = [System.Windows.FontWeights]::SemiBold
+        $titleTxt.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
+        $infoCol.Children.Add($titleTxt) | Out-Null
+
+        if ($n.message) {
+            $msgTxt = New-Object System.Windows.Controls.TextBlock
+            $msgTxt.Text = [string]$n.message
+            $msgTxt.Foreground = Get-Brush "#C8FFFFFF"
+            $msgTxt.FontSize = 10
+            $msgTxt.TextWrapping = [System.Windows.TextWrapping]::Wrap
+            $msgTxt.MaxHeight = 42
+            $msgTxt.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
+            $infoCol.Children.Add($msgTxt) | Out-Null
+        }
+
+        $dp.Children.Add($infoCol) | Out-Null
+        $card.Child = $dp
+        $alertsListPanel.Children.Add($card) | Out-Null
+    }
+}
+
+function Open-CallbackNumberInput($callObj) {
+    $script:pendingCallbackCall = $callObj
+    $script:isEditingInput = $true
+    $disp = if ($callObj -and $callObj.displayName) { [string]$callObj.displayName } else { "caller" }
+    $kindLabel = if ($callObj -and ([string]$callObj.callKind) -eq "whatsapp") { "WhatsApp" } else { "Phone" }
+    $callbackNumberTitle.Text = "Phone number for $disp ($kindLabel call via phone)"
+    $callbackNumberInput.Text = if ($callObj -and $callObj.phoneNumber) { [string]$callObj.phoneNumber } else { "" }
+    $callbackNumberRow.Visibility = [System.Windows.Visibility]::Visible
+    $win.Activate() | Out-Null
+    $callbackNumberInput.Focus() | Out-Null
+    $callbackNumberInput.SelectAll()
+    if ($script:presentation -eq "expanded" -and $script:selectedTab -eq "calls") {
+        Update-ExpandedNotchHeight
+    }
+}
+
+function Close-CallbackNumberInput {
+    $script:pendingCallbackCall = $null
+    $script:isEditingInput = $false
+    $callbackNumberRow.Visibility = [System.Windows.Visibility]::Collapsed
+    if ($script:presentation -eq "expanded" -and $script:selectedTab -eq "calls") {
+        Update-ExpandedNotchHeight
+    }
+}
+
+function Invoke-PhoneCallback($callObj, [string]$phoneNumber, [string]$callKind) {
+    $num = ([string]$phoneNumber).Trim()
+    $kind = if (([string]$callKind) -eq "whatsapp") { "whatsapp" } else { "phone" }
+    $disp = if ($callObj -and $callObj.displayName) { [string]$callObj.displayName } else { $num }
+    $payload = @{
+        id          = if ($callObj -and $callObj.id) { [string]$callObj.id } else { "" }
+        sourceId    = if ($callObj -and $callObj.sourceId) { [string]$callObj.sourceId } else { "" }
+        displayName = $disp
+        phoneNumber = $num
+        callKind    = $kind
+    }
+    Invoke-ApiPostAsync "/api/call/callback" $payload
+    Set-NotchLocalAlert "Requesting callback" "Checking the caller on your phone..." "phone"
+    Close-CallbackNumberInput
+    Request-NotchStateRefresh
+}
+
+function Rebuild-CallsUI($calls) {
+    $items = @($calls | Where-Object { $_ -and $_.id } | Select-Object -First 5)
+    if ($items.Count -gt 0) {
+        $callsTabBadge.Visibility = [System.Windows.Visibility]::Visible
+        $callsTabBadgeText.Text = "$($items.Count)"
+        $callsSummaryCount.Text = "Phone + WhatsApp"
+    } else {
+        $callsTabBadge.Visibility = [System.Windows.Visibility]::Collapsed
+        $callsSummaryCount.Text = ""
+    }
+
+    $sig = (@($items | ForEach-Object { "$([string]$_.id)|$([string]$_.callKind)|$([string]$_.phase)|$([string]$_.displayName)|$([string]$_.phoneNumber)|$([string]$_.timestamp)" }) -join ";")
+    if ($sig -eq $script:lastCallsSig) { return }
+    $script:lastCallsSig = $sig
+    $callsListPanel.Children.Clear()
+
+    if ($items.Count -eq 0) {
+        $callsEmptyLabel.Visibility = [System.Windows.Visibility]::Visible
+        if ($script:presentation -eq "expanded" -and $script:selectedTab -eq "calls") {
+            Update-ExpandedNotchHeight
+        }
+        return
+    }
+    $callsEmptyLabel.Visibility = [System.Windows.Visibility]::Collapsed
+
+    foreach ($c in $items) {
+        $isWa = (([string]$c.callKind) -eq "whatsapp")
+        $card = New-Object System.Windows.Controls.Border
+        $card.Background = Get-Brush "#0BFFFFFF"
+        $card.BorderBrush = if ($isWa) { Get-Brush "#3230D158" } else { Get-Brush "#320A84FF" }
+        $card.BorderThickness = New-Object System.Windows.Thickness(0.8)
+        $card.CornerRadius = New-Object System.Windows.CornerRadius(10)
+        $card.Padding = New-Object System.Windows.Thickness(10, 7, 10, 7)
+        $card.Margin = New-Object System.Windows.Thickness(0, 0, 0, 6)
+
+        $dp = New-Object System.Windows.Controls.DockPanel
+
+        $btnCol = New-Object System.Windows.Controls.StackPanel
+        $btnCol.Orientation = [System.Windows.Controls.Orientation]::Horizontal
+        $btnCol.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+        [System.Windows.Controls.DockPanel]::SetDock($btnCol, [System.Windows.Controls.Dock]::Right)
+
+        $editBtn = New-Object System.Windows.Controls.Button
+        $editBtn.Style = $win.FindResource("FlatCapsuleBtn")
+        $editBtn.Padding = New-Object System.Windows.Thickness(8, 3.5, 8, 3.5)
+        $editBtn.Margin = New-Object System.Windows.Thickness(0, 0, 5, 0)
+        $editBtn.Content = "Edit #"
+        $editBtn.FontSize = 9.5
+        $editBtn.FontWeight = [System.Windows.FontWeights]::SemiBold
+        $editBtn.Tag = $c
+        $editBtn.Add_Click({
+            param($s, $e)
+            Open-CallbackNumberInput $s.Tag
+        })
+        $btnCol.Children.Add($editBtn) | Out-Null
+
+        $cbBtn = New-Object System.Windows.Controls.Button
+        $cbBtn.Style = $win.FindResource("BluePrimaryBtn")
+        if ($isWa) { $cbBtn.Background = Get-Brush "#FF1FA855" }
+        $cbBtn.Padding = New-Object System.Windows.Thickness(9, 3.5, 9, 3.5)
+        $cbBtn.Content = if ($isWa) { "Open WhatsApp" } else { "Call Back" }
+        $cbBtn.FontSize = 9.5
+        $cbBtn.FontWeight = [System.Windows.FontWeights]::SemiBold
+        $cbBtn.Tag = $c
+        $cbBtn.Add_Click({
+            param($s, $e)
+            $callRow = $s.Tag
+            Invoke-PhoneCallback $callRow ([string]$callRow.phoneNumber) ([string]$callRow.callKind)
+        })
+        $btnCol.Children.Add($cbBtn) | Out-Null
+        if ($isWa) {
+            $phoneBtn = New-Object System.Windows.Controls.Button
+            $phoneBtn.Style = $win.FindResource("FlatCapsuleBtn")
+            $phoneBtn.Content = "Call via phone"
+            $phoneBtn.Padding = New-Object System.Windows.Thickness(9, 3.5, 9, 3.5)
+            $phoneBtn.Margin = New-Object System.Windows.Thickness(5, 0, 0, 0)
+            $phoneBtn.FontSize = 9.5
+            $phoneBtn.Tag = $c
+            $phoneBtn.Add_Click({ param($s, $e) Invoke-PhoneCallback $s.Tag ([string]$s.Tag.phoneNumber) "phone" })
+            $btnCol.Children.Add($phoneBtn) | Out-Null
+        }
+        $dp.Children.Add($btnCol) | Out-Null
+
+        $infoCol = New-Object System.Windows.Controls.StackPanel
+        $infoCol.Margin = New-Object System.Windows.Thickness(0, 0, 10, 0)
+
+        $metaRow = New-Object System.Windows.Controls.StackPanel
+        $metaRow.Orientation = [System.Windows.Controls.Orientation]::Horizontal
+        $metaRow.Margin = New-Object System.Windows.Thickness(0, 0, 0, 2)
+
+        $kindPill = New-Object System.Windows.Controls.Border
+        $kindPill.CornerRadius = New-Object System.Windows.CornerRadius(5)
+        $kindPill.Padding = New-Object System.Windows.Thickness(5, 1, 5, 1)
+        $kindPill.Margin = New-Object System.Windows.Thickness(0, 0, 6, 0)
+        $kindPill.Background = if ($isWa) { Get-Brush "#2630D158" } else { Get-Brush "#260A84FF" }
+        $kindTxt = New-Object System.Windows.Controls.TextBlock
+        $kindTxt.Text = if ($isWa) { "WhatsApp Call" } else { "Normal Phone Call" }
+        $kindTxt.Foreground = if ($isWa) { Get-Brush "#FF66F08A" } else { Get-Brush "#FF7CC4FF" }
+        $kindTxt.FontSize = 9
+        $kindTxt.FontWeight = [System.Windows.FontWeights]::Bold
+        $kindPill.Child = $kindTxt
+        $metaRow.Children.Add($kindPill) | Out-Null
+
+        $phaseText = switch ([string]$c.phase) {
+            "incoming" { "Incoming" }
+            "outgoing" { "Outgoing" }
+            "active"   { "Active" }
+            "missed"   { "Missed" }
+            default    { "Ended" }
+        }
+        $timeLabel = ""
+        if ($c.timestamp) {
+            try {
+                $dt = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$c.timestamp).ToLocalTime()
+                $timeLabel = " · " + $dt.ToString("HH:mm")
+            } catch {}
+        }
+        $metaTxt = New-Object System.Windows.Controls.TextBlock
+        $metaTxt.Text = "$phaseText$timeLabel"
+        $metaTxt.Foreground = Get-Brush "#9EFFFFFF"
+        $metaTxt.FontSize = 9.5
+        $metaTxt.FontWeight = [System.Windows.FontWeights]::SemiBold
+        $metaTxt.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+        $metaRow.Children.Add($metaTxt) | Out-Null
+        $infoCol.Children.Add($metaRow) | Out-Null
+
+        $nameTxt = New-Object System.Windows.Controls.TextBlock
+        $nameTxt.Text = if ($c.displayName) { [string]$c.displayName } else { "Caller" }
+        $nameTxt.Foreground = $script:brushWhite
+        $nameTxt.FontSize = 11
+        $nameTxt.FontWeight = [System.Windows.FontWeights]::SemiBold
+        $nameTxt.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
+        $infoCol.Children.Add($nameTxt) | Out-Null
+
+        $numPart = if ($c.phoneNumber -and ([string]$c.phoneNumber).Trim()) { ([string]$c.phoneNumber).Trim() } else { "No number detected · tap Call Back to enter" }
+        $srcPart = if ($c.sourceName) { " · $([string]$c.sourceName)" } else { "" }
+        $subTxt = New-Object System.Windows.Controls.TextBlock
+        $subTxt.Text = "$numPart$srcPart"
+        $subTxt.Foreground = Get-Brush "#B0FFFFFF"
+        $subTxt.FontSize = 9.5
+        $subTxt.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
+        $infoCol.Children.Add($subTxt) | Out-Null
+
+        $dp.Children.Add($infoCol) | Out-Null
+        $card.Child = $dp
+        $callsListPanel.Children.Add($card) | Out-Null
+    }
+    if ($script:presentation -eq "expanded" -and $script:selectedTab -eq "calls") {
+        Update-ExpandedNotchHeight
+    }
+}
+
 # Async Notch State Poller (zero UI block)
 function Update-NotchFromServerState($state) {
     if (-not $state) { return }
@@ -2159,11 +2830,26 @@ function Update-NotchFromServerState($state) {
         $shouldShow = [bool]$state.notchActive
         if ($shouldShow -ne $script:notchVisible) {
             $script:notchVisible = $shouldShow
-            if ($shouldShow) { Hide-DashboardWindow }
-            else { Show-DashboardWindow | Out-Null }
-            $win.IsHitTestVisible = $shouldShow
-            $win.Opacity = if ($shouldShow) { 1 } else { 0 }
-            if ($shouldShow) { Update-NotchWindowPosition }
+            if ($shouldShow) {
+                Hide-DashboardWindow
+                $win.IsHitTestVisible = $true
+                $win.Opacity = 1
+                Update-NotchWindowPosition
+                Expand-Interactive "notch" $false
+                $script:enterModeCollapseTimer.Stop()
+                $script:enterModeCollapseTimer.Start()
+            } else {
+                $script:hoverExpandTimer.Stop()
+                $script:collapseDelayTimer.Stop()
+                $script:enterModeCollapseTimer.Stop()
+                $script:isHovered = $false
+                $script:isPinnedOpen = $false
+                Update-PinVisual
+                Set-NotchPresentation "collapsed"
+                $win.IsHitTestVisible = $false
+                $win.Opacity = 0
+                Show-DashboardWindow | Out-Null
+            }
         }
     }
     # 1. Peers (Direct trusted + online sibling group members)
@@ -2360,9 +3046,16 @@ function Update-NotchFromServerState($state) {
 
     Update-DropDeliveryUI
 
-    # 7. Transfer History in Tray
+    # 7. Transfer History in Tray & Synced Notifications Panel
     $script:transferHistory = @($state.transferHistory)
     Rebuild-TrayHistoryUI $script:transferHistory
+
+    $script:notificationsList = @($state.notifications)
+    $unreadCount = if ($null -ne $state.unreadNotifications) { [int]$state.unreadNotifications } else { @($script:notificationsList | Where-Object { $_ -and -not $_.read }).Count }
+    Rebuild-AlertsUI $script:notificationsList $unreadCount
+
+    $script:recentCalls = @($state.recentCalls)
+    Rebuild-CallsUI $script:recentCalls
 
     # 8. Monotonic Latest Activity Event
     if ($state.latestActivity -and [int]$state.latestActivity.seq -gt $script:lastActivitySeq) {
@@ -2372,10 +3065,45 @@ function Update-NotchFromServerState($state) {
             Apply-AlertUI $state.latestActivity
         }
     }
+    if ($script:activeBannerNotifKey -and $expandedNotificationBanner.Visibility -eq [System.Windows.Visibility]::Visible) {
+        $liveNote = @($script:notificationsList | Where-Object { [string]$_.key -eq $script:activeBannerNotifKey } | Select-Object -First 1)
+        if ($liveNote.Count -eq 0) {
+            $expandedNotificationBanner.Visibility = [System.Windows.Visibility]::Collapsed
+            $script:activeBannerNotifKey = ""
+        } else {
+            $isReadNow = [bool]$liveNote[0].read
+            $notifBannerReadText.Text = if ($isReadNow) { "Mark unread" } else { "Mark read" }
+            $peekNotifReadBtn.Visibility = if (-not $isReadNow) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        }
+    }
 
+    # 9. Remote Control Approval & Active Session Banners
     $remoteActive = @($state.remoteSession.active | Where-Object { $_ })
     $remotePending = @($state.remoteSession.pending | Where-Object { $_ })
+    if ($remotePending.Count -gt 0) {
+        $rp = $remotePending[0]
+        $rpId = [string]$rp.id
+        $script:pendingRemoteId = $rpId
+        $expandedRemotePendingBanner.Visibility = [System.Windows.Visibility]::Visible
+        $remotePendingSub.Text = "$([string]$rp.name) wants screen & input access"
+        if ($rpId -ne $script:lastRemotePendingId) {
+            $script:lastRemotePendingId = $rpId
+            if (-not $script:isTucked -and $script:notchVisible) {
+                if ($script:presentation -eq "collapsed") { Set-NotchPresentation "peek" }
+                Expand-Interactive "notch" $false
+            }
+        }
+    } else {
+        $script:pendingRemoteId = ""
+        $script:lastRemotePendingId = ""
+        $expandedRemotePendingBanner.Visibility = [System.Windows.Visibility]::Collapsed
+    }
+
     if ($remoteActive.Count -gt 0) {
+        $ra = $remoteActive[0]
+        $script:activeRemotePeerId = [string]$ra.peerId
+        $expandedRemoteActiveBanner.Visibility = [System.Windows.Visibility]::Visible
+        $remoteActiveLabel.Text = "REMOTE ACTIVE • $([string]$ra.name)"
         $collapsedStatusDot.Fill = Get-Brush "#FF453A"
         $collapsedLeftLabel.Text = "REMOTE ACTIVE"
         $collapsedHeader.ToolTip = "Remote control is active. Expand the notch to stop it."
@@ -2385,6 +3113,8 @@ function Update-NotchFromServerState($state) {
         $remoteStopBtn.Visibility = [System.Windows.Visibility]::Visible
         $script:remoteIndicatorShown = $true
     } elseif ($remotePending.Count -gt 0) {
+        $script:activeRemotePeerId = ""
+        $expandedRemoteActiveBanner.Visibility = [System.Windows.Visibility]::Collapsed
         $collapsedStatusDot.Fill = Get-Brush "#FF9F0A"
         $collapsedLeftLabel.Text = "APPROVAL NEEDED"
         $collapsedHeader.ToolTip = "A trusted device requests remote control approval."
@@ -2393,11 +3123,66 @@ function Update-NotchFromServerState($state) {
         $headerActivityPill.Visibility = [System.Windows.Visibility]::Visible
         $remoteStopBtn.Visibility = [System.Windows.Visibility]::Collapsed
         $script:remoteIndicatorShown = $true
-    } elseif ($script:remoteIndicatorShown) {
-        $remoteStopBtn.Visibility = [System.Windows.Visibility]::Collapsed
-        $headerActivityPill.Visibility = [System.Windows.Visibility]::Collapsed
-        $collapsedHeader.ToolTip = "Hover or click to open NearBind Notch"
-        $script:remoteIndicatorShown = $false
+    } else {
+        $script:activeRemotePeerId = ""
+        $expandedRemoteActiveBanner.Visibility = [System.Windows.Visibility]::Collapsed
+        if ($script:remoteIndicatorShown) {
+            $remoteStopBtn.Visibility = [System.Windows.Visibility]::Collapsed
+            $headerActivityPill.Visibility = [System.Windows.Visibility]::Collapsed
+            $collapsedHeader.ToolTip = "Hover or click to open NearBind Notch"
+            $script:remoteIndicatorShown = $false
+        }
+    }
+
+    # 10. Interactive Pairing Prompt Banner (Incoming Invite or 6-digit Confirmation)
+    $pairState = $state.pairing
+    $pairSig = ""
+    if ($pairState -and $pairState.role -eq "unpaired" -and $pairState.incoming) {
+        $inc = $pairState.incoming
+        $pairSig = "inc|$([string]$inc.requestId)|$([string]$inc.code)"
+        $expandedPairingBanner.Visibility = [System.Windows.Visibility]::Visible
+        if ($inc.code) {
+            $pairingBannerTitle.Text = "Pairing Code: $([string]$inc.code)"
+            $pairingBannerSub.Text = "Confirm on $([string]$inc.name)"
+            $pairingTrustBtn.Visibility = [System.Windows.Visibility]::Collapsed
+            $pairingDeclineBtn.Visibility = [System.Windows.Visibility]::Collapsed
+            $pairingConnectBtn.Visibility = [System.Windows.Visibility]::Collapsed
+        } else {
+            $pairingBannerTitle.Text = "Trust Request from $([string]$inc.name)"
+            $pairingBannerSub.Text = "Join private sync group?"
+            $pairingTrustBtn.Visibility = [System.Windows.Visibility]::Visible
+            $pairingDeclineBtn.Visibility = [System.Windows.Visibility]::Visible
+            $pairingConnectBtn.Visibility = [System.Windows.Visibility]::Collapsed
+        }
+        $script:pairingConfirmReqId = ""
+    } elseif ($pairState -and $pairState.role -eq "admin" -and $pairState.outgoing) {
+        $outMatch = @($pairState.outgoing | Where-Object { $_ -and $_.code } | Select-Object -First 1)
+        if ($outMatch.Count -gt 0) {
+            $outItem = $outMatch[0]
+            $script:pairingConfirmReqId = [string]$outItem.requestId
+            $pairSig = "out|$($script:pairingConfirmReqId)|$([string]$outItem.code)"
+            $expandedPairingBanner.Visibility = [System.Windows.Visibility]::Visible
+            $pairingBannerTitle.Text = "$([string]$outItem.name): $([string]$outItem.code)"
+            $pairingBannerSub.Text = "Verify codes match to connect"
+            $pairingTrustBtn.Visibility = [System.Windows.Visibility]::Collapsed
+            $pairingDeclineBtn.Visibility = [System.Windows.Visibility]::Collapsed
+            $pairingConnectBtn.Visibility = [System.Windows.Visibility]::Visible
+        } else {
+            $script:pairingConfirmReqId = ""
+            $expandedPairingBanner.Visibility = [System.Windows.Visibility]::Collapsed
+        }
+    } else {
+        $script:pairingConfirmReqId = ""
+        $expandedPairingBanner.Visibility = [System.Windows.Visibility]::Collapsed
+    }
+
+    if ($pairSig -and $pairSig -ne $script:lastPairingPromptSig) {
+        $script:lastPairingPromptSig = $pairSig
+        if (-not $script:isTucked -and $script:notchVisible) {
+            Expand-Interactive "notch" $false
+        }
+    } elseif (-not $pairSig) {
+        $script:lastPairingPromptSig = ""
     }
     Update-ExpandedNotchHeight
 }
@@ -2489,15 +3274,21 @@ function Add-DarkMenuItem($cm, [string]$label, [string]$colorHex, [scriptblock]$
 # Mouse Enter / Leave / Click / Right-Click
 $notchShell.Add_MouseEnter({
     $script:collapseDelayTimer.Stop()
-    if (-not $script:isTucked -and $script:presentation -ne "expanded") {
-        $script:hoverExpandTimer.Start()
+    $script:enterModeCollapseTimer.Stop()
+    $script:isHovered = $true
+    $isCallPeek = ($script:presentation -eq "peek" -and $null -ne $script:currentAlert -and $null -ne $script:currentAlert.call)
+    if (-not $script:isTucked -and $script:presentation -ne "expanded" -and -not $isCallPeek) {
+        Expand-Interactive "" $false
     }
 })
 
 $notchShell.Add_MouseLeave({
     $script:hoverExpandTimer.Stop()
     if (-not $script:isPinnedOpen -and -not $script:isMenuOpen -and -not $script:isDialogOpen -and -not $script:isDragTargeted -and -not $script:isEditingInput) {
-        $script:collapseDelayTimer.Start()
+        if (-not (Test-PointerNearNotch 10.0 10.0)) {
+            $script:isHovered = $false
+            $script:collapseDelayTimer.Start()
+        }
     }
 })
 
@@ -2602,7 +3393,108 @@ $notchShell.Add_Drop({
 # Header Buttons
 $tabNotchBtn.Add_Click({ Select-NotchTab "notch" })
 $tabTrayBtn.Add_Click({ Select-NotchTab "tray" })
+$tabAlertsBtn.Add_Click({ Select-NotchTab "alerts" })
+$tabCallsBtn.Add_Click({ Select-NotchTab "calls" })
 $tabDevicesBtn.Add_Click({ Select-NotchTab "devices" })
+
+$alertsClearAllBtn.Add_Click({
+    Invoke-ApiPostAsync "/api/notifications/clear" @{}
+    Apply-AlertUI $null
+    Request-NotchStateRefresh
+})
+
+$callsClearBtn.Add_Click({
+    Invoke-ApiPostAsync "/api/calls/clear" @{}
+    Request-NotchStateRefresh
+})
+$callbackDialWaBtn.Add_Click({
+    Invoke-PhoneCallback $script:pendingCallbackCall $callbackNumberInput.Text "whatsapp"
+})
+$callbackDialPhoneBtn.Add_Click({
+    Invoke-PhoneCallback $script:pendingCallbackCall $callbackNumberInput.Text "phone"
+})
+$callbackNumberCancelBtn.Add_Click({ Close-CallbackNumberInput })
+$callbackNumberInput.Add_KeyDown({
+    param($s, $e)
+    if ($e.Key -eq [System.Windows.Input.Key]::Return) {
+        $kind = if ($script:pendingCallbackCall -and ([string]$script:pendingCallbackCall.callKind) -eq "whatsapp") { "whatsapp" } else { "phone" }
+        Invoke-PhoneCallback $script:pendingCallbackCall $callbackNumberInput.Text $kind
+    } elseif ($e.Key -eq [System.Windows.Input.Key]::Escape) {
+        Close-CallbackNumberInput
+    }
+})
+
+$peekNotifReadBtn.Add_Click({
+    param($s, $e)
+    $e.Handled = $true
+    if ($script:activeBannerNotifKey) {
+        Invoke-ApiPostAsync "/api/notifications/read" @{ key = $script:activeBannerNotifKey; read = $true }
+        Apply-AlertUI $null
+        Request-NotchStateRefresh
+    }
+})
+$peekNotifDismissBtn.Add_Click({
+    param($s, $e)
+    $e.Handled = $true
+    if ($script:activeBannerNotifKey) {
+        $k = $script:activeBannerNotifKey
+        Apply-AlertUI $null
+        Invoke-ApiPostAsync "/api/notifications/dismiss" @{ key = $k }
+        Request-NotchStateRefresh
+    }
+})
+$notifBannerReadBtn.Add_Click({
+    if ($script:activeBannerNotifKey) {
+        $liveNote = @($script:notificationsList | Where-Object { [string]$_.key -eq $script:activeBannerNotifKey } | Select-Object -First 1)
+        $nextRead = if ($liveNote.Count -gt 0) { -not [bool]$liveNote[0].read } else { $true }
+        Invoke-ApiPostAsync "/api/notifications/read" @{ key = $script:activeBannerNotifKey; read = $nextRead }
+        Request-NotchStateRefresh
+    }
+})
+$notifBannerDismissBtn.Add_Click({
+    if ($script:activeBannerNotifKey) {
+        $k = $script:activeBannerNotifKey
+        Apply-AlertUI $null
+        Invoke-ApiPostAsync "/api/notifications/dismiss" @{ key = $k }
+        Request-NotchStateRefresh
+    }
+})
+$notifBannerCloseBtn.Add_Click({
+    Apply-AlertUI $null
+})
+
+$remoteAllowBtn.Add_Click({
+    if ($script:pendingRemoteId) {
+        Invoke-ApiPostAsync "/api/remote/session/decide" @{ id = $script:pendingRemoteId; accept = $true }
+        Request-NotchStateRefresh
+    }
+})
+$remoteDeclineBtn.Add_Click({
+    if ($script:pendingRemoteId) {
+        Invoke-ApiPostAsync "/api/remote/session/decide" @{ id = $script:pendingRemoteId; accept = $false }
+        Request-NotchStateRefresh
+    }
+})
+$remoteBannerStopBtn.Add_Click({
+    $body = if ($script:activeRemotePeerId) { @{ peerId = $script:activeRemotePeerId } } else { @{} }
+    Invoke-ApiPostAsync "/api/remote/session/revoke" $body
+    Request-NotchStateRefresh
+})
+
+$pairingTrustBtn.Add_Click({
+    Invoke-ApiPostAsync "/api/pair/respond" @{ accept = $true }
+    Request-NotchStateRefresh
+})
+$pairingDeclineBtn.Add_Click({
+    Invoke-ApiPostAsync "/api/pair/respond" @{ accept = $false }
+    Request-NotchStateRefresh
+})
+$pairingConnectBtn.Add_Click({
+    if ($script:pairingConfirmReqId) {
+        Invoke-ApiPostAsync "/api/pair/confirm" @{ requestId = $script:pairingConfirmReqId }
+        Request-NotchStateRefresh
+    }
+})
 
 $pinBtn.Add_Click({
     $script:isPinnedOpen = -not $script:isPinnedOpen
@@ -2948,6 +3840,8 @@ $devicesScanBtn.Add_Click({ Invoke-ApiPostAsync "/api/scan" $null; Set-NotchLoca
 # Clean Shutdown & Resource Disposal
 $win.Add_Closed({
     try { $script:pollTimer.Stop() } catch {}
+    try { $script:proximityTimer.Stop() } catch {}
+    try { $script:enterModeCollapseTimer.Stop() } catch {}
     try { $script:waveTimer.Stop() } catch {}
     try { $script:hoverExpandTimer.Stop() } catch {}
     try { $script:collapseDelayTimer.Stop() } catch {}
