@@ -47,6 +47,7 @@ final class PairingManager {
     private let defaults = UserDefaults.standard
     private let storeKey = "clipshare_pairing_v1"
     private var role = "unpaired"
+    private var relinquishing = false
     private var adminId: String?
     private var peers: [String: PairingPeer] = [:]
     private var incoming: Incoming?
@@ -126,7 +127,9 @@ final class PairingManager {
     }
     func relinquishAdmin() async throws {
         lock.lock()
-        guard role == "admin" else { lock.unlock(); throw PairingFailure.invalid("This device is not the admin") }
+        guard role == "admin", !relinquishing else { lock.unlock(); throw PairingFailure.invalid("This device is not the admin or removal is in progress") }
+        relinquishing = true
+        outgoing.removeAll(); incoming = nil; provisional = nil; provisionalRequestId = nil
         let memberIds = Array(peers.keys)
         lock.unlock()
         await withTaskGroup(of: Void.self) { group in
@@ -136,6 +139,7 @@ final class PairingManager {
         }
         lock.lock()
         role = "unpaired"; adminId = nil; lastFinalizedRequestId = nil; peers.removeAll()
+        relinquishing = false
         saveLocked(); lock.unlock(); changedState()
     }
     static func normalizeAddress(_ address: String) -> String {
@@ -185,7 +189,7 @@ final class PairingManager {
     }
     func invite(_ peer: DevicePeer) async throws {
         lock.lock()
-        guard role == "admin", peers[peer.id] == nil else { lock.unlock(); throw PairingFailure.invalid("Choose an unpaired nearby device") }
+        guard role == "admin", !relinquishing, peers[peer.id] == nil else { lock.unlock(); throw PairingFailure.invalid("Choose an unpaired nearby device") }
         let requestId = UUID().uuidString.lowercased()
         let privateKey = P256.KeyAgreement.PrivateKey()
         let record = PairingPeer(id: peer.id, name: peer.name, host: peer.host, port: peer.port, key: "")
@@ -274,6 +278,9 @@ final class PairingManager {
         let result = try await post(item.peer.host, item.peer.port, "/api/pair/finalize", ["requestId": requestId], headers)
         guard result["status"] as? String == "paired" else { throw PairingFailure.invalid("Peer did not confirm pairing") }
         lock.lock()
+        guard role == "admin", !relinquishing, outgoing[requestId] != nil else {
+            lock.unlock(); throw PairingFailure.invalid("Invitation was cancelled")
+        }
         var trusted = item.peer; trusted.key = secret.base64EncodedString()
         peers[trusted.id] = trusted; outgoing.removeValue(forKey: requestId); saveLocked()
         lock.unlock(); changedState()

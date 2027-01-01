@@ -45,6 +45,7 @@ object PairingManager {
     private var deviceName = ""
     private var devicePort = 52520
     private var role = "unpaired"
+    private var relinquishing = false
     private var adminId: String? = null
     private var lastFinalizedRequestId: String? = null
     private val peers = linkedMapOf<String, PairingPeer>()
@@ -106,15 +107,23 @@ object PairingManager {
     }
     suspend fun relinquishAdmin() {
         val ids = synchronized(this) {
-            check(role == "admin") { "This device is not the admin" }
+            check(role == "admin" && !relinquishing) { "This device is not the admin or removal is in progress" }
+            relinquishing = true
+            outgoing.clear(); incoming = null; provisional = null
+            publish()
             peers.keys.toList()
         }
         // Notify online members concurrently. revoke() removes stale offline
         // entries too, so old membership cannot lock the admin role forever.
-        coroutineScope { ids.map { id -> async { revoke(id) } }.awaitAll() }
-        synchronized(this) {
-            check(role == "admin") { "Admin role changed during removal" }
-            role = "unpaired"; adminId = null; persist()
+        try {
+            coroutineScope { ids.map { id -> async { revoke(id) } }.awaitAll() }
+        } finally {
+            synchronized(this) {
+                peers.clear()
+                role = "unpaired"; adminId = null; lastFinalizedRequestId = null
+                relinquishing = false
+                persist()
+            }
         }
     }
     private fun normalizeHost(host: String): String {
@@ -198,7 +207,7 @@ object PairingManager {
     }
     suspend fun invite(peer: DevicePeer) {
         val entry = synchronized(this) {
-            check(role == "admin" && !isTrusted(peer.id)) { "Choose an unpaired device" }
+            check(role == "admin" && !relinquishing && !isTrusted(peer.id)) { "Choose an unpaired device" }
             Outgoing(UUID.randomUUID().toString(), peer, keyPair(), System.currentTimeMillis() + TTL).also {
                 outgoing[it.requestId] = it; publish()
             }
@@ -249,6 +258,7 @@ object PairingManager {
             JSONObject().put("requestId", requestId), signWithKey(secret, "POST", "/api/pair/finalize"))
         check(result.optString("status") == "paired") { "Peer did not confirm pairing" }
         synchronized(this) {
+            check(role == "admin" && !relinquishing && outgoing[requestId] === item) { "Invitation was cancelled" }
             peers[item.peer.id] = PairingPeer(item.peer.id, item.peer.name, item.peer.host, item.peer.port, secret)
             outgoing.remove(requestId); persist()
         }

@@ -1,14 +1,17 @@
-param([string]$SigningDirectory = 'E:\NearBind\phase-1\playstore\private-signing', [switch]$SkipAndroid, [switch]$AndroidOnly)
+param([string]$SigningDirectory = 'E:\NearBind\phase-1\playstore\private-signing', [switch]$SkipAndroid, [switch]$AndroidOnly,
+      [switch]$SkipTests, [string]$OutputDirectory)
 $ErrorActionPreference='Stop'
 if($AndroidOnly -and $SkipAndroid){throw 'AndroidOnly and SkipAndroid cannot be used together'}
 $root=$PSScriptRoot
-$artifacts=Join-Path $root 'artifacts'
+$artifacts=if($OutputDirectory){[IO.Path]::GetFullPath($OutputDirectory)}else{Join-Path $root 'artifacts'}
 New-Item -ItemType Directory -Force $artifacts | Out-Null
 if(!$AndroidOnly){
  Push-Location (Join-Path $root 'desktop')
  try { & cmd /c build.bat; if($LASTEXITCODE -ne 0){throw 'Desktop build failed'} }
  finally { Pop-Location }
- Copy-Item (Join-Path $root 'desktop\Nearbind-Setup-3.0.9.exe') $artifacts -Force
+ $desktopVersion=(Get-Content (Join-Path $root 'desktop\package.json') -Raw | ConvertFrom-Json).version
+ Copy-Item (Join-Path $root "desktop\Nearbind-Setup-$desktopVersion.exe") $artifacts -Force
+ Copy-Item (Join-Path $root 'desktop\NearBind.exe') $artifacts -Force
 }
 if(!$SkipAndroid){
  $androidConfig=Get-Content (Join-Path $root 'android\app\build.gradle.kts') -Raw
@@ -20,7 +23,9 @@ if(!$SkipAndroid){
  $env:ANDROID_HOME=Join-Path $env:LOCALAPPDATA 'Android\Sdk'
  Push-Location (Join-Path $root 'android')
  try {
-  & .\gradlew.bat :app:assembleRelease :app:bundleRelease :app:lintRelease :app:testReleaseUnitTest --console=plain
+  $buildTasks=@(':app:assembleRelease', ':app:bundleRelease')
+  if(!$SkipTests){$buildTasks+=@(':app:lintRelease', ':app:testReleaseUnitTest')}
+  & .\gradlew.bat @buildTasks --console=plain
   if($LASTEXITCODE -ne 0){throw 'Android build or lint failed'}
   $apkSigner=Join-Path $env:ANDROID_HOME 'build-tools\35.0.0\apksigner.bat'
   if(!(Test-Path -LiteralPath $apkSigner)){throw 'Install Android build-tools 35.0.0 to verify the signed release APK'}

@@ -1353,6 +1353,7 @@ final class MacClipboardSyncEngine: NSObject, URLSessionTaskDelegate {
                         originalName: safeName,
                         tempURL: tempURL,
                         senderName: senderName,
+                        senderId: senderId,
                         contentHash: contentHash,
                         timestamp: Date()
                     )

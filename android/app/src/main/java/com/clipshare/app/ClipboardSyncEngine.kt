@@ -639,7 +639,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                                 relayGroupFile(tempFile!!, fileName, senderName, sourceId, deviceId, null, transferId, true)
                             }
                             if (transferId.isNotBlank()) transferStates["$sourceId:$transferId"] = "COMPLETED:$fileName"
-                            ClipSyncService.instance?.showIncomingScreenshotNotification(senderName, fileName, tempFile!!.absolutePath, contentHash)
+                            ClipSyncService.instance?.showIncomingScreenshotNotification(senderName, fileName, tempFile!!.absolutePath, contentHash, sourceId)
                             call.respond(ApiStatusResponse(status = "pending", file = fileName))
                         } else {
                             if (transferId.isNotBlank()) transferStates.remove("$sourceId:$transferId")

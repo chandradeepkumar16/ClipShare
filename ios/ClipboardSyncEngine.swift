@@ -576,11 +576,13 @@ final class ClipboardSyncEngine {
                     return
                 }
                 let fileName = filePart.fileName ?? "screenshot_\(Int(Date().timeIntervalSince1970)).png"
-                let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("pending_\(UUID().uuidString)_\(fileName)")
+                // A remote filename is metadata, never a staging path component.
+                let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("pending_\(UUID().uuidString).png")
                 do {
                     try filePart.data.write(to: tempURL, options: [.atomic])
                     let pending = PendingScreenshot(
                         senderName: senderName,
+                        senderId: headers["x-clipshare-id"] ?? "",
                         fileName: fileName,
                         tempURL: tempURL,
                         contentHash: contentHash

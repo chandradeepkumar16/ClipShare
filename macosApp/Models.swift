@@ -246,6 +246,7 @@ struct PendingScreenshot: Identifiable, Equatable {
     let originalName: String
     let tempURL: URL
     let senderName: String
+    let senderId: String
     let contentHash: String
     let timestamp: Date
 }

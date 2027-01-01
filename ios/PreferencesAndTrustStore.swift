@@ -71,11 +71,12 @@ final class TrustStore {
 
     private init() {}
 
-    func isTrusted(deviceName: String) -> Bool {
-        defaults.bool(forKey: "trust_\(deviceName.trimmingCharacters(in: .whitespacesAndNewlines))")
+    func isTrusted(peerId: String) -> Bool {
+        !peerId.isEmpty && PairingManager.shared.isTrusted(peerId) && defaults.bool(forKey: "screenshot_peer_\(peerId)")
     }
 
-    func setTrusted(deviceName: String, trusted: Bool) {
-        defaults.set(trusted, forKey: "trust_\(deviceName.trimmingCharacters(in: .whitespacesAndNewlines))")
+    func setTrusted(peerId: String, trusted: Bool) {
+        guard !peerId.isEmpty, PairingManager.shared.isTrusted(peerId) else { return }
+        defaults.set(trusted, forKey: "screenshot_peer_\(peerId)")
     }
 }

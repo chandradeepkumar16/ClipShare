@@ -2,94 +2,101 @@ package com.clipshare.app
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.media.MediaScannerConnection
+import android.content.Intent
 import android.os.Bundle
-import android.os.Environment
 import android.view.WindowManager
-import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ScreenshotDialogActivity : Activity() {
+    private val receiptScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var approvalDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Ensure activity displays over lockscreen / any open app
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
         }
-        window.addFlags(
-            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-            WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-        )
-
-        val senderName = intent.getStringExtra("senderName") ?: "Device"
-        val fileName = intent.getStringExtra("fileName") ?: "screenshot.png"
-        val tempFilePath = intent.getStringExtra("tempPath") ?: ""
-
-        val tempFile = File(tempFilePath)
-        if (!tempFile.exists()) {
-            finish()
-            return
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val receiptId = intent.getStringExtra("receiptId").orEmpty()
+        receiptScope.launch {
+            val receipt = withContext(Dispatchers.IO) {
+                runCatching { ScreenshotReceipts.find(this@ScreenshotDialogActivity, receiptId) }.getOrNull()
+            }
+            if (receipt == null) { finish(); return@launch }
+            showApproval(receipt)
         }
+    }
 
-        // Position the dialog gracefully at the bottom of the screen
-        val params = window.attributes
-        params.gravity = android.view.Gravity.BOTTOM
-        window.attributes = params
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getStringExtra("receiptId") != getIntent().getStringExtra("receiptId")) {
+            setIntent(intent)
+            recreate()
+        }
+    }
 
+    private fun showApproval(receipt: ScreenshotReceipts.Receipt) {
+        window.attributes = window.attributes.apply { gravity = android.view.Gravity.BOTTOM }
         val trustStore = TrustStore(this)
         var alwaysAccept = false
-
         val layout = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             setPadding(48, 24, 48, 0)
         }
-        val msgView = android.widget.TextView(this).apply {
-            text = "Received screenshot from $senderName ($fileName).\nDownload to your device?"
+        layout.addView(android.widget.TextView(this).apply {
+            text = "Received screenshot from ${receipt.senderName} (${receipt.fileName}).\nDownload to your device?"
             textSize = 16f
-        }
-        val checkBox = android.widget.CheckBox(this).apply {
-            text = "Always accept from $senderName"
+        })
+        layout.addView(android.widget.CheckBox(this).apply {
+            text = "Always accept from ${receipt.senderName}"
+            isEnabled = receipt.senderId.isNotBlank() && PairingManager.isTrusted(receipt.senderId)
             setPadding(0, 24, 0, 0)
             setOnCheckedChangeListener { _, checked -> alwaysAccept = checked }
-        }
-        layout.addView(msgView)
-        layout.addView(checkBox)
-
-        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
-            .setTitle("\uD83D\uDCF8 New Screenshot")
+        })
+        approvalDialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+            .setTitle("📸 New Screenshot")
             .setView(layout)
             .setCancelable(false)
             .setPositiveButton("Download") { _, _ ->
-                if (alwaysAccept) trustStore.setTrusted(senderName, true)
-                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                if (!downloadsDir.exists()) downloadsDir.mkdirs()
-                try {
-                    val destFile = IncomingFiles.save(tempFile, downloadsDir, fileName)
-                    MediaScannerConnection.scanFile(this, arrayOf(destFile.absolutePath), null, null)
-                    FileHistoryStore.getInstance(this).addRecord(
-                        fileName = destFile.name,
-                        direction = "RECEIVED",
-                        peerName = senderName,
-                        filePath = destFile.absolutePath,
-                        byteCount = destFile.length(),
-                        statusMessage = "Saved from $senderName"
-                    )
-                    ClipSyncService.publishNotchEvent(this, "Screenshot saved", destFile.name)
-                } catch (e: Exception) {
-                    ClipSyncService.publishNotchEvent(this, "Screenshot not saved", "Check storage and try again")
+                receiptScope.launch {
+                    withContext(Dispatchers.IO) {
+                        try {
+                            val saved = ScreenshotReceipts.save(this@ScreenshotDialogActivity, receipt.id)
+                            if (saved != null) {
+                                var consentSaved = true
+                                if (alwaysAccept) {
+                                    consentSaved = runCatching { trustStore.setTrusted(receipt.senderId, true) }.isSuccess
+                                }
+                                ClipSyncService.publishNotchEvent(this@ScreenshotDialogActivity, "Screenshot saved",
+                                    if (consentSaved) saved.name else "Auto-accept preference could not be saved")
+                            }
+                        } catch (error: Exception) {
+                            ClipSyncService.publishNotchEvent(this@ScreenshotDialogActivity, "Screenshot not saved", "Check storage and send it again")
+                        }
+                    }
+                    finish()
                 }
-                finish()
             }
             .setNegativeButton("Dismiss") { _, _ ->
-                tempFile.delete()
-                finish()
-            }
-            .create()
+                receiptScope.launch {
+                    withContext(Dispatchers.IO) {
+                        runCatching { ScreenshotReceipts.dismiss(this@ScreenshotDialogActivity, receipt.id) }
+                            .onFailure { android.util.Log.w("ScreenshotDialog", "Could not dismiss screenshot", it) }
+                    }
+                    finish()
+                }
+            }.create().also { it.show(); it.window?.setGravity(android.view.Gravity.BOTTOM) }
+    }
 
-        dialog.window?.setGravity(android.view.Gravity.BOTTOM)
-        dialog.show()
+    override fun onDestroy() {
+        approvalDialog?.dismiss()
+        receiptScope.cancel()
+        super.onDestroy()
     }
 }

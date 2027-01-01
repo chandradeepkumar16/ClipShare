@@ -181,7 +181,7 @@ final class ClipShareViewModel: ObservableObject {
 
         syncEngine.onIncomingScreenshot = { [weak self] pending in
             guard let self else { return }
-            if TrustStore.shared.isTrusted(deviceName: pending.senderName) {
+            if TrustStore.shared.isTrusted(peerId: pending.senderId) {
                 self.saveScreenshot(pending)
             } else {
                 self.pendingScreenshot = pending
@@ -663,7 +663,7 @@ final class ClipShareViewModel: ObservableObject {
     func acceptPendingScreenshot(alwaysTrust: Bool) {
         guard let pending = pendingScreenshot else { return }
         if alwaysTrust {
-            TrustStore.shared.setTrusted(deviceName: pending.senderName, trusted: true)
+            TrustStore.shared.setTrusted(peerId: pending.senderId, trusted: true)
         }
         saveScreenshot(pending)
         pendingScreenshot = nil

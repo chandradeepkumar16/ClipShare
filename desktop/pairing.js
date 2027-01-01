@@ -43,6 +43,7 @@ class PairingManager {
     this.deviceName = deviceName;
     this.port = port;
     this.role = 'unpaired';
+    this.relinquishing = false;
     this.adminId = null;
     this.peers = new Map();
     this.outgoing = new Map();
@@ -75,14 +76,23 @@ class PairingManager {
   }
 
   async relinquishAdmin() {
-    if (this.role !== 'admin') throw new Error('This device is not the admin');
+    if (this.role !== 'admin' || this.relinquishing) throw new Error('This device is not the admin or removal is in progress');
+    this.relinquishing = true;
+    this.outgoing.clear();
+    this.incoming = null;
+    this.provisional = null;
     // A peer may have left while this device was offline. Revoke every saved
     // membership here so stale entries cannot permanently lock the admin role.
-    await Promise.all([...this.peers.keys()].map(id => this.revoke(id)));
-    this.role = 'unpaired';
-    this.adminId = null;
-    this.lastFinalizedRequestId = null;
-    this.save();
+    try {
+      await Promise.allSettled([...this.peers.keys()].map(id => this.revoke(id)));
+    } finally {
+      this.peers.clear();
+      this.role = 'unpaired';
+      this.adminId = null;
+      this.lastFinalizedRequestId = null;
+      this.relinquishing = false;
+      this.save();
+    }
   }
 
   refreshPeerEndpoint(id, name, host, port) {
@@ -113,7 +123,7 @@ class PairingManager {
   }
 
   async invite(peer) {
-    if (this.role !== 'admin') throw new Error('Make this device admin before inviting');
+    if (this.role !== 'admin' || this.relinquishing) throw new Error('Make this device admin before inviting');
     if (!peer || !peer.id || !peer.address || this.isTrusted(peer.id)) throw new Error('Choose an unpaired nearby device');
     const requestId = crypto.randomUUID();
     const ecdh = crypto.createECDH('prime256v1');
@@ -179,6 +189,7 @@ class PairingManager {
     const headers = this.signWithKey(this.deviceId, Buffer.from(entry.key, 'base64'), 'POST', '/api/pair/finalize');
     const result = await postJSON(entry.peer.address, entry.peer.port, '/api/pair/finalize', { requestId }, headers);
     if (result.status !== 'paired') throw new Error('Peer did not confirm pairing');
+    if (this.role !== 'admin' || this.relinquishing || this.outgoing.get(requestId) !== entry) throw new Error('Invitation was cancelled');
     this.peers.set(entry.peer.id, { id: entry.peer.id, name: entry.peer.name, host: entry.peer.address,
       port: entry.peer.port, key: entry.key });
     this.outgoing.delete(requestId);

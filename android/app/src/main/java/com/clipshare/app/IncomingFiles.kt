@@ -8,8 +8,8 @@ internal object IncomingFiles {
 
     fun safeName(name: String?): String {
         val value = name?.trim().orEmpty()
-        require(value.isNotEmpty() && value.length <= 180 && value != "." && value != "..") { "Invalid file name" }
-        require(value.none { it == '/' || it == '\\' || it == ':' || it.code < 32 }) { "Invalid file name" }
+        require(value.isNotEmpty() && value.toByteArray(Charsets.UTF_8).size <= 180 && value != "." && value != "..") { "Invalid file name" }
+        require(value.none { it == '/' || it == '\\' || it == ':' || it.code < 32 || it.code == 127 }) { "Invalid file name" }
         return value
     }
 
@@ -37,11 +37,14 @@ internal object IncomingFiles {
     fun save(staged: File, downloadsDir: File, name: String): File {
         val safe = safeName(name)
         require(downloadsDir.isDirectory || downloadsDir.mkdirs()) { "Downloads unavailable" }
+        val destinationDir = downloadsDir.canonicalFile
+        require(staged.isFile) { "Incoming file is unavailable" }
         val dot = safe.lastIndexOf('.')
         val stem = if (dot > 0) safe.substring(0, dot) else safe
         val ext = if (dot > 0) safe.substring(dot) else ""
         for (index in 0..9999) {
-            val candidate = File(downloadsDir, if (index == 0) safe else "$stem ($index)$ext")
+            val candidate = File(destinationDir, if (index == 0) safe else "$stem ($index)$ext")
+            require(candidate.canonicalFile.parentFile == destinationDir) { "Invalid destination path" }
             if (!candidate.createNewFile()) continue
             try {
                 staged.inputStream().use { input -> candidate.outputStream().use { output -> input.copyTo(output) } }

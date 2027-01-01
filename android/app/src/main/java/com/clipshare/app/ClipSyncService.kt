@@ -75,9 +75,6 @@ class ClipSyncService : Service() {
     lateinit var syncEngine: ClipboardSyncEngine
     lateinit var trustStore: TrustStore
     private val screenshotPrefs by lazy { getSharedPreferences("clipshare_screenshot_dedup", MODE_PRIVATE) }
-    private val receivedScreenshotHashes by lazy {
-        screenshotPrefs.getString("received_hashes", "").orEmpty().split(',').filter { it.isNotEmpty() }.toMutableSet()
-    }
     private val pairingScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val notchHandler = Handler(Looper.getMainLooper())
     private val notchEventGeneration = AtomicInteger(0)
@@ -146,36 +143,22 @@ class ClipSyncService : Service() {
                 badge = intent.getStringExtra(EXTRA_EVENT_BADGE).orEmpty()
             )
             ACTION_ACCEPT_SCREENSHOT -> {
-                val notifId = intent.getIntExtra("notifId", 0)
-                val tempPath = intent.getStringExtra("tempPath") ?: ""
-                val fileName = intent.getStringExtra("fileName") ?: "screenshot.png"
-                manager?.cancel(notifId)
-
-                val tempFile = java.io.File(tempPath)
-                if (tempFile.exists()) {
-                    val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-                    if (!downloadsDir.exists()) downloadsDir.mkdirs()
+                val receiptId = intent.getStringExtra("receiptId").orEmpty()
+                pairingScope.launch(Dispatchers.IO) {
                     try {
-                        val destFile = IncomingFiles.save(tempFile, downloadsDir, fileName)
-                        android.media.MediaScannerConnection.scanFile(this, arrayOf(destFile.absolutePath), null, null)
-                        FileHistoryStore.getInstance(this).addRecord(
-                            fileName = destFile.name,
-                            direction = "RECEIVED",
-                            filePath = destFile.absolutePath,
-                            byteCount = destFile.length(),
-                            statusMessage = "Screenshot saved in Downloads"
-                        )
-                        showNotchEvent("Screenshot saved", destFile.name)
-                    } catch (e: Exception) {
-                        showNotchEvent("Screenshot not saved", "Check storage access and try again")
+                        val saved = ScreenshotReceipts.save(this@ClipSyncService, receiptId)
+                        if (saved != null) showNotchEvent("Screenshot saved", saved.name)
+                    } catch (error: Exception) {
+                        showNotchEvent("Screenshot not saved", "Check storage access and send it again")
                     }
                 }
             }
             ACTION_DISMISS_SCREENSHOT -> {
-                val notifId = intent.getIntExtra("notifId", 0)
-                val tempPath = intent.getStringExtra("tempPath") ?: ""
-                manager?.cancel(notifId)
-                try { java.io.File(tempPath).delete() } catch (e: Exception) {}
+                val receiptId = intent.getStringExtra("receiptId").orEmpty()
+                pairingScope.launch(Dispatchers.IO) {
+                    runCatching { ScreenshotReceipts.dismiss(this@ClipSyncService, receiptId) }
+                        .onFailure { android.util.Log.w("ClipSyncService", "Could not dismiss screenshot", it) }
+                }
             }
         }
         return START_STICKY
@@ -187,6 +170,10 @@ class ClipSyncService : Service() {
         // The initial foreground notification reads the user's capsule preference.
         // Initialize that store before building the notification on a cold service start.
         trustStore = TrustStore(this)
+        pairingScope.launch(Dispatchers.IO) {
+            runCatching { ScreenshotReceipts.recover(this@ClipSyncService) }
+                .onFailure { android.util.Log.w("ClipSyncService", "Could not recover screenshot approvals", it) }
+        }
         createNotificationChannel()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(101, buildNotification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
@@ -377,6 +364,7 @@ class ClipSyncService : Service() {
 
     private var lastSentText: String = ""
     private var lastSentTime: Long = 0L
+    private var lastSentTargets: Set<String> = emptySet()
     private var lastReceivedText: String = ""
     private var lastReceivedTime: Long = 0L
 
@@ -585,7 +573,7 @@ class ClipSyncService : Service() {
         }
     }
 
-    fun showIncomingScreenshotNotification(senderName: String, fileName: String, tempFilePath: String, contentHash: String = "") {
+    fun showIncomingScreenshotNotification(senderName: String, fileName: String, tempFilePath: String, contentHash: String = "", senderId: String = "") {
         // Remember this screenshot was received from another device so it is not
         // re-broadcast back to the sender once saved into Downloads/MediaStore.
         receivedScreenshotNames.add(fileName)
@@ -610,87 +598,44 @@ class ClipSyncService : Service() {
         if (contentHash.isNotBlank() && !contentHash.equals(actualHash, ignoreCase = true)) {
             android.util.Log.w("ClipSyncService", "Sender screenshot hash differs from received bytes")
         }
-        val duplicate = synchronized(receivedScreenshotHashes) {
-            if (actualHash in receivedScreenshotHashes) true else {
-                receivedScreenshotHashes.add(actualHash)
-                while (receivedScreenshotHashes.size > 100) receivedScreenshotHashes.remove(receivedScreenshotHashes.first())
-                screenshotPrefs.edit().putString("received_hashes", receivedScreenshotHashes.joinToString(",")).apply()
-                false
-            }
+        val receipt = try {
+            ScreenshotReceipts.claim(this, actualHash, tempFilePath, fileName, senderId, senderName)
+        } catch (error: Exception) {
+            android.util.Log.w("ClipSyncService", "Could not record screenshot approval", error)
+            java.io.File(tempFilePath).delete()
+            showNotchEvent("Screenshot not received", "Please send it again")
+            return
         }
-        if (duplicate) {
+        if (receipt == null) {
             java.io.File(tempFilePath).delete()
             return
         }
 
         showNotchEvent("Screenshot received", "From $senderName")
-
-        // If this device is trusted, auto-save without prompting
-        if (trustStore.isTrusted(senderName)) {
-            val tempFile = java.io.File(tempFilePath)
-            if (tempFile.exists()) {
-                val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-                if (!downloadsDir.exists()) downloadsDir.mkdirs()
-                try {
-                    val destFile = IncomingFiles.save(tempFile, downloadsDir, fileName)
-                    android.media.MediaScannerConnection.scanFile(this, arrayOf(destFile.absolutePath), null, null)
-                    FileHistoryStore.getInstance(this).addRecord(
-                        fileName = destFile.name,
-                        direction = "RECEIVED",
-                        peerName = senderName,
-                        filePath = destFile.absolutePath,
-                        byteCount = destFile.length(),
-                        statusMessage = "Auto-saved from $senderName"
-                    )
-                    showNotchEvent("Screenshot received", "Saved from $senderName")
-                } catch (_: Exception) {}
+        if (trustStore.isTrusted(senderId)) {
+            try {
+                val saved = ScreenshotReceipts.save(this, receipt.id)
+                if (saved != null) showNotchEvent("Screenshot received", "Saved from $senderName")
+            } catch (error: Exception) {
+                showNotchEvent("Screenshot not saved", "Check storage access and send it again")
             }
             return
         }
 
-        val notifId = (System.currentTimeMillis() % 100000).toInt() + 200
-
-        // Download Action
-        val acceptIntent = Intent(this, ClipSyncService::class.java).apply {
-            action = ACTION_ACCEPT_SCREENSHOT
-            putExtra("notifId", notifId)
-            putExtra("tempPath", tempFilePath)
-            putExtra("fileName", fileName)
+        fun receiptIntent(actionName: String) = Intent(this, ClipSyncService::class.java).apply {
+            action = actionName
+            data = android.net.Uri.parse("nearbind://screenshot/${receipt.id}/$actionName")
+            putExtra("receiptId", receipt.id)
         }
-        val pAccept = PendingIntent.getService(
-            this,
-            notifId * 2,
-            acceptIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        // Dismiss Action
-        val dismissIntent = Intent(this, ClipSyncService::class.java).apply {
-            action = ACTION_DISMISS_SCREENSHOT
-            putExtra("notifId", notifId)
-            putExtra("tempPath", tempFilePath)
-        }
-        val pDismiss = PendingIntent.getService(
-            this,
-            notifId * 2 + 1,
-            dismissIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        // Full Screen Intent (Heads-up Dialog)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val pAccept = PendingIntent.getService(this, 0, receiptIntent(ACTION_ACCEPT_SCREENSHOT), flags)
+        val pDismiss = PendingIntent.getService(this, 1, receiptIntent(ACTION_DISMISS_SCREENSHOT), flags)
         val dialogIntent = Intent(this, ScreenshotDialogActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("senderName", senderName)
-            putExtra("fileName", fileName)
-            putExtra("tempPath", tempFilePath)
+            this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            data = android.net.Uri.parse("nearbind://screenshot/${receipt.id}/view")
+            putExtra("receiptId", receipt.id)
         }
-        val pDialog = PendingIntent.getActivity(
-            this,
-            notifId * 2 + 2,
-            dialogIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
+        val pDialog = PendingIntent.getActivity(this, 2, dialogIntent, flags)
         val notification = NotificationCompat.Builder(this, "clipshare_alerts")
             .setContentTitle("📸 Screenshot from $senderName")
             .setContentText("File: $fileName - Download?")
@@ -700,13 +645,13 @@ class ClipSyncService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setFullScreenIntent(pDialog, true)
             .setContentIntent(pDialog)
-            .setAutoCancel(true)
+            .setDeleteIntent(pDismiss)
+            .setTimeoutAfter(15 * 60 * 1000L)
+            .setAutoCancel(false)
             .addAction(android.R.drawable.ic_menu_save, "📥 Download", pAccept)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Dismiss", pDismiss)
             .build()
-
-        val manager = getSystemService(NotificationManager::class.java)
-        manager?.notify(notifId, notification)
+        getSystemService(NotificationManager::class.java)?.notify(receipt.tag, ScreenshotReceipts.NOTIFICATION_ID, notification)
 
         // The notification owns the approval flow. Launching the activity here as
         // well races its full-screen intent and can show two approval prompts.
@@ -714,7 +659,6 @@ class ClipSyncService : Service() {
 
     fun triggerClipboardBroadcast(showToast: Boolean = false) {
         val now = SystemClock.elapsedRealtime()
-        if (!showToast && now - lastSentTime < 800) return // Debounce duplicate listener callbacks
 
         val clipboardManager = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         val clip = clipboardManager.primaryClip
@@ -724,17 +668,21 @@ class ClipSyncService : Service() {
             val uri = item.uri
             val rawPeers = discoveryManager.peersList.value ?: emptyList()
             val peers = PairingManager.trustedPeers(rawPeers.distinctBy { it.id })
+            val targets = peers.map { "${it.id}@${it.host}:${it.port}" }.toSet()
 
             // Check if text is same as already synced or empty
             if (text.isNotBlank()) {
-                if (text == lastReceivedText && now - lastReceivedTime < 3000) return
-                if (!showToast && text == lastSentText && now - lastSentTime < 1500) return
+                if (!showToast && text == lastReceivedText && now - lastReceivedTime < 3000) return
+                if (!showToast && text == lastSentText && targets == lastSentTargets && now - lastSentTime < 1500) return
                 if (peers.isEmpty()) return
                 lastSentText = text
                 lastSentTime = now
+                lastSentTargets = targets
 
                 peers.forEach { peer ->
-                    this@ClipSyncService.syncEngine.sendTextToPeer(text, peer, discoveryManager.deviceId, discoveryManager.deviceName, onComplete = {})
+                    this@ClipSyncService.syncEngine.sendTextToPeer(text, peer, discoveryManager.deviceId, discoveryManager.deviceName, onComplete = { ok ->
+                        if (!ok) notchHandler.post { if (lastSentTime == now) lastSentTime = 0L }
+                    })
                 }
                 val preview = text.trim().replace('\n', ' ').take(40)
                 val targetCount = maxOf(peers.size, groupMembers.value.count { it.id != discoveryManager.deviceId && it.online })
@@ -746,13 +694,16 @@ class ClipSyncService : Service() {
                 )
             } else if (uri != null) {
                 val uriStr = uri.toString()
-                if (!showToast && uriStr == lastSentText && now - lastSentTime < 1500) return
+                if (!showToast && uriStr == lastSentText && targets == lastSentTargets && now - lastSentTime < 1500) return
                 if (peers.isEmpty()) return
                 lastSentText = uriStr
                 lastSentTime = now
+                lastSentTargets = targets
 
                 peers.forEach { peer ->
-                    this@ClipSyncService.syncEngine.sendFileToPeer(uri, peer, onComplete = { _, _ -> })
+                    this@ClipSyncService.syncEngine.sendFileToPeer(uri, peer, onComplete = { ok, _ ->
+                        if (!ok) notchHandler.post { if (lastSentTime == now) lastSentTime = 0L }
+                    })
                 }
                 val targetCount = maxOf(peers.size, groupMembers.value.count { it.id != discoveryManager.deviceId && it.online })
                 showNotchEvent("Image synced", "Sent to $targetCount device(s)", 3500L, badge = "SENT")

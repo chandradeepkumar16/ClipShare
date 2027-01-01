@@ -180,6 +180,7 @@ struct MediaState: Codable, Equatable {
 struct PendingScreenshot: Identifiable, Equatable {
     let id = UUID()
     let senderName: String
+    let senderId: String
     let fileName: String
     let tempURL: URL
     let contentHash: String

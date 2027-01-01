@@ -343,7 +343,7 @@ final class ClipShareMacViewModel: ObservableObject {
                 self.receivedScreenshotHashes.insert(pending.contentHash)
             }
 
-            if TrustStore.shared.isTrusted(deviceName: pending.senderName) {
+            if TrustStore.shared.isTrusted(peerId: pending.senderId) {
                 self.acceptScreenshot(pending, alwaysTrust: false)
             } else {
                 self.pendingScreenshots.append(pending)
@@ -1391,7 +1391,7 @@ final class ClipShareMacViewModel: ObservableObject {
     func acceptScreenshot(_ pending: PendingScreenshot, alwaysTrust: Bool) {
         pendingScreenshots.removeAll { $0.id == pending.id }
         if alwaysTrust {
-            TrustStore.shared.setTrusted(deviceName: pending.senderName, trusted: true)
+            TrustStore.shared.setTrusted(peerId: pending.senderId, trusted: true)
         }
         defer { try? FileManager.default.removeItem(at: pending.tempURL) }
 
