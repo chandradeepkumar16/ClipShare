@@ -29,50 +29,53 @@ class PhoneShareActivity : ComponentActivity() {
     private var peerId = ""
     private var targetId = ""
     override fun onCreate(savedInstanceState: Bundle?) {
+        ConnectedHome.load(this)
         super.onCreate(savedInstanceState)
         peerId = intent.getStringExtra("peerId").orEmpty()
         targetId = intent.getStringExtra("targetId").orEmpty()
         if (!PairingManager.isTrusted(peerId)) { finish(); return }
         val peerName = intent.getStringExtra("peerName") ?: "trusted PC"
         setContent {
+            NearBindTheme {
             val active by PhoneShareService.active.collectAsState()
             Column(
-                modifier = Modifier.fillMaxSize().background(Color(0xFF05070D))
+                modifier = Modifier.fillMaxSize().background(ConnectedHome.Canvas)
                     .systemBarsPadding().padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                Text("Screen mirroring", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text("Screen mirroring", color = ConnectedHome.Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Column(
-                    modifier = Modifier.fillMaxWidth().background(Color(0xFF14141C), RoundedCornerShape(22.dp))
-                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(22.dp)).padding(20.dp),
+                    modifier = Modifier.fillMaxWidth().background(ConnectedHome.Surface, RoundedCornerShape(22.dp))
+                        .border(1.dp, ConnectedHome.Border, RoundedCornerShape(22.dp)).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(10.dp).background(if (active) Color(0xFF30D158) else Color(0xFF86868B), CircleShape))
+                        Box(Modifier.size(10.dp).background(if (active) Color(0xFF30D158) else ConnectedHome.Muted, CircleShape))
                         Spacer(Modifier.width(10.dp))
-                        Text(if (active) "Sharing now" else "Ready to share", color = Color.White,
+                        Text(if (active) "Sharing now" else "Ready to share", color = ConnectedHome.Ink,
                             fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    Text("To $peerName", color = Color(0xFF0A84FF), fontSize = 14.sp)
+                    Text("To $peerName", color = ConnectedHome.Blue, fontSize = 14.sp)
                     Text(
                         if (active) "Your screen is visible on the PC. Open the app you want to show. Stop here or from the notification."
                         else "Choose your entire screen or a single app in Android's permission prompt. Sharing begins only after you approve it.",
-                        color = Color(0xFFB6B6BC), fontSize = 14.sp, lineHeight = 21.sp
+                        color = ConnectedHome.Muted, fontSize = 14.sp, lineHeight = 21.sp
                     )
                     Button(
                         onClick = { if (active) stopSharing() else requestSharing() },
                         modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = if (active) Color(0xFF35353C) else Color(0xFF0A84FF)),
+                        colors = ButtonDefaults.buttonColors(containerColor = if (active) Color(0xFF526079) else ConnectedHome.Blue),
                         shape = RoundedCornerShape(14.dp)
                     ) { Text(if (active) "Stop sharing" else "Choose screen or app", fontSize = 15.sp) }
                     if (active) TextButton(onClick = { moveTaskToBack(true) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Return to apps", color = Color(0xFF0A84FF))
+                        Text("Return to apps", color = ConnectedHome.Blue)
                     }
                 }
                 Text("Only the selected trusted device can receive this stream.",
-                    color = Color(0xFF86868B), fontSize = 12.sp, textAlign = TextAlign.Center,
+                    color = ConnectedHome.Muted, fontSize = 12.sp, textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth())
             }
+        }
         }
     }
 

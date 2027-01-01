@@ -49,6 +49,7 @@ class ShareReceiveActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ConnectedHome.load(this)
         super.onCreate(savedInstanceState)
         accept(intent)
         val serviceIntent = Intent(this, ClipSyncService::class.java)
@@ -61,16 +62,21 @@ class ShareReceiveActivity : ComponentActivity() {
             val message by status.collectAsState()
             val busy by sending.collectAsState()
             val scanning by rescanning.collectAsState()
-            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF0A84FF), background = Color(0xFF07080D), surface = Color(0xFF15161D))) {
+            NearBindTheme {
+                var confirmAll by remember { mutableStateOf(false) }
+                if (confirmAll) AlertDialog(onDismissRequest = { confirmAll = false }, title = { Text("Send to all connected devices?") },
+                    text = { Text("Every connected trusted device will receive this content. Choose a named device to send to just one.") },
+                    confirmButton = { TextButton(onClick = { confirmAll = false; send(current, null) }) { Text("Send to all") } },
+                    dismissButton = { TextButton(onClick = { confirmAll = false }) { Text("Cancel") } })
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 20.dp, vertical = 16.dp)) {
-                        Text("Share with NearBind", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text("Share with Nearbind", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
-                        Text(if (current.uris.isEmpty()) "Text ready to send" else "${current.uris.size} file(s) ready to send", color = Color.LightGray)
+                        Text(if (current.uris.isEmpty()) "Text ready to send" else "${current.uris.size} file(s) ready to send", color = ConnectedHome.Muted)
                         Spacer(Modifier.height(12.dp))
-                        if (current.uris.isEmpty()) Text(current.text.take(180), maxLines = 4, color = Color.White)
-                        else current.uris.take(3).forEach { Text(displayName(it), maxLines = 1, color = Color.White) }
-                        if (current.uris.size > 3) Text("and ${current.uris.size - 3} more", color = Color.LightGray)
+                        if (current.uris.isEmpty()) Text(current.text.take(180), maxLines = 4, color = ConnectedHome.Ink)
+                        else current.uris.take(3).forEach { Text(displayName(it), maxLines = 1, color = ConnectedHome.Ink) }
+                        if (current.uris.size > 3) Text("and ${current.uris.size - 3} more", color = ConnectedHome.Muted)
                         Spacer(Modifier.height(18.dp))
                         Text("Send to", style = MaterialTheme.typography.titleMedium)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -80,9 +86,9 @@ class ShareReceiveActivity : ComponentActivity() {
                         }
                         if (devices.isEmpty()) {
                             Spacer(Modifier.height(10.dp))
-                            Text("No other group devices are online yet.", color = Color.LightGray)
+                            Text("No other group devices are online yet.", color = ConnectedHome.Muted)
                         } else {
-                            Button(onClick = { send(current, null) }, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                            Button(onClick = { confirmAll = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                                 Text("All devices in group")
                             }
                             LazyColumn(Modifier.weight(1f)) {
@@ -90,14 +96,14 @@ class ShareReceiveActivity : ComponentActivity() {
                                     OutlinedButton(onClick = { send(current, device) }, enabled = !busy,
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                                         Column(Modifier.fillMaxWidth()) {
-                                            Text(device.name, maxLines = 1, color = Color.White)
-                                            Text("${device.os} · Online", style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
+                                            Text(device.name, maxLines = 1, color = ConnectedHome.Ink)
+                                            Text("${device.os} · Online", style = MaterialTheme.typography.bodySmall, color = ConnectedHome.Muted)
                                         }
                                     }
                                 }
                             }
                         }
-                        if (message.isNotBlank()) Text(message, color = Color.LightGray, modifier = Modifier.padding(top = 8.dp))
+                        if (message.isNotBlank()) Text(message, color = ConnectedHome.Muted, modifier = Modifier.padding(top = 8.dp))
                         TextButton(onClick = { if (busy) cancelSend() else finish() }, modifier = Modifier.fillMaxWidth()) {
                             Text(if (busy) "Stop sharing" else "Close")
                         }
@@ -176,17 +182,19 @@ class ShareReceiveActivity : ComponentActivity() {
     }
 
     private fun send(shared: Payload, selected: Recipient?) {
-        val s = service ?: run { status.value = "NearBind is connecting. Try again."; return }
+        val s = service ?: run { status.value = "Nearbind is connecting. Try again."; return }
         if (shared.uris.isEmpty() && shared.text.isBlank()) { status.value = "Nothing to share"; return }
         if (sending.value) return
         val state = PairingManager.state.value
         val peers = onlinePeers.value.distinctBy(DevicePeer::id)
         val admin = state.peers.firstOrNull { it.id == state.adminId }
-        val targets = if (state.role == "member") listOfNotNull(admin?.let { a -> peers.firstOrNull { it.id == a.id } })
-            else if (selected == null) PairingManager.trustedPeers(peers).filter { it.id != s.discoveryManager.deviceId }
-            else PairingManager.trustedPeers(peers).filter { it.id == selected.id }
+        val chosen = if (selected != null) listOf(selected) else recipients.value.filter { it.online }
+        val targets = chosen.mapNotNull { recipient ->
+            val direct = peers.firstOrNull { it.id == recipient.id && PairingManager.isTrusted(it.id) }
+            val via = direct ?: if (state.role == "member") peers.firstOrNull { it.id == admin?.id } else null
+            via?.let { it to recipient.id }
+        }.distinctBy { it.second }
         if (targets.isEmpty()) { status.value = "Selected device is offline"; return }
-        val targetId = if (state.role == "member" && selected != null) selected.id else ""
         val count = targets.size * maxOf(1, shared.uris.size)
         val remaining = AtomicInteger(count)
         val successes = AtomicInteger(0)
@@ -202,7 +210,7 @@ class ShareReceiveActivity : ComponentActivity() {
                 jobs.clear()
             }
         }
-        targets.forEach { peer ->
+        targets.forEach { (peer, targetId) ->
             if (shared.uris.isEmpty()) {
                 jobs.add(s.syncEngine.sendTextToPeer(shared.text, peer, s.discoveryManager.deviceId,
                     s.discoveryManager.deviceName, { complete(it) }, groupTargetId = targetId))

@@ -1,0 +1,13 @@
+<resources>
+ <style name="NearbindAppTheme" parent="android:style/Theme.Material.NoActionBar">
+  <item name="android:windowBackground">#05070D</item><item name="android:colorBackground">#05070D</item>
+  <item name="android:statusBarColor">#05070D</item><item name="android:navigationBarColor">#05070D</item>
+  <item name="android:windowLightStatusBar">false</item>
+  <item name="android:colorAccent">#0A84FF</item>
+ </style>
+ <style name="NearbindDialogDark" parent="android:style/Theme.Material.Dialog.Alert">
+  <item name="android:colorBackground">#0F1420</item><item name="android:windowBackground">#0F1420</item>
+  <item name="android:textColorPrimary">#F5F5F7</item><item name="android:textColorSecondary">#94A3B8</item><item name="android:colorAccent">#0A84FF</item>
+ </style>
+ <style name="NearbindDialogLight" parent="android:style/Theme.Material.Light.Dialog.Alert"><item name="android:colorAccent">#073BEE</item></style>
+</resources>

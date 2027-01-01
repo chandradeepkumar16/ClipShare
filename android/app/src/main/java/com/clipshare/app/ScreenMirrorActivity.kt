@@ -1,5 +1,6 @@
 package com.clipshare.app
 
+import androidx.compose.ui.graphics.toArgb
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.graphics.BitmapFactory
@@ -75,10 +76,11 @@ class ScreenMirrorActivity : Activity() {
     private var capsView: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ConnectedHome.load(this)
         super.onCreate(savedInstanceState)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF0F172A.toInt()))
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(ConnectedHome.Canvas.toArgb()))
         if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
@@ -92,7 +94,7 @@ class ScreenMirrorActivity : Activity() {
         if (targetId.isEmpty()) initUdp()
 
         val mainContainer = FrameLayout(this)
-        mainContainer.setBackgroundColor(0xFF0F172A.toInt())
+        mainContainer.setBackgroundColor(ConnectedHome.Canvas.toArgb())
 
         val contentLayout = LinearLayout(this)
         contentLayout.orientation = LinearLayout.HORIZONTAL
@@ -134,7 +136,7 @@ class ScreenMirrorActivity : Activity() {
         // 1. MacBook Trackpad with drag indicator
         val trackpadBox = FrameLayout(this)
         val trackBg = GradientDrawable().apply {
-            setColor(0xFF1E293B.toInt())
+            setColor(ConnectedHome.Surface.toArgb())
             cornerRadius = dp(10f).toFloat()
             setStroke(dp(1f), 0x33334155.toInt())
         }
@@ -145,7 +147,7 @@ class ScreenMirrorActivity : Activity() {
 
         val trackLbl = TextView(this).apply {
             text = "⬚ Desktop Trackpad\n(Swipe to move • Tap click • Hold to drag)"
-            setTextColor(0x88FFFFFF.toInt())
+            setTextColor(ConnectedHome.Muted.toArgb())
             textSize = 10f
             gravity = Gravity.CENTER
         }
@@ -209,7 +211,7 @@ class ScreenMirrorActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16f), dp(4f), dp(16f), dp(4f))
             background = GradientDrawable().apply {
-                setColor(0xEE090D16.toInt())
+                setColor(0xFFF3F5FC.toInt())
                 cornerRadius = dp(16f).toFloat()
                 setStroke(dp(1f), 0x333B82F6.toInt())
             }
@@ -222,7 +224,7 @@ class ScreenMirrorActivity : Activity() {
 
         val notchText = TextView(this).apply {
             text = "NearBind • ${peerName.ifBlank { "Live PC Mirror" }}"
-            setTextColor(0xFFFFFFFF.toInt())
+            setTextColor(ConnectedHome.Ink.toArgb())
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
         }
@@ -236,7 +238,7 @@ class ScreenMirrorActivity : Activity() {
 
         val sessionRoot = FrameLayout(this)
         sessionRoot.addView(mainContainer, FrameLayout.LayoutParams(-1, -1))
-        sessionRoot.setBackgroundColor(0xFF0F172A.toInt())
+        sessionRoot.setBackgroundColor(ConnectedHome.Canvas.toArgb())
         sessionRoot.fitsSystemWindows = false
         val closeControl = makeBtn("×") { finish() }.apply {
             contentDescription = "Stop desktop viewing"; textSize = 22f
@@ -396,12 +398,12 @@ class ScreenMirrorActivity : Activity() {
     private fun makeBtn(label: String, onClick: () -> Unit): TextView {
         return TextView(this).apply {
             text = label; gravity = Gravity.CENTER; textSize = 11f
-            setTextColor(0xFFE2E8F0.toInt()); typeface = Typeface.DEFAULT_BOLD
-            background = GradientDrawable().apply { setColor(0xFF1E293B.toInt()); cornerRadius = dp(8f).toFloat() }
+            setTextColor(ConnectedHome.Ink.toArgb()); typeface = Typeface.DEFAULT_BOLD
+            background = GradientDrawable().apply { setColor(ConnectedHome.Surface.toArgb()); cornerRadius = dp(8f).toFloat() }
             setOnClickListener { onClick() }
             setOnTouchListener { v, e ->
-                if (e.action == MotionEvent.ACTION_DOWN) (v.background as? GradientDrawable)?.setColor(0xFF3B82F6.toInt())
-                if (e.action == MotionEvent.ACTION_UP || e.action == MotionEvent.ACTION_CANCEL) (v.background as? GradientDrawable)?.setColor(0xFF1E293B.toInt())
+                if (e.action == MotionEvent.ACTION_DOWN) (v.background as? GradientDrawable)?.setColor(ConnectedHome.Tint.toArgb())
+                if (e.action == MotionEvent.ACTION_UP || e.action == MotionEvent.ACTION_CANCEL) (v.background as? GradientDrawable)?.setColor(ConnectedHome.Surface.toArgb())
                 v.invalidate(); false
             }
         }
@@ -416,17 +418,17 @@ class ScreenMirrorActivity : Activity() {
                 "Space" -> 10f
                 else -> 11f
             }
-            setTextColor(0xFFE2E8F0.toInt())
+            setTextColor(ConnectedHome.Ink.toArgb())
             typeface = Typeface.DEFAULT_BOLD
-            background = GradientDrawable().apply { setColor(0xFF334155.toInt()); cornerRadius = dp(4f).toFloat() }
+            background = GradientDrawable().apply { setColor(ConnectedHome.Surface.toArgb()); cornerRadius = dp(4f).toFloat() }
             isClickable = true; isFocusable = true
             setOnClickListener { onKeyPress(label) }
             setOnTouchListener { v, e ->
                 when (e.action) {
-                    MotionEvent.ACTION_DOWN -> (v.background as? GradientDrawable)?.setColor(0xFF4F6B8A.toInt())
+                    MotionEvent.ACTION_DOWN -> (v.background as? GradientDrawable)?.setColor(ConnectedHome.Tint.toArgb())
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         val active = when (label) { "⇧" -> shiftOn; "Caps" -> capsOn; "Ctrl" -> ctrlOn; "Alt" -> altOn; else -> false }
-                        (v.background as? GradientDrawable)?.setColor(if (active) 0xFF3B82F6.toInt() else 0xFF334155.toInt())
+                        (v.background as? GradientDrawable)?.setColor(if (active) ConnectedHome.Tint.toArgb() else ConnectedHome.Surface.toArgb())
                     }
                 }
                 v.invalidate(); false
@@ -475,7 +477,7 @@ class ScreenMirrorActivity : Activity() {
     }
 
     private fun updateMod(v: TextView?, on: Boolean) {
-        v?.let { (it.background as? GradientDrawable)?.setColor(if (on) 0xFF3B82F6.toInt() else 0xFF334155.toInt()); it.invalidate() }
+        v?.let { (it.background as? GradientDrawable)?.setColor(if (on) ConnectedHome.Tint.toArgb() else ConnectedHome.Surface.toArgb()); it.invalidate() }
     }
 
     private fun postHttpInput(jsonPayload: String) {

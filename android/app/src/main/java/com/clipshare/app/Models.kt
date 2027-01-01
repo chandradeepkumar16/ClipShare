@@ -32,8 +32,29 @@ data class MediaState(
     val status: String = "Idle",
     val title: String = "",
     val artist: String = "",
-    val app: String = ""
+    val app: String = "",
+    val sessionId: String = "",
+    val sourceType: String = "",
+    val currentTime: Double = 0.0,
+    val duration: Double = 0.0,
+    val playbackRate: Double = 1.0,
+    val volume: Int = 100,
+    val muted: Boolean = false,
+    val canSeek: Boolean = false,
+    val canNextPrev: Boolean = true,
+    val canControlVolume: Boolean = true,
+    val artworkUrl: String = "",
+    val artworkBase64: String = "",
+    val updated: Long = 0,
+    val receivedAt: Long = System.currentTimeMillis(),
+    val extensionConnected: Boolean = false,
+    val sessions: List<MediaSessionOption> = emptyList()
 )
+
+@Serializable
+data class MediaSessionOption(val sessionId: String, val title: String, val app: String)
+
+data class MediaCommand(val action: String, val value: Double? = null, val position: Double? = null, val sessionId: String? = null)
 
 @Serializable
 data class FileTransferRecord(

@@ -38,7 +38,7 @@
         android:label="Nearbind"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:theme="@style/NearbindAppTheme"
         android:usesCleartextTraffic="true">
         
         <activity
@@ -53,7 +53,7 @@
         </activity>
 
         <activity android:name=".ShareReceiveActivity" android:exported="true"
-            android:theme="@android:style/Theme.Material.NoActionBar">
+            android:theme="@style/NearbindAppTheme">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -75,7 +75,7 @@
 
         <activity
             android:name=".ScreenshotDialogActivity"
-            android:theme="@android:style/Theme.DeviceDefault.Light.Dialog"
+            android:theme="@style/NearbindDialogDark"
             android:excludeFromRecents="true"
             android:launchMode="singleInstance"
             android:exported="false" />
@@ -92,10 +92,10 @@
         <activity android:name=".ScreenMirrorActivity" android:screenOrientation="landscape" android:theme="@style/NearbindTrackpadTheme" android:configChanges="orientation|screenSize" android:exported="false" />
         <activity android:name=".PhoneShareActivity" android:exported="false" />
         <service android:name=".PhoneShareService" android:foregroundServiceType="mediaProjection" android:exported="false" />
-        <service android:name=".ClipShareNotificationListener" android:label="NearBind notification sync" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:exported="true">
+        <service android:name=".ClipShareNotificationListener" android:label="Nearbind" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:exported="true">
             <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
         </service>
-        <activity android:name=".NotificationSyncSettingsActivity" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity android:name=".NotificationSyncSettingsActivity" android:exported="false" android:theme="@style/NearbindAppTheme" />
         <activity android:name=".CallbackActivity" android:exported="false" android:theme="@style/NearbindCallbackTheme" />
         <!-- Play Store Compliant Quick Settings Tile for 1-tap clipboard broadcast -->
         <service

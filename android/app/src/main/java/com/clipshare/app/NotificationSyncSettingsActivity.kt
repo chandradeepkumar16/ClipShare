@@ -61,17 +61,12 @@ private data class NotificationRecipient(val id: String, val name: String, val d
 class NotificationSyncSettingsActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
+        ConnectedHome.load(this)
         super.onCreate(savedInstanceState)
         val prefs = NotificationSyncPreferences
         setContent {
             MaterialTheme {
-                androidx.compose.material3.MaterialTheme(colorScheme = androidx.compose.material3.lightColorScheme(
-                    primary = Color(0xFF1558B0), onPrimary = Color.White,
-                    background = Color(0xFFF7F8FC), onBackground = Color(0xFF171B24),
-                    surface = Color.White, onSurface = Color(0xFF171B24),
-                    surfaceVariant = Color(0xFFE8ECF4), onSurfaceVariant = Color(0xFF424A58),
-                    outline = Color(0xFF737D8C)
-                )) {
+                NearBindTheme {
                 var enabled by remember { mutableStateOf(prefs.enabled(this)) }
                 var showNotificationDisclosure by remember { mutableStateOf(false) }
                 var pendingEnableAfterAccess by remember { mutableStateOf(false) }
@@ -141,7 +136,7 @@ class NotificationSyncSettingsActivity : ComponentActivity() {
                     AlertDialog(
                         onDismissRequest = { showNotificationDisclosure = false },
                         title = { Text("Allow notification sharing?") },
-                        text = { Text("NearBind uses Android notification access to read app names, notification text and supported call actions, including while the app is in the background. When you enable sync, it sends notification events over your local network to your selected trusted devices; your group admin may relay them.\n\nContent is hidden by default. Turning off Hide notification content shares titles and messages, which may contain sensitive information. You can exclude apps and stop sharing at any time using Sync notifications.\n\nNotification access is optional. Clipboard, file sharing, screen viewing and trackpad work without it. Tap Continue to review Android's notification-access setting or enable sharing if access is already granted.", modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) },
+                        text = { Text("Nearbind uses Android notification access to read app names, notification text and supported call actions, including while the app is in the background. When you enable sync, it sends notification events over your local network to your selected trusted devices; your group admin may relay them.\n\nContent is hidden by default. Turning off Hide notification content shares titles and messages, which may contain sensitive information. You can exclude apps and stop sharing at any time using Sync notifications.\n\nNotification access is optional. Clipboard, file sharing, screen viewing and trackpad work without it. Tap Continue to review Android's notification-access setting or enable sharing if access is already granted.", modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) },
                         confirmButton = { TextButton(onClick = {
                             showNotificationDisclosure = false
                             prefs.acceptDisclosure(this@NotificationSyncSettingsActivity)

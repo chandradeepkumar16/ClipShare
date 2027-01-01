@@ -655,6 +655,7 @@ object NotificationSyncOutbox {
     private const val MAX_EVENTS = 120
     private val flushMutex = Mutex()
     @Synchronized fun enqueue(context: Context, event: JSONObject) {
+        if (!event.optBoolean("relayPending") && event.optBoolean("callNotification")) LocalCallHistory.record(context,event)
         val prefs = context.getSharedPreferences("notification_sync", Context.MODE_PRIVATE)
         val current = try { JSONArray(prefs.getString(KEY, "[]")) } catch (_: Exception) { JSONArray() }
         val events = (0 until current.length()).mapNotNull { current.optJSONObject(it) }.toMutableList()

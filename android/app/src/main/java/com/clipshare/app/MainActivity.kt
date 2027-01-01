@@ -12,6 +12,13 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -34,6 +41,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -178,7 +187,7 @@ class MainActivity : ComponentActivity() {
     private var isBound = false
     private val clipboardManager by lazy { getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
     private val clipboardChangeListener = ClipboardManager.OnPrimaryClipChangedListener {
-        syncService?.triggerClipboardBroadcast()
+        captureLocalClipboard()
         SimCallMonitor.start(this)
     }
 
@@ -204,7 +213,7 @@ class MainActivity : ComponentActivity() {
 
     private fun showMediaAutoShareSettings() {
         val enabled = MediaAutoShare.enabled(this)
-        val dialog = android.app.AlertDialog.Builder(this)
+        val dialog = android.app.AlertDialog.Builder(nearbindDialogContext(this))
             .setTitle(if (enabled) "Automatic media sharing is on" else "Automatic media sharing")
             .setMessage("When enabled, Nearbind monitors new photos and screenshots in your media library and automatically sends them to your paired devices on the local network. This can include private images. Only enable it for devices you trust.")
         if (enabled) {
@@ -225,6 +234,13 @@ class MainActivity : ComponentActivity() {
         dialog.show()
     }
 
+    private fun captureLocalClipboard() {
+        runCatching {
+            val text = clipboardManager.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+            ClipboardHistoryStore.get(this).add(text)
+        }
+    }
+
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(className: ComponentName, service: IBinder) {
             val binder = service as ClipSyncService.LocalBinder
@@ -238,7 +254,7 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 s.groupMembers.collect { _groupMembers.value = it }
             }
-            if (hasWindowFocus()) s.triggerClipboardBroadcast()
+            if (hasWindowFocus()) captureLocalClipboard()
 
             runOnUiThread {
                 s.discoveryManager.peersList.observe(this@MainActivity) { peerList ->
@@ -254,7 +270,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ConnectedHome.load(this)
         super.onCreate(savedInstanceState)
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !ConnectedHome.isDark
+            isAppearanceLightNavigationBars = !ConnectedHome.isDark
+        }
         if (intent.getBooleanExtra("open_callback_setup", false)) {
             intent.removeExtra("open_callback_setup")
             startActivity(Intent(this, CallbackActivity::class.java).putExtra("setup_only", true))
@@ -280,18 +301,11 @@ class MainActivity : ComponentActivity() {
                         if (conn.responseCode == 200) {
                             val stream = conn.inputStream.bufferedReader().use { it.readText() }
                             val json = org.json.JSONObject(stream)
-                            _mediaState.value = MediaState(
-                                hasMedia = json.optBoolean("hasMedia", false),
-                                playing = json.optBoolean("playing", false),
-                                status = json.optString("status", "Idle"),
-                                title = json.optString("title", ""),
-                                artist = json.optString("artist", ""),
-                                app = json.optString("app", "")
-                            )
+                            _mediaState.value = parseMediaState(json)
                         }
                         conn.disconnect()
-                    }
-                } catch (_: Exception) {}
+                    } else _mediaState.value = MediaState()
+                } catch (_: Exception) { _mediaState.value = MediaState() }
                 kotlinx.coroutines.delay(2500)
             }
         }
@@ -320,18 +334,8 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            // Apple Dynamic Island Dark Glassmorphism Theme
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Color(0xFF0A84FF),
-                    onPrimary = Color.White,
-                    primaryContainer = Color(0xFF0071E3),
-                    background = Color(0xFF05070D),
-                    surface = Color(0xFF0E0E12),
-                    surfaceVariant = Color(0xFF16161C),
-                    onSurface = Color(0xFFF5F5F7)
-                )
-            ) {
+            // Connected Home presentation theme
+            NearBindTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -344,12 +348,19 @@ class MainActivity : ComponentActivity() {
                     val mediaState by _mediaState.collectAsState()
                     val mirroredNotifs by MirroredNotificationStore.items.collectAsState()
                     val activeCall by MirroredNotificationStore.activeCall.collectAsState()
+                    val clipboardItems by ClipboardHistoryStore.get(this@MainActivity).items.collectAsState()
                     val fileHistoryState by FileHistoryStore.getInstance(this@MainActivity).records.collectAsState()
                     val trustStore = remember { TrustStore(this@MainActivity) }
                     var dynamicNotchEnabled by remember { mutableStateOf(trustStore.isDynamicNotchEnabled()) }
 
                     ModernClipScreen(
                         initialText = initialText,
+                        clipboardItems = clipboardItems,
+                        onCopyClip = { text ->
+                            syncService?.markReceivedClipboard(text)
+                            clipboardManager.setPrimaryClip(ClipData.newPlainText("Nearbind", text))
+                        },
+                        onClearClips = { ClipboardHistoryStore.get(this@MainActivity).clear() },
                         selfDeviceId = selfIdState,
                         peers = peersState,
                         groupMembers = groupMembersState,
@@ -397,7 +408,7 @@ class MainActivity : ComponentActivity() {
                         onMediaControl = { act -> controlMedia(act) },
                         onOpenHistoryFile = { record -> openHistoryFile(record) },
                         onDeleteHistoryFile = { record ->
-                            val builder = android.app.AlertDialog.Builder(this@MainActivity)
+                            val builder = android.app.AlertDialog.Builder(nearbindDialogContext(this@MainActivity))
                                 .setTitle("Manage ${record.fileName}")
                                 .setMessage("Remove history keeps the file. Delete received file removes the received copy.")
                                 .setNegativeButton("Cancel", null)
@@ -447,7 +458,7 @@ class MainActivity : ComponentActivity() {
         } else {
             startService(serviceIntent)
         }
-        syncService?.triggerClipboardBroadcast()
+        captureLocalClipboard()
         SimCallMonitor.start(this)
     }
 
@@ -458,7 +469,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) syncService?.triggerClipboardBroadcast()
+        if (hasFocus) captureLocalClipboard()
     }
 
     private fun resolvedAdminPeer(): DevicePeer? {
@@ -496,6 +507,8 @@ class MainActivity : ComponentActivity() {
 
     private fun sendText(peer: DevicePeer, text: String, targetId: String = "", targetLabel: String = peer.name) {
         val s = syncService ?: return
+        val progressId = java.util.UUID.randomUUID().toString()
+        SendProgressStore.update(SendProgress(progressId, "Clipboard", targetLabel, "Sending"))
         val preview = text.trim().replace('\n', ' ').take(40)
         s.syncEngine.sendTextToPeer(
             text = text,
@@ -503,6 +516,7 @@ class MainActivity : ComponentActivity() {
             deviceId = s.discoveryManager.deviceId,
             deviceName = s.discoveryManager.deviceName,
             onComplete = { ok ->
+                SendProgressStore.update(SendProgress(progressId, "Clipboard", targetLabel, if (ok) "Sent" else "Failed"))
                 runOnUiThread {
                     ClipSyncService.publishNotchEvent(
                         this,
@@ -512,7 +526,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             },
-            groupTargetId = targetId
+            groupTargetId = directDestination(peer.id, targetId)
         )
     }
 
@@ -620,7 +634,7 @@ class MainActivity : ComponentActivity() {
                 }
                 ClipSyncService.publishNotchEvent(this, if (ok) "File sent · $targetLabel" else "File not sent", name, badge = badge)
             }
-        }, groupTargetId = targetId)
+        }, groupTargetId = directDestination(peer.id, targetId))
     }
 
     private fun sendFileToGroupMember(member: GroupDeviceInfo, uri: Uri) {
@@ -694,9 +708,10 @@ class MainActivity : ComponentActivity() {
             return
         }
         for (peer in effectivePeers) sendText(peer, text)
+        siblings.filter { sibling -> effectivePeers.none { it.id == sibling.id } }.forEach { sendTextToGroupMember(it, text) }
     }
 
-    private fun controlMedia(action: String) {
+    private fun controlMedia(command: MediaCommand) {
         val endpoint = resolvedDesktopEndpoint(selectedMediaDesktopId) ?: return
         val (peer, targetId) = endpoint
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -708,27 +723,28 @@ class MainActivity : ComponentActivity() {
                 PairingManager.sign(peer.id, "POST", "/api/media/control").forEach { (key, value) -> conn.setRequestProperty(key, value) }
                 if (targetId.isNotEmpty()) conn.setRequestProperty("X-ClipShare-Target-Id", targetId)
                 conn.doOutput = true
-                conn.connectTimeout = 1500
+                conn.connectTimeout = 2000
+                conn.readTimeout = 15000
                 conn.outputStream.use { os ->
-                    os.write("{\"action\":\"$action\"}".toByteArray())
+                    val payload = org.json.JSONObject().put("action", command.action)
+                    command.value?.let { payload.put("value", it) }
+                    command.position?.let { payload.put("position", it) }
+                    command.sessionId?.takeIf { it.isNotBlank() }?.let { payload.put("sessionId", it) }
+                    os.write(payload.toString().toByteArray())
                 }
                 if (conn.responseCode == 200) {
                     val stream = conn.inputStream.bufferedReader().use { it.readText() }
                     val json = org.json.JSONObject(stream)
                     val m = json.optJSONObject("media")
                     if (m != null) {
-                        _mediaState.value = MediaState(
-                            hasMedia = m.optBoolean("hasMedia", false),
-                            playing = m.optBoolean("playing", false),
-                            status = m.optString("status", "Idle"),
-                            title = m.optString("title", ""),
-                            artist = m.optString("artist", ""),
-                            app = m.optString("app", "")
-                        )
+                        _mediaState.value = parseMediaState(m)
                     }
                 }
+                if (conn.responseCode != 200) throw java.io.IOException("Media control unavailable")
                 conn.disconnect()
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { android.widget.Toast.makeText(this@MainActivity,"Media command failed. Check the computer connection and browser bridge.",android.widget.Toast.LENGTH_SHORT).show() }
+            }
         }
     }
 
@@ -781,10 +797,13 @@ data class DesktopTargetOption(
     val groupMember: GroupDeviceInfo?
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ModernClipScreen(
     initialText: String,
+    clipboardItems: List<ClipboardHistoryItem>,
+    onCopyClip: (String) -> Unit,
+    onClearClips: () -> Unit,
     selfDeviceId: String,
     peers: List<DevicePeer>,
     groupMembers: List<GroupDeviceInfo>,
@@ -820,7 +839,7 @@ fun ModernClipScreen(
     onSharePhoneScreen: (DevicePeer, String, String) -> Unit,
     onSharePhoneScreenToMember: (GroupDeviceInfo) -> Unit,
     onSelectMediaDesktop: (String?) -> Unit,
-    onMediaControl: (String) -> Unit,
+    onMediaControl: (MediaCommand) -> Unit,
     onOpenHistoryFile: (FileTransferRecord) -> Unit,
     onDeleteHistoryFile: (FileTransferRecord) -> Unit,
     onResendHistoryFile: (FileTransferRecord) -> Unit,
@@ -845,21 +864,47 @@ fun ModernClipScreen(
     var manualIpText by remember { mutableStateOf("") }
     var selectedPeerForFile by remember { mutableStateOf<DevicePeer?>(null) }
     var selectedMemberForFile by remember { mutableStateOf<GroupDeviceInfo?>(null) }
+    var allFilePeers by remember { mutableStateOf<List<DevicePeer>>(emptyList()) }
+    var allFileMembers by remember { mutableStateOf<List<GroupDeviceInfo>>(emptyList()) }
+    var showTargetPicker by remember { mutableStateOf(false) }
+    var broadcastAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val sendProgress by SendProgressStore.items.collectAsState()
+    var showSendFeedback by remember(sendProgress.firstOrNull()?.id, sendProgress.firstOrNull()?.status) { mutableStateOf(true) }
+    LaunchedEffect(sendProgress.firstOrNull()?.id, sendProgress.firstOrNull()?.status) {
+        if (sendProgress.firstOrNull()?.status in listOf("Sent", "Failed")) {
+            kotlinx.coroutines.delay(6000); showSendFeedback = false
+        }
+    }
+
     var selectedDesktopId by remember { mutableStateOf<String?>(null) }
-    var showScreenControls by remember { mutableStateOf(false) }
-    var showPreferences by remember { mutableStateOf(false) }
-    var showGroupControls by remember { mutableStateOf(false) }
+    var page by rememberSaveable { mutableStateOf("Home") }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val homeScope = rememberCoroutineScope()
+    var selectedHomeTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var sendPickerMimeType by remember { mutableStateOf("*/*") }
+    val pendingGroupRequests = pairing.incoming != null || pairing.outgoing.isNotEmpty()
+    LaunchedEffect(pairing.incoming?.requestId, pairing.outgoing.map { it.requestId }) {
+        if (pendingGroupRequests) page = "Group"
+    }
+    BackHandler(enabled = drawerState.isOpen || page != "Home") {
+        if (drawerState.isOpen) homeScope.launch { drawerState.close() } else page = "Home"
+    }
+
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents()
     ) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) {
+        if (uris.isNotEmpty() && (allFilePeers.isNotEmpty() || allFileMembers.isNotEmpty())) {
+            allFilePeers.forEach { peer -> uris.forEach { onSendFileToPeer(peer, it) } }
+            allFileMembers.forEach { member -> uris.forEach { onSendFileToGroupMember(member, it) } }
+        } else if (uris.isNotEmpty()) {
             selectedPeerForFile?.let { peer ->
                 uris.forEach { uri -> onSendFileToPeer(peer, uri) }
             } ?: selectedMemberForFile?.let { member ->
                 uris.forEach { uri -> onSendFileToGroupMember(member, uri) }
             }
         }
+        allFilePeers = emptyList(); allFileMembers = emptyList()
     }
 
     val trustedDirectIds = pairing.peers.mapTo(HashSet()) { it.id }
@@ -898,39 +943,82 @@ fun ModernClipScreen(
     }
     val availableSendTargets = peers.distinctBy { it.id }.filter { it.id in trustedDirectIds }
 
-    if (showSendTargetPicker) {
-        AlertDialog(
-            onDismissRequest = { showSendTargetPicker = false },
-            containerColor = Color(0xFF0E0E14),
-            title = { Text("Send to device", color = Color.White) },
-            text = {
-                Column {
-                    availableSendTargets.forEach { peer ->
-                        TextButton(onClick = {
-                            showSendTargetPicker = false
-                            onSendToPeer(peer, textInput)
-                        }) { Text(peer.name, color = Color(0xFFF5F5F7)) }
-                    }
+    val sendMembers = siblingMembers.filter { it.online }
+    val targetCount = (availableSendTargets.map { it.id } + sendMembers.map { it.id }).distinct().size
+    val selectedPeer = availableSendTargets.firstOrNull { it.id == selectedHomeTargetId }
+    val selectedMember = sendMembers.firstOrNull { it.id == selectedHomeTargetId }
+    val allSelected = selectedHomeTargetId == "__all__"
+    val targetLabel = if (allSelected) "All connected ($targetCount)" else selectedPeer?.name ?: selectedMember?.name ?: "Choose device"
+    val targetReady = selectedPeer != null || selectedMember != null || (allSelected && targetCount > 0)
+    LaunchedEffect(availableSendTargets.map { it.id }, sendMembers.map { it.id }) {
+        if (selectedHomeTargetId == null) selectedHomeTargetId = availableSendTargets.firstOrNull()?.id ?: sendMembers.firstOrNull()?.id
+    }
+    val sendTextSelected: (String) -> Unit = { value ->
+        if (!targetReady) showTargetPicker = true
+        else if (value.isNotBlank()) {
+            if (allSelected) broadcastAction = { onBroadcast(value) }
+            else selectedPeer?.let { onSendToPeer(it, value) } ?: selectedMember?.let { onSendToGroupMember(it, value) }
+        }
+    }
+    val chooseFiles: () -> Unit = {
+        if (!targetReady) showTargetPicker = true
+        else if (allSelected) broadcastAction = {
+            allFilePeers = availableSendTargets.toList(); allFileMembers = sendMembers.toList()
+            selectedPeerForFile = null; selectedMemberForFile = null
+            showSendTargetPicker = false; filePicker.launch(sendPickerMimeType)
+        } else {
+            allFilePeers = emptyList(); allFileMembers = emptyList()
+            selectedPeerForFile = selectedPeer; selectedMemberForFile = selectedMember
+            showSendTargetPicker = false; filePicker.launch(sendPickerMimeType)
+        }
+    }
+    if (showTargetPicker) {
+        ModalBottomSheet(onDismissRequest = { showTargetPicker = false }, containerColor = ConnectedHome.Surface) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Send to", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = ConnectedHome.Ink)
+                (availableSendTargets.map { it.id to it.name } + sendMembers.map { it.id to it.name }).distinctBy { it.first }.forEach { (id, name) ->
+                    OutlinedButton(onClick = { selectedHomeTargetId = id; showTargetPicker = false }, modifier = Modifier.fillMaxWidth()) { Text(name) }
                 }
-            },
-            confirmButton = { TextButton(onClick = { showSendTargetPicker = false }) { Text("Cancel") } }
-        )
+                if (targetCount == 0) Text("No trusted devices online. Open Devices to pair or rescan.", color = ConnectedHome.Muted)
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                TextButton(enabled = targetCount > 0, onClick = { selectedHomeTargetId = "__all__"; showTargetPicker = false }, modifier = Modifier.fillMaxWidth()) {
+                    Text("All connected ($targetCount) · requires confirmation")
+                }
+                TextButton(onClick = { showTargetPicker = false; page = "Devices" }) { Text("Manage devices") }
+            }
+        }
+    }
+    if (broadcastAction != null) AlertDialog(onDismissRequest = { broadcastAction = null },
+        title = { Text("Send to all $targetCount devices?") },
+        text = { Text("This sends the selected content to every connected trusted device. Choose a single device to keep the transfer private to that recipient.") },
+        confirmButton = { TextButton(onClick = { val action = broadcastAction; broadcastAction = null; action?.invoke() }) { Text("Send to all") } },
+        dismissButton = { TextButton(onClick = { broadcastAction = null; showTargetPicker = true }) { Text("Choose one device") } })
+    if (showSendTargetPicker) {
+        ModalBottomSheet(onDismissRequest = { showSendTargetPicker = false }, containerColor = ConnectedHome.Surface) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Send text", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = ConnectedHome.Ink)
+                OutlinedButton(onClick = { showSendTargetPicker = false; showTargetPicker = true }, modifier = Modifier.fillMaxWidth()) { Text("Sending to: $targetLabel ▾") }
+                OutlinedTextField(value = textInput, onValueChange = { textInput = it }, placeholder = { Text("Write or paste text") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp))
+                TextButton(onClick = { val copied = onReadClipboard(); if (copied.isNotEmpty()) textInput = copied }) { Text("Paste clipboard") }
+                Button(enabled = textInput.isNotBlank() && targetReady, onClick = { sendTextSelected(textInput); showSendTargetPicker = false }, modifier = Modifier.fillMaxWidth()) { Text("Send text to $targetLabel") }
+            }
+        }
     }
 
     if (showIpDialog) {
         AlertDialog(
             onDismissRequest = { showIpDialog = false },
-            containerColor = Color(0xFF0E0E14),
-            title = { Text("Connect to Device IP", fontWeight = FontWeight.SemiBold, color = Color.White) },
+            containerColor = ConnectedHome.Surface,
+            title = { Text("Connect to Device IP", fontWeight = FontWeight.SemiBold, color = ConnectedHome.Ink) },
             text = {
                 OutlinedTextField(
                     value = manualIpText,
                     onValueChange = { manualIpText = it },
-                    placeholder = { Text("192.168.1.10", color = Color(0xFF636366)) },
+                    placeholder = { Text("192.168.1.10", color = ConnectedHome.Muted) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFF0A84FF),
-                        unfocusedBorderColor = Color(0x33FFFFFF)
+                        focusedBorderColor = ConnectedHome.Blue,
+                        unfocusedBorderColor = ConnectedHome.Border
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -943,55 +1031,69 @@ fun ModernClipScreen(
                             showIpDialog = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF))
+                    colors = ButtonDefaults.buttonColors(containerColor = ConnectedHome.Blue)
                 ) { Text("Connect") }
             },
             dismissButton = {
-                TextButton(onClick = { showIpDialog = false }) { Text("Cancel", color = Color(0xFF86868B)) }
+                TextButton(onClick = { showIpDialog = false }) { Text("Cancel", color = ConnectedHome.Muted) }
             }
         )
     }
 
+    val destinations = listOf("Home" to Icons.Default.Home, "Devices" to Icons.Default.Devices,
+        "Activity" to Icons.Default.FolderOpen, "Clipboard" to Icons.Default.ContentPaste,
+        "Screen" to Icons.Default.Computer, "Alerts" to Icons.Default.Notifications,
+        "Group" to Icons.Default.Devices, "Calls" to Icons.Default.Call, "Media" to Icons.Default.MusicNote, "Settings" to Icons.Default.Settings)
+    ModalNavigationDrawer(drawerState = drawerState, drawerContent = {
+        ModalDrawerSheet(drawerContainerColor = ConnectedHome.Surface) {
+            Text("Nearbind", fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                color = ConnectedHome.Ink, modifier = Modifier.padding(24.dp))
+            Text("Your connected workspace", color = ConnectedHome.Muted,
+                modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 16.dp))
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                listOf("Settings" to Icons.Default.Settings, "Diagnostics" to Icons.Default.Computer, "About" to Icons.Default.Description).forEach { (name, icon) ->
+                    NavigationDrawerItem(label = { Text(name) }, icon = { Icon(icon, null) },
+                        selected = page == name, badge = { if (name == "Group" && pendingGroupRequests) Badge { Text("!") } },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                        onClick = { page = name; homeScope.launch { drawerState.close() } })
+                }
+            }
+            Text("Nearbind $installedVersion", color = ConnectedHome.Muted,
+                modifier = Modifier.padding(24.dp), fontSize = 12.sp)
+        }
+    }) {
     Scaffold(
         topBar = {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xE60E0E14))
-                        .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(connectionState.color))
-                    Spacer(Modifier.width(10.dp))
-                    Text("Nearbind $installedVersion", fontWeight = FontWeight.Bold, fontSize = 15.sp,
-                        color = Color.White, letterSpacing = (-0.3).sp)
-                    Spacer(Modifier.width(8.dp))
-                    ConnectionSignalPill(
-                        state = connectionState,
-                        onlineCount = totalOnlineCount,
-                        hasTrustedDevices = pairing.peers.isNotEmpty()
-                    )
-                    Spacer(Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { homeScope.launch { drawerState.open() } }) {
+                    Icon(Icons.Default.Menu, "Open navigation menu", tint = ConnectedHome.Ink)
+                }
+                Text("Nearbind", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ConnectedHome.Ink,
+                    modifier = Modifier.weight(1f))
+                ConnectionSignalPill(connectionState, totalOnlineCount, pairing.peers.isNotEmpty())
+                IconButton(onClick = { ConnectedHome.toggle(appContext) }) {
+                    Icon(if (ConnectedHome.isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
+                        if (ConnectedHome.isDark) "Use light theme" else "Use dark theme", tint = ConnectedHome.Ink)
                 }
             }
         },
-        containerColor = Color(0xFF05070D)
+        bottomBar = {
+            NavigationBar(containerColor = ConnectedHome.Surface, tonalElevation = 0.dp) {
+                destinations.filter { it.first in listOf("Home", "Devices", "Activity", "Clipboard") }.forEach { (name, icon) ->
+                    NavigationBarItem(selected = page == name, onClick = { page = name },
+                        icon = { Icon(icon, null) }, label = { Text(name, fontSize = 11.sp) })
+                }
+            }
+        }, containerColor = ConnectedHome.Canvas
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-        ) {
+        Column(Modifier.fillMaxSize().padding(padding)
+            .verticalScroll(remember(page) { androidx.compose.foundation.ScrollState(0) })
+            .padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(if (page == "Home") "Home" else when (page) {
+                "Activity" -> "Transfer activity"; "Alerts" -> "Notch & notifications"; "Group" -> "Private group"
+                "Screen" -> "Screen & input"; else -> page
+            }, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = ConnectedHome.Ink)
             // Live Active Call Banner (Matches iOS Dynamic Island Call Banner)
             AnimatedVisibility(visible = activeCall != null) {
                 activeCall?.let { call ->
@@ -1006,8 +1108,8 @@ fun ModernClipScreen(
                             .fillMaxWidth()
                             .padding(bottom = 12.dp)
                             .clip(RoundedCornerShape(20.dp))
-                            .background(Color(0xFF10241A))
-                            .border(1.dp, Color(0x6630D158), RoundedCornerShape(20.dp))
+                            .background(ConnectedHome.Tint)
+                            .border(1.dp, ConnectedHome.Border, RoundedCornerShape(20.dp))
                             .padding(14.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1026,13 +1128,13 @@ fun ModernClipScreen(
                                     call.callDisplayName.ifBlank { call.title.ifBlank { call.appName } },
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
-                                    color = Color.White,
+                                    color = ConnectedHome.Ink,
                                     maxLines = 1
                                 )
                                 Text(
                                     "$phaseLabel · ${call.sourceName}",
                                     fontSize = 11.5.sp,
-                                    color = Color(0xFF9AE6B4),
+                                    color = ConnectedHome.Muted,
                                     maxLines = 1
                                 )
                             }
@@ -1049,7 +1151,7 @@ fun ModernClipScreen(
                                             containerColor = when {
                                                 isAnswer -> Color(0xFF30D158)
                                                 isDecline -> Color(0xFFFF453A)
-                                                else -> Color(0xFF252A38)
+                                                else -> Color(0xFF526079)
                                             }
                                         ),
                                         shape = RoundedCornerShape(999.dp),
@@ -1064,94 +1166,40 @@ fun ModernClipScreen(
                 }
             }
 
-            // Live Media Island Card (ONLY when audio/video is actively playing or paused)
-            AnimatedVisibility(visible = media.hasMedia && media.title.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 12.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xFF14141C))
-                        .border(1.dp, Color(0x330A84FF), RoundedCornerShape(20.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0x220A84FF)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color(0xFF0A84FF), modifier = Modifier.size(20.dp))
-                        }
-
-                        Spacer(modifier = Modifier.width(10.dp))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                media.title,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = Color.White,
-                                maxLines = 1
-                            )
-                            Text(
-                                if (media.artist.isNotEmpty()) media.artist else (if (media.app.isNotEmpty()) media.app else "Windows Media"),
-                                fontSize = 11.sp,
-                                color = Color(0xFF86868B),
-                                maxLines = 1
-                            )
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { onMediaControl("prev") }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = Color(0xFFF5F5F7), modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(
-                                onClick = { onMediaControl("playpause") },
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF0A84FF))
-                            ) {
-                                Icon(
-                                    imageVector = if (media.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = "Play/Pause",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            IconButton(onClick = { onMediaControl("next") }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color(0xFFF5F5F7), modifier = Modifier.size(18.dp))
-                            }
+            if (sendProgress.isNotEmpty() && page in listOf("Home", "Clipboard", "Activity") && (page == "Activity" || showSendFeedback)) {
+                if (page == "Activity") Text("Sharing activity", fontWeight = FontWeight.SemiBold, color = ConnectedHome.Ink)
+                sendProgress.take(if (page == "Activity") 12 else 1).forEach { item ->
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ConnectedHome.Surface).padding(12.dp)) {
+                        Text("${item.name} → ${item.target}", color = ConnectedHome.Ink, maxLines = 1, fontSize = 12.sp)
+                        val percent = if (item.total > 0) ((item.bytes.toDouble() / item.total) * 100).toInt().coerceIn(0, if (item.status == "Sent") 100 else 99) else null
+                        Text("${item.status}${percent?.let { " · $it%" } ?: ""}", color = if (item.status == "Failed") Color(0xFFFF6961) else ConnectedHome.Blue, fontSize = 12.sp)
+                        if (item.status == "Sending" || item.status == "Finishing") {
+                            if (percent == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
             }
-
-            // Keep text ready on the starting screen; sending requires a paired device.
+            if (page == "Clipboard") {
+            OutlinedButton(onClick = { showTargetPicker = true }, modifier = Modifier.fillMaxWidth()) { Text("Sending to: $targetLabel ▾") }
+            // Sending requires an explicit recipient.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xE60E0E14))
-                    .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(22.dp))
+                    .background(ConnectedHome.Surface)
+                    .border(1.dp, ConnectedHome.Border, RoundedCornerShape(22.dp))
                     .padding(14.dp)
             ) {
                 Column {
                     OutlinedTextField(
                         value = textInput,
                         onValueChange = { textInput = it },
-                        placeholder = { Text("Type text, then choose a device below", color = Color(0xFF636366), fontSize = 14.sp) },
+                        placeholder = { Text("Type text or paste your clipboard", color = ConnectedHome.Muted, fontSize = 14.sp) },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = Color.Transparent,
                             unfocusedBorderColor = Color.Transparent,
-                            focusedTextColor = Color(0xFFF5F5F7),
-                            unfocusedTextColor = Color(0xFFF5F5F7)
+                            focusedTextColor = ConnectedHome.Ink,
+                            unfocusedTextColor = ConnectedHome.Ink
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1170,8 +1218,8 @@ fun ModernClipScreen(
                             },
                             shape = RoundedCornerShape(999.dp),
                             colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = Color(0x1AFFFFFF),
-                                contentColor = Color(0xFFF5F5F7)
+                                containerColor = ConnectedHome.Border,
+                                contentColor = ConnectedHome.Ink
                             ),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                         ) {
@@ -1184,28 +1232,83 @@ fun ModernClipScreen(
                 }
             }
 
-            TextButton(onClick = { onBroadcast(textInput) }, enabled = textInput.isNotBlank()) { Text("Send text to all trusted devices") }
+            Button(onClick = { sendTextSelected(textInput) }, enabled = textInput.isNotBlank() && targetReady) { Text("Send text to $targetLabel") }
             Spacer(modifier = Modifier.height(16.dp))
 
-            HomeSectionHeader(
-                title = "Screens & input",
-                subtitle = if (effectiveDesktop == null) "Connect a computer to mirror or control it" else "${effectiveDesktop.name} · mirroring and trackpad",
-                icon = Icons.Default.Computer,
-                expanded = showScreenControls,
-                onClick = { showScreenControls = !showScreenControls }
-            )
-            AnimatedVisibility(visible = showScreenControls) {
+            }
+            if (page == "Home") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("My devices", fontWeight = FontWeight.SemiBold, color = ConnectedHome.Ink, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { page = "Devices" }) { Text("Manage") }
+                }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    availableSendTargets.forEach { peer -> ConnectedDeviceChip(peer.name,
+                        if (isDesktopPlatform(peer.os)) Icons.Default.Computer else Icons.Default.PhoneAndroid,
+                        selectedHomeTargetId == peer.id) { selectedHomeTargetId = peer.id } }
+                    sendMembers.forEach { member -> ConnectedDeviceChip(member.name, Icons.Default.Computer,
+                        selectedHomeTargetId == member.id) { selectedHomeTargetId = member.id } }
+                    ConnectedDeviceChip("Add device", Icons.Default.Add, false) { page = "Devices" }
+                }
+                OutlinedButton(onClick = { showTargetPicker = true }, modifier = Modifier.fillMaxWidth()) { Text("Sending to: $targetLabel ▾", maxLines = 1) }
+                Button(onClick = { val value = onReadClipboard(); if (value.isNotBlank()) sendTextSelected(value) else { page = "Clipboard" } },
+                    enabled = targetReady, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp)) {
+                    Text("Send clipboard to $targetLabel", maxLines = 2)
+                }
+                val tiles = listOf("Clipboard & send" to Icons.Default.ContentPaste, "Send files" to Icons.Default.FolderOpen,
+                    "Photos" to Icons.Default.Image, "Devices" to Icons.Default.Devices,
+                    "Transfers" to Icons.Default.Description, "Screen & input" to Icons.Default.Computer,
+                    "Calls" to Icons.Default.Call, "Media" to Icons.Default.MusicNote, "Notch & alerts" to Icons.Default.Notifications)
+                tiles.chunked(2).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        row.forEach { (name, icon) -> ConnectedAction(name, icon, Modifier.weight(1f)) {
+                            when (name) {
+                                "Send files" -> { sendPickerMimeType = "*/*"; chooseFiles() }
+                                "Photos" -> { sendPickerMimeType = "image/*"; chooseFiles() }
+                                "Clipboard & send" -> page = "Clipboard"
+                                "Transfers" -> page = "Activity"
+                                "Screen & input" -> page = "Screen"
+                                "Notch & alerts" -> page = "Alerts"
+                                else -> page = name
+                            }
+                        } }
+                    }
+                }
+            }
+            if (page == "Home" || page == "Clipboard") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Recent clipboard", color = ConnectedHome.Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { if (page == "Home") page = "Clipboard" else onClearClips() }) { Text(if (page == "Home") "See all" else "Clear") }
+                }
+                if (clipboardItems.isEmpty()) Text("Copy text on this phone or receive it from a trusted device. Android only permits clipboard reads while this app has focus; use Paste or the share sheet for other apps.", color = ConnectedHome.Muted, fontSize = 12.sp)
+                (if (page == "Home") clipboardItems.take(2) else clipboardItems).forEach { item ->
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ConnectedHome.Surface)
+                        .border(1.dp, ConnectedHome.Border, RoundedCornerShape(16.dp)).padding(14.dp)) {
+                        Text(item.text, color = ConnectedHome.Ink, maxLines = 3, fontSize = 14.sp)
+                        Text(if (item.received) "Received · ${item.source}" else "This phone", color = ConnectedHome.Muted, fontSize = 11.sp)
+                        Row {
+                            TextButton(onClick = { onCopyClip(item.text) }) { Text("Copy") }
+                            TextButton(onClick = { textInput = item.text; sendTextSelected(item.text) }) { Text("Send to $targetLabel", maxLines = 1) }
+                        }
+                    }
+                }
+            }
+            if (page == "Media") {
+                MediaControlsPanel(media,desktopOptions,effectiveDesktop?.id,
+                    onDesktop={ id -> selectedDesktopId=id;onSelectMediaDesktop(id) },onCommand=onMediaControl)
+            }
+            if (page == "Calls") { CallsPanel(onOpenNotificationSettings) }
+            if (page == "Screen") {
                 Column {
                     Spacer(Modifier.height(8.dp))
 
             Column(
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFF14141C))
-                    .border(1.dp, Color(0x330A84FF), RoundedCornerShape(18.dp))
+                    .background(ConnectedHome.Surface)
+                    .border(1.dp, ConnectedHome.Border, RoundedCornerShape(18.dp))
                     .padding(14.dp)
             ) {
-                Text("Screen mirroring", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                Text("View and control your paired Windows PC after approval", color = Color(0xFF86868B), fontSize = 12.sp)
+                Text("Screen mirroring", color = ConnectedHome.Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                Text("View and control your paired Windows PC after approval", color = ConnectedHome.Muted, fontSize = 12.sp)
                 if (desktopOptions.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     Row(
@@ -1247,86 +1350,64 @@ fun ModernClipScreen(
                         enabled = effectiveDesktop != null,
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 6.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF))
+                        colors = ButtonDefaults.buttonColors(containerColor = ConnectedHome.Blue)
                     ) {
                         Text("Share phone", fontSize = 12.sp, maxLines = 1)
                     }
                 }
                 if (desktopOptions.isEmpty()) Text("Connect a trusted Windows PC or Mac to mirror screens.",
-                    color = Color(0xFF86868B), fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                    color = ConnectedHome.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
             }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            HomeSectionHeader(
-                title = "Notch & notifications",
-                subtitle = if (notificationSyncEnabled && notificationAccessGranted) "Notch and notification sync controls" else "Customize alerts and the top capsule",
-                icon = Icons.Default.Notifications,
-                expanded = showPreferences,
-                onClick = { showPreferences = !showPreferences }
-            )
-            AnimatedVisibility(visible = showPreferences) {
+            if (page == "Alerts") {
                 Column {
                     Spacer(Modifier.height(8.dp))
                     Column(
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                            .background(Color(0xFF14141C)).border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(18.dp)).padding(14.dp)
+                            .background(ConnectedHome.Surface).border(1.dp, ConnectedHome.Border, RoundedCornerShape(18.dp)).padding(14.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("Live Dynamic Notch", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Text("Live Dynamic Notch", color = ConnectedHome.Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                                 Text("Show clipboard, files, calls & alerts in the top capsule",
-                                    color = Color(0xFF9699A3), fontSize = 11.sp)
+                                    color = ConnectedHome.Muted, fontSize = 11.sp)
                             }
                             Switch(checked = dynamicNotchEnabled, onCheckedChange = onToggleDynamicNotch)
                         }
                         Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("Notification sync", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Text("Notification sync", color = ConnectedHome.Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                                 Text(if (!notificationSyncEnabled) "Off · choose what to share" else if (notificationAccessGranted) "On · private notifications are filtered" else "Setup required · grant notification access",
-                                    color = Color(0xFF9699A3), fontSize = 11.sp)
+                                    color = ConnectedHome.Muted, fontSize = 11.sp)
                             }
                             TextButton(onClick = onOpenNotificationSettings) {
-                                Text(if (notificationSyncEnabled && notificationAccessGranted) "Manage" else "Set up", color = Color(0xFF0A84FF))
+                                Text(if (notificationSyncEnabled && notificationAccessGranted) "Manage" else "Set up", color = ConnectedHome.Blue)
                             }
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            HomeSectionHeader(
-                title = "Private group",
-                subtitle = when (pairing.role) {
-                    "admin" -> "This device is the admin"
-                    "member" -> "Connected to admin"
-                    else -> "Set up a private group"
-                },
-                icon = Icons.Default.Devices,
-                expanded = showGroupControls,
-                onClick = { showGroupControls = !showGroupControls }
-            )
-            AnimatedVisibility(visible = showGroupControls || pairing.incoming != null || pairing.outgoing.isNotEmpty()) {
+            if (page == "Group") {
                 Column {
                     Spacer(Modifier.height(8.dp))
 
             Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                .background(Color(0xFF14141C)).padding(12.dp)) {
+                .background(ConnectedHome.Surface).padding(12.dp)) {
                 Text(when (pairing.role) {
                     "admin" -> "Admin device · private sync"
                     "member" -> "Connected to admin · private sync"
                     else -> "Private sync is off"
-                }, color = Color.White, fontWeight = FontWeight.SemiBold)
+                }, color = ConnectedHome.Ink, fontWeight = FontWeight.SemiBold)
                 if (pairing.role == "unpaired") {
                     TextButton(onClick = onBecomeAdmin) { Text("Make this device admin") }
                     pairing.incoming?.let { invite ->
                         Text(if (invite.code == null) "${invite.name} wants to connect. Trust this device?"
                             else "Compare code ${invite.code} on both devices. Waiting for admin confirmation.",
-                            color = Color.White)
+                            color = ConnectedHome.Ink)
                         if (invite.code == null) Row {
                             TextButton(onClick = onAcceptInvite) { Text("Trust") }
                             TextButton(onClick = onDeclineInvite) { Text("Decline") }
@@ -1337,7 +1418,7 @@ fun ModernClipScreen(
                 } else {
                     TextButton(onClick = onRelinquishAdmin) { Text("Remove admin role") }
                     pairing.outgoing.forEach { pending ->
-                        Text("${pending.name}: ${pending.code ?: "waiting for approval"}", color = Color.White)
+                        Text("${pending.name}: ${pending.code ?: "waiting for approval"}", color = ConnectedHome.Ink)
                         if (pending.code != null) TextButton(onClick = { onConfirmInvite(pending.requestId) }) {
                             Text("Codes match · connect")
                         }
@@ -1347,22 +1428,39 @@ fun ModernClipScreen(
                 }
             }
 
+            if (page == "Diagnostics") {
+                Text("$totalOnlineCount trusted device(s) online", color = ConnectedHome.Ink)
+                Text("Use the same Wi-Fi network. Allow Nearbind through Windows Firewall. If discovery is unavailable, connect using the other device's IP and port 52520.", color = ConnectedHome.Muted)
+                Button(onClick = onRescan) { Text("Rescan local network") }
+                OutlinedButton(onClick = { showIpDialog = true }) { Text("Add device IP") }
+            }
+            if (page == "About") {
+                Text("Nearbind $installedVersion", color = ConnectedHome.Ink)
+                Text("Clipboard, files and screens across your trusted devices.", color = ConnectedHome.Muted)
+                TextButton(onClick = onOpenPrivacyPolicy) { Text("Privacy policy") }
+            }
+            if (page == "Settings") {
             Spacer(modifier = Modifier.height(12.dp))
 
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFF11141B)).padding(horizontal = 14.dp, vertical = 12.dp),
+                    .background(ConnectedHome.Surface).padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Automatic sharing", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text("New photos & screenshots", color = Color(0xFF9699A3), fontSize = 12.sp)
+                    Text("Automatic sharing", color = ConnectedHome.Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("New photos & screenshots", color = ConnectedHome.Muted, fontSize = 12.sp)
                 }
                 Switch(checked = automaticSharingEnabled, onCheckedChange = onAutomaticSharingChange)
             }
             TextButton(onClick = onOpenPrivacyPolicy) {
-                Text("Privacy policy", color = Color(0xFF0A84FF), fontSize = 12.sp)
+                Text("Nearbind $installedVersion · Privacy policy", color = ConnectedHome.Muted, fontSize = 11.sp)
             }
+                TextButton(onClick = onOpenMediaSettings) { Text("Photo & screenshot preferences") }
+                TextButton(onClick = onOpenNotificationSettings) { Text("Notification & callback permissions") }
+            }
+            if (page == "Devices") {
+            TextButton(onClick = { page = "Group" }) { Text("Private group & pairing requests") }
             // Nearby devices header
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1370,21 +1468,21 @@ fun ModernClipScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Devices, contentDescription = null, tint = Color(0xFF0A84FF), modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Devices, contentDescription = null, tint = ConnectedHome.Blue, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         "Nearby devices",
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp,
-                        color = Color(0xFFF5F5F7)
+                        color = ConnectedHome.Ink
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onRescan) {
-                        Text("Rescan", color = Color(0xFF0A84FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text("Rescan", color = ConnectedHome.Blue, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     }
                     TextButton(onClick = { showIpDialog = true }) {
-                        Text("+ Add IP", color = Color(0xFF0A84FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text("+ Add IP", color = ConnectedHome.Blue, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -1392,7 +1490,15 @@ fun ModernClipScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (peers.isEmpty()) {
+                val cachedPeers = pairing.peers.filter { stored -> peers.none { it.id == stored.id } }
+                cachedPeers.forEach { stored ->
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ConnectedHome.Surface).padding(14.dp)) {
+                        Text(stored.name, color = ConnectedHome.Ink, fontWeight = FontWeight.SemiBold)
+                        Text("Offline · ${stored.host}:${stored.port}", color = ConnectedHome.Muted, fontSize = 12.sp)
+                        Row { TextButton(onClick = onRescan) { Text("Reconnect") }; TextButton(onClick = { onRevoke(stored.id) }) { Text("Remove") } }
+                    }
+                }
+                if (peers.isEmpty() && cachedPeers.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1400,9 +1506,9 @@ fun ModernClipScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(42.dp), tint = Color(0xFF2C2C32))
+                                Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(42.dp), tint = ConnectedHome.Muted)
                                 Spacer(modifier = Modifier.height(10.dp))
-                                Text("Looking for devices on your Wi-Fi...", color = Color(0xFF636366), fontSize = 13.sp)
+                                Text("Looking for devices on your Wi-Fi...", color = ConnectedHome.Muted, fontSize = 13.sp)
                             }
                         }
                 } else {
@@ -1428,53 +1534,64 @@ fun ModernClipScreen(
                     }
                 }
 
+            }
+            }
+            if (page == "Alerts") {
                 if (mirroredNotifications.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Notifications, contentDescription = null, tint = Color(0xFF0A84FF), modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Notifications, contentDescription = null, tint = ConnectedHome.Blue, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Notifications (${mirroredNotifications.size})", fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp, color = Color(0xFFF5F5F7), modifier = Modifier.weight(1f))
-                        TextButton(onClick = onClearMirroredNotifications) { Text("Clear history", color = Color(0xFF0A84FF), fontSize = 12.sp) }
+                            fontSize = 14.sp, color = ConnectedHome.Ink, modifier = Modifier.weight(1f))
+                        TextButton(onClick = onClearMirroredNotifications) { Text("Clear history", color = ConnectedHome.Blue, fontSize = 12.sp) }
                     }
                     mirroredNotifications.forEach { item ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(Color(0xE60E0E14))
-                                .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(16.dp))
+                                .background(ConnectedHome.Surface)
+                                .border(1.dp, ConnectedHome.Border, RoundedCornerShape(16.dp))
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text("${item.appName} · ${item.title}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color.White, maxLines = 1)
+                                Text("${item.appName} · ${item.title}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = ConnectedHome.Ink, maxLines = 1)
                                 Text("${item.sourceName}${if (item.message.isNotBlank()) ": ${item.message}" else ""}",
-                                    fontSize = 11.5.sp, color = Color(0xFF9699A3), maxLines = 2)
+                                    fontSize = 11.5.sp, color = ConnectedHome.Muted, maxLines = 2)
                             }
                             if (item.clearable) {
                                 IconButton(onClick = { onDismissMirroredNotification(item) }, modifier = Modifier.size(30.dp)) {
-                                    Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = Color(0xFF86868B), modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = ConnectedHome.Muted, modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
                     }
                 }
 
+                if (mirroredNotifications.isEmpty()) Text("No notifications yet.", color = ConnectedHome.Muted)
+            }
+            if (page == "Activity") {
+                Box(Modifier.fillMaxWidth()) {
+                    if (fileHistory.isEmpty()) {
+                        Text("File history · Your shared files will appear here", color = ConnectedHome.Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 16.dp))
+                    }
+                }
                 if (fileHistory.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(12.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.FolderOpen, contentDescription = null, tint = Color(0xFFF5F5F7), modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.FolderOpen, contentDescription = null, tint = ConnectedHome.Ink, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("File History (${fileHistory.size})", fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp, color = Color(0xFFF5F5F7), modifier = Modifier.weight(1f))
-                            TextButton(onClick = onClearFileHistory) { Text("Clear history", color = Color(0xFF0A84FF), fontSize = 12.sp) }
+                                fontSize = 14.sp, color = ConnectedHome.Ink, modifier = Modifier.weight(1f))
+                            TextButton(onClick = onClearFileHistory) { Text("Clear history", color = ConnectedHome.Blue, fontSize = 12.sp) }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                     fileHistory.forEach { record ->
@@ -1487,41 +1604,8 @@ fun ModernClipScreen(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(24.dp))
         }
     }
-}
-
-@Composable
-private fun HomeSectionHeader(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    expanded: Boolean,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF141823))
-            .border(1.dp, Color(0x2AFFFFFF), RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, contentDescription = null, tint = Color(0xFF75B5FF), modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            Text(subtitle, color = Color(0xFF9699A3), fontSize = 11.sp, maxLines = 1)
-        }
-        Icon(
-            if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-            contentDescription = if (expanded) "Collapse $title" else "Expand $title",
-            tint = Color(0xFF9699A3),
-            modifier = Modifier.size(20.dp)
-        )
     }
 }
 
@@ -1542,8 +1626,8 @@ fun DeviceTile(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xE60E0E14))
-            .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(18.dp))
+            .background(ConnectedHome.Surface)
+            .border(1.dp, ConnectedHome.Border, RoundedCornerShape(18.dp))
             .padding(14.dp)
     ) {
         Row(
@@ -1554,7 +1638,7 @@ fun DeviceTile(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(Color(0x1A0A84FF)),
+                    .background(ConnectedHome.Tint),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -1565,18 +1649,18 @@ fun DeviceTile(
                     },
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
-                    tint = Color(0xFF0A84FF)
+                    tint = ConnectedHome.Blue
                 )
             }
 
             Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(peer.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Color.White, maxLines = 1)
+                Text(peer.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = ConnectedHome.Ink, maxLines = 1)
                 Text(
                     if (peer.port == 52520) "${peer.os.uppercase()} • ${peer.host}" else "${peer.os.uppercase()} • ${peer.host}:${peer.port}",
                     fontSize = 11.5.sp,
-                    color = Color(0xFF86868B), maxLines = 1
+                    color = ConnectedHome.Muted, maxLines = 1
                 )
             }
         }
@@ -1588,7 +1672,7 @@ fun DeviceTile(
                 enabled = trusted || canInvite,
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF)),
+                colors = ButtonDefaults.buttonColors(containerColor = ConnectedHome.Blue),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
             ) {
                 Text(if (trusted) "Send" else if (canInvite) "Pair device" else "Pair device", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -1598,7 +1682,7 @@ fun DeviceTile(
             if (trusted && peerIsDesktop) Button(
                 onClick = onSharePhoneScreen, modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF252A38)),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF526079)),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
             ) { Text("Share screen", fontSize = 12.sp, maxLines = 1) }
         }
@@ -1624,7 +1708,7 @@ fun FileHistoryTile(
     val isImage = ext in listOf("jpg", "jpeg", "png", "heic", "heif", "webp", "gif", "bmp")
     val isPdf = ext == "pdf"
     val isReceived = record.direction == "RECEIVED"
-    val statusColor = if (isReceived) Color(0xFF30D158) else Color(0xFF0A84FF)
+    val statusColor = if (isReceived) Color(0xFF30D158) else ConnectedHome.Blue
     val sizeText = android.text.format.Formatter.formatShortFileSize(
         androidx.compose.ui.platform.LocalContext.current,
         record.byteCount
@@ -1643,8 +1727,8 @@ fun FileHistoryTile(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xE60E0E14))
-            .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(16.dp))
+            .background(ConnectedHome.Surface)
+            .border(1.dp, ConnectedHome.Border, RoundedCornerShape(16.dp))
             .clickable { onOpen() }
             .padding(12.dp)
     ) {
@@ -1656,7 +1740,7 @@ fun FileHistoryTile(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0x240A84FF)),
+                    .background(ConnectedHome.Tint),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -1666,7 +1750,7 @@ fun FileHistoryTile(
                         else -> Icons.Default.Description
                     },
                     contentDescription = null,
-                    tint = Color(0xFF0A84FF),
+                    tint = ConnectedHome.Blue,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -1679,7 +1763,7 @@ fun FileHistoryTile(
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.5.sp,
-                    color = Color.White,
+                    color = ConnectedHome.Ink,
                     maxLines = 1
                 )
                 Text(
@@ -1691,7 +1775,7 @@ fun FileHistoryTile(
             }
 
             TextButton(onClick = onResend, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text("Resend", fontSize = 12.sp, color = Color(0xFF8CBFFF))
+                Text("Resend", fontSize = 12.sp, color = ConnectedHome.Blue)
             }
             IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
                 Icon(
@@ -1704,3 +1788,5 @@ fun FileHistoryTile(
         }
     }
 }
+
+private fun isDesktopPlatform(os: String): Boolean = listOf("win", "mac", "darwin", "linux").any { os.contains(it, true) }

@@ -90,14 +90,14 @@ async function getBrowserName() {
 async function resolveDesktopEndpoint() {
   try {
     const res = await fetch(`${activeBaseUrl}/api/ping`, { cache: "no-store", headers: { "X-ClipShare-Extension": "1" } });
-    if (res.ok) return activeBaseUrl;
+    if (res.ok && (await res.json()).capabilities?.mediaControl) return activeBaseUrl;
   } catch (_) {}
 
   for (const p of CANDIDATE_PORTS) {
     const candidate = `http://127.0.0.1:${p}`;
     try {
       const res = await fetch(`${candidate}/api/ping`, { cache: "no-store", headers: { "X-ClipShare-Extension": "1" } });
-      if (res.ok) {
+      if (res.ok && (await res.json()).capabilities?.mediaControl) {
         activeBaseUrl = candidate;
         return candidate;
       }
@@ -132,7 +132,7 @@ async function pushSessionsToDesktop() {
   const sessions = [];
   let changedMap = false;
   for (const [key, entry] of tabSessions.entries()) {
-    if (now - entry.seenAt > 60000 && !entry.playing) {
+    if (now - entry.seenAt > 90000) {
       tabSessions.delete(key);
       changedMap = true;
       continue;
@@ -393,7 +393,7 @@ if (api.runtime.onStartup) {
 }
 
 if (api.alarms) {
-  api.alarms.create("clipshare-media-keepalive", { periodInMinutes: 0.4 });
+  api.alarms.create("clipshare-media-keepalive", { periodInMinutes: 0.5 });
   api.alarms.onAlarm.addListener((alarm) => {
     if (alarm && alarm.name === "clipshare-media-keepalive") {
       startCommandLongPoll();

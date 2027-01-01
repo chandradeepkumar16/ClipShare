@@ -14,10 +14,10 @@ api.runtime.sendMessage({ type: "CLIPSHARE_POPUP_STATUS" }, (res) => {
   browser.textContent = res.browserName || "";
   if (res.connected) {
     dot.style.background = "#30D158";
-    status.textContent = "Connected to Notch";
+    status.textContent = "Connected to Nearbind";
   } else {
     dot.style.background = "#FF453A";
-    status.textContent = "NearBind App Not Running";
+    status.textContent = "Nearbind app not running";
   }
 
   const sessions = Array.isArray(res.sessions) ? res.sessions : [];

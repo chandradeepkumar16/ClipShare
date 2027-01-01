@@ -26,9 +26,15 @@ public class CoreAudioHelper {
 
     [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     internal interface IMMDeviceEnumerator {
-        int NotImpl1();
+        [PreserveSig] int EnumAudioEndpoints(int dataFlow, uint stateMask, out IMMDeviceCollection devices);
         [PreserveSig]
         int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppDevice);
+    }
+
+    [Guid("0BD7A1BE-7A1A-44DB-8397-C0A6F926DF2D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IMMDeviceCollection {
+        [PreserveSig] int GetCount(out uint count);
+        [PreserveSig] int Item(uint index, out IMMDevice device);
     }
 
     [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -168,7 +174,7 @@ public class CoreAudioHelper {
         [PreserveSig] int GetSession(int SessionCount, out IAudioSessionControl Session);
     }
 
-    [Guid("77AA99A0-1BD6-484F-8B73-2C6DFFE856DD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     internal interface IAudioSessionManager2 {
         [PreserveSig] int NotImpl1();
         [PreserveSig] int NotImpl2();
@@ -183,18 +189,27 @@ public class CoreAudioHelper {
 
     public static System.Collections.Generic.List<ActiveAudioSessionInfo> GetActiveAudioSessions() {
         var results = new System.Collections.Generic.List<ActiveAudioSessionInfo>();
+        var seen = new System.Collections.Generic.HashSet<uint>();
+        IMMDeviceCollection devices = null;
+        IMMDeviceEnumerator enumerator = null;
         try {
-            var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
-            IMMDevice dev;
-            if (enumerator.GetDefaultAudioEndpoint(0, 1, out dev) != 0 || dev == null) return results;
+            enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
+            // A browser may be routed to headphones/HDMI rather than the default output.
+            if (enumerator.EnumAudioEndpoints(0, 1, out devices) != 0 || devices == null) return results;
+            uint deviceCount;
+            if (devices.GetCount(out deviceCount) != 0) return results;
+            for (uint deviceIndex = 0; deviceIndex < deviceCount; deviceIndex++) {
+            IMMDevice dev = null;
+            object mgrObj = null;
+            IAudioSessionEnumerator sessEnum = null;
+            try {
+            if (devices.Item(deviceIndex, out dev) != 0 || dev == null) continue;
             var IID_IAudioSessionManager2 = typeof(IAudioSessionManager2).GUID;
-            object mgrObj;
-            if (dev.Activate(ref IID_IAudioSessionManager2, 23, IntPtr.Zero, out mgrObj) != 0 || mgrObj == null) return results;
+            if (dev.Activate(ref IID_IAudioSessionManager2, 23, IntPtr.Zero, out mgrObj) != 0 || mgrObj == null) continue;
             var mgr = (IAudioSessionManager2)mgrObj;
-            IAudioSessionEnumerator sessEnum;
-            if (mgr.GetSessionEnumerator(out sessEnum) != 0 || sessEnum == null) return results;
+            if (mgr.GetSessionEnumerator(out sessEnum) != 0 || sessEnum == null) continue;
             int count = 0;
-            if (sessEnum.GetCount(out count) != 0) return results;
+            if (sessEnum.GetCount(out count) != 0) continue;
             for (int i = 0; i < count; i++) {
                 IAudioSessionControl ctl = null;
                 try {
@@ -206,6 +221,7 @@ public class CoreAudioHelper {
                     if (ctl2.IsSystemSoundsSession() == 0) continue;
                     uint pid = 0;
                     if (ctl2.GetProcessId(out pid) != 0 || pid == 0) continue;
+                    if (!seen.Add(pid)) continue;
                     float peak = 0.0f;
                     var meter = ctl as IAudioMeterInformation;
                     if (meter != null) {
@@ -219,7 +235,16 @@ public class CoreAudioHelper {
                     if (ctl != null) { try { Marshal.ReleaseComObject(ctl); } catch {} }
                 }
             }
-        } catch {}
+            } catch {} finally {
+                if (sessEnum != null) Marshal.ReleaseComObject(sessEnum);
+                if (mgrObj != null) Marshal.ReleaseComObject(mgrObj);
+                if (dev != null) Marshal.ReleaseComObject(dev);
+            }
+            }
+        } catch {} finally {
+            if (devices != null) Marshal.ReleaseComObject(devices);
+            if (enumerator != null) Marshal.ReleaseComObject(enumerator);
+        }
         return results;
     }
 
@@ -281,7 +306,7 @@ function Resolve-ThumbnailBase64($thumbRef) {
 
 $mgr = $null
 try {
-    [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media, ContentType = WindowsRuntime] | Out-Null
+    [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime] | Out-Null
     $op = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()
     $m = $asTask.MakeGenericMethod([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
     $task = $m.Invoke($null, @($op))

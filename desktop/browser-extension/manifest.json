@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "NearBind Universal Media Bridge",
-  "version": "1.1.0",
-  "description": "Connects browser audio and video playback (YouTube, Netflix, Spotify Web, HTML5 media) to the NearBind Notch on macOS and Windows.",
+  "name": "Nearbind Universal Media Bridge",
+  "version": "1.1.1",
+  "description": "Connects browser audio and video playback (YouTube, Netflix, Spotify Web, HTML5 media) to the Nearbind Notch on macOS and Windows.",
   "permissions": [
     "tabs",
     "scripting",
@@ -31,7 +31,7 @@
   ],
   "icons": {"16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png"},
   "action": {
-    "default_title": "NearBind Media Bridge",
+    "default_title": "Nearbind Media Bridge",
     "default_icon": {"16": "icons/icon-16.png", "32": "icons/icon-32.png"},
     "default_popup": "popup.html"
   }

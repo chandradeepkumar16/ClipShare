@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Shortcut, [string]$AppId = 'ClipShare.Desktop', [string]$DisplayName = 'ClipShare')
+param([Parameter(Mandatory=$true)][string]$Shortcut, [string]$AppId = 'ClipShare.Desktop', [string]$DisplayName = 'Nearbind')
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;

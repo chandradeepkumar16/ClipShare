@@ -47,10 +47,10 @@ class CallbackActivity : ComponentActivity() {
     private var setup = false
     private var kind = "phone"
     private var enableAfterPermission = false
-    private val backgroundColor = Color(0xFF07080D)
-    private val panelColor = Color(0xFF101117)
-    private val mutedColor = Color(0xFF92949E)
-    private val blue = Color(0xFF0A84FF)
+    private val backgroundColor get() = ConnectedHome.Canvas
+    private val panelColor get() = ConnectedHome.Surface
+    private val mutedColor get() = ConnectedHome.Muted
+    private val blue get() = ConnectedHome.Blue
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (enableAfterPermission) CallbackManager.setEnabled(this, CallbackManager.allowed(this, Manifest.permission.CALL_PHONE))
@@ -72,11 +72,12 @@ class CallbackActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ConnectedHome.load(this)
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
+            isAppearanceLightStatusBars = !ConnectedHome.isDark
+            isAppearanceLightNavigationBars = !ConnectedHome.isDark
         }
         number = savedInstanceState?.getString("number") ?: intent.getStringExtra("phone_number").orEmpty()
         name = savedInstanceState?.getString("name") ?: intent.getStringExtra("display_name").orEmpty()
@@ -87,11 +88,7 @@ class CallbackActivity : ComponentActivity() {
         setup = intent.getBooleanExtra("setup_only", false)
         refreshPermissions()
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(
-                primary = blue, onPrimary = Color.White, background = backgroundColor,
-                surface = panelColor, onSurface = Color.White, onBackground = Color.White,
-                onSurfaceVariant = mutedColor, outline = Color(0xFF2A2B32)
-            )) { CallbackScreen() }
+            NearBindTheme { CallbackScreen() }
         }
     }
     override fun onResume() { super.onResume(); refreshPermissions() }
@@ -112,7 +109,7 @@ class CallbackActivity : ComponentActivity() {
     @Composable
     private fun Panel(content: @Composable ColumnScope.() -> Unit) {
         Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, Color(0xFF27282F)),
+            border = BorderStroke(1.dp, ConnectedHome.Border),
             colors = CardDefaults.cardColors(containerColor = panelColor)) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
         }
@@ -130,7 +127,7 @@ class CallbackActivity : ComponentActivity() {
                         IconButton(onClick = { finish() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
                         Column(Modifier.weight(1f).padding(start = 6.dp)) {
                             Text("Callbacks", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                            Text("NearBind · your connected phone", fontSize = 12.sp, color = mutedColor)
+                            Text("Nearbind · your connected phone", fontSize = 12.sp, color = mutedColor)
                         }
                     }
                     if (preview) Panel {
@@ -156,7 +153,7 @@ class CallbackActivity : ComponentActivity() {
                     Panel {
                         Text("Permissions", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                         PermissionLine("Phone calls", "Required for SIM callbacks", phoneAllowed, false)
-                        HorizontalDivider(color = Color(0xFF27282F))
+                        HorizontalDivider(color = ConnectedHome.Border)
                         PermissionLine("Contact matching", "Optional · match saved caller names", contactsAllowed, true)
                         Text("Contacts are matched locally. NearBind does not upload your address book.", color = mutedColor, fontSize = 13.sp)
                         if (!callbacksEnabled || !phoneAllowed) {

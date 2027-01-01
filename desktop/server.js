@@ -45,7 +45,7 @@ const { callbackPayload } = require('./callback-payload');
 const { EXTENSION_ROUTES, isLocalHost, originPolicy, validToken } = require('./local-auth');
 
 const PORT = Number(process.env.NEARBIND_PORT || 52520);
-const BUILD_ID = 'phase3-3.0.10';
+const BUILD_ID = 'phase3-3.0.16';
 const NOTCH_ON_STARTUP = process.argv.includes('--notch-on-startup');
 const LOCAL_SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
 
@@ -711,14 +711,20 @@ app.get('/api/ping', (req, res) => {
     port: PORT,
     localIp: getLocalIPv4(),
     version: 1,
-    appVersion: '3.0.10',
+    appVersion: '3.0.16',
     buildId: BUILD_ID,
     capabilities: { files: true, groups: true, pcScreen: true, pcInput: true, notch: true, mediaControl: true, notifications: true, phoneProjection: true }
   });
 });
 
 app.get('/api/devices', (req, res) => {
-  const nearby = Array.from(discoveredPeers.values());
+  const nearby = Array.from(discoveredPeers.values()).map(peer => ({ ...peer, online: true }));
+  if (isLocalRequest(req)) {
+    const ids = new Set(nearby.map(peer => peer.id));
+    for (const peer of pairing.peers.values()) if (!ids.has(peer.id)) {
+      nearby.push({ id: peer.id, name: peer.name, os: 'device', address: peer.host, port: peer.port || PORT, online: false });
+    }
+  }
   res.json((isLocalRequest(req) ? nearby : nearby.filter(p => pairing.isTrusted(p.id)))
     .map(p => ({ ...p, trusted: pairing.isTrusted(p.id) })));
 });
@@ -1308,7 +1314,7 @@ app.post('/api/send-direct', async (req, res) => {
   }
 
   const dest = fwdTargetId ? peerObj : { ...peerObj, port: Number(port) || peerObj.port };
-  const success = await sendToSinglePeer(dest, text, crypto.randomUUID().slice(0, 8), false, DEVICE_NAME, fwdTargetId);
+  const success = await sendToSinglePeer(dest, text, crypto.randomUUID().slice(0, 8), false, DEVICE_NAME, fwdTargetId || dest.id);
   emitNotchActivity({
     title: success ? 'Sent Text' : 'Send Failed',
     subtitle: success ? `To ${label}` : `Could not reach ${label}`,
@@ -1446,7 +1452,7 @@ dispatchSystemNotification(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
   '-Action', 'remove', '-Group', 'clipshare-notifications']);
 function showActivityNotification(notice) {
   dispatchSystemNotification(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(appDir, 'native-notification.ps1'),
-    '-AppName', 'NearBind', '-Title', notice.title, '-Body', notice.body,
+    '-AppName', 'Nearbind', '-Title', notice.title, '-Body', notice.body,
     '-Tag', crypto.randomUUID().replace(/-/g, '').slice(0, 16), '-Group', 'nearbind-activity']);
 }
 function showMirroredNotification(item) {
@@ -2326,6 +2332,7 @@ function mergeMediaSessions(smtcData) {
     if (Boolean(a.isActiveTab) !== Boolean(b.isActiveTab)) return a.isActiveTab ? -1 : 1;
     return (Number(b.updatedAtMs) || 0) - (Number(a.updatedAtMs) || 0);
   });
+  if (selectedMediaSessionId && !merged.some(s => s.sessionId === selectedMediaSessionId)) selectedMediaSessionId = '';
 
   if (merged.length === 0) {
     cachedArtworkKey = '';
@@ -2354,14 +2361,8 @@ function mergeMediaSessions(smtcData) {
     return cachedMediaState;
   }
 
-  // Prefer the active browser tab when it supplies artwork. Windows SMTC often
-  // reports the same YouTube/Hotstar/Netflix playback as a generic music
-  // session with only a note icon; the extension has the page thumbnail.
-  const browserArtwork = merged.find(s =>
-    s.sourceType === 'extension' && s.isActiveTab && s.artworkUrl
-  );
-  const primary = browserArtwork || merged.find(s => s.sessionId === selectedMediaSessionId) || merged[0];
-  selectedMediaSessionId = primary.sessionId;
+  // Explicit source selection wins; otherwise choose the playing session first.
+  const primary = merged.find(s => s.sessionId === selectedMediaSessionId) || merged[0];
   const trackKey = `${primary.app || primary.browserOrApp || ''}|${primary.title || ''}|${primary.artist || ''}`;
 
   cachedMediaState = {
@@ -2408,6 +2409,9 @@ function queryMediaState(action = 'status', value = -1, forceArt = false, sessio
 
     pruneStaleBrowserClients();
     const targetSid = sessionId || selectedMediaSessionId || cachedMediaState.sessionId;
+    if (action !== 'status' && String(targetSid).startsWith('ext:') && !sessionOwnerClient.has(targetSid)) {
+      return reject(new Error('Browser media session is no longer connected'));
+    }
     if (action && action !== 'status' && targetSid && sessionOwnerClient.has(targetSid)) {
       const cid = sessionOwnerClient.get(targetSid);
       const normAction = action === 'setvol' ? 'set_media_volume' : action;
@@ -2421,7 +2425,7 @@ function queryMediaState(action = 'status', value = -1, forceArt = false, sessio
       return resolve(cachedMediaState);
     }
     const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', MEDIA_PS_SCRIPT, '-Action', action];
-    if (sessionId) args.push('-SessionId', sessionId);
+    if (targetSid) args.push('-SessionId', targetSid);
     if (value >= 0) args.push('-Value', String(value));
     if (position >= 0) args.push('-Position', String(position));
     if (forceArt) args.push('-WithArt');
@@ -2455,7 +2459,7 @@ function queryMediaState(action = 'status', value = -1, forceArt = false, sessio
         console.warn(`[media] status query failed: ${err ? err.message : 'invalid response'}; retrying in 3s`);
       }
       if (action !== 'status') return reject(new Error(err ? err.message : 'Media control returned no valid response'));
-      resolve(cachedMediaState);
+      resolve(mergeMediaSessions({ volume: cachedMediaState.volume, muted: cachedMediaState.muted, sessions: [] }));
     });
   });
   if (action !== 'status') return query;
@@ -2490,7 +2494,7 @@ app.post('/api/media/browser-sessions', (req, res) => {
   mergeMediaSessions({
     volume: cachedMediaState.volume,
     muted: cachedMediaState.muted,
-    sessions: (cachedMediaState.sessions || []).filter(s => s.sourceType === 'smtc')
+    sessions: (cachedMediaState.sessions || []).filter(s => s.sourceType !== 'extension')
   });
 
   res.json({ ok: true, commands: queued });
@@ -2518,12 +2522,12 @@ app.get('/api/media/browser-commands', (req, res) => {
       set.delete(finish);
       if (set.size === 0) browserLongPollWaiters.delete(clientId);
     }
-    res.json({ commands: cmds || [] });
+    if (!res.destroyed && !res.writableEnded) res.json({ commands: cmds || [] });
   };
 
   if (!browserLongPollWaiters.has(clientId)) browserLongPollWaiters.set(clientId, new Set());
   browserLongPollWaiters.get(clientId).add(finish);
-  req.on('close', () => finish([]));
+  res.on('close', () => { if (!resolved) finish([]); });
   timer = setTimeout(() => finish([]), waitMs);
 });
 
@@ -3524,6 +3528,7 @@ function getLocalIPv4() {
 }
 
 function startBonjourDiscovery() {
+  if (process.env.NEARBIND_HEADLESS === '1') return;
   // Never advertise an instance that failed to bind the real HTTP endpoint.
   try {
     const publishedService = bonjour.publish({

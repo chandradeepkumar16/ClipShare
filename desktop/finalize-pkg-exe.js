@@ -26,9 +26,9 @@ function writeAll(fd, buffer, position) {
     await rcedit(executable, {
       icon,
       'version-string': {
-        ProductName: 'NearBind',
-        FileDescription: 'NearBind desktop companion',
-        CompanyName: 'NearBind',
+        ProductName: 'Nearbind',
+        FileDescription: 'Nearbind',
+        CompanyName: 'Nearbind',
         OriginalFilename: 'NearBind.exe',
       },
       'file-version': '1.0.0.0',

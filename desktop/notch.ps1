@@ -151,7 +151,7 @@ $xaml = @'
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         WindowStyle="None" AllowsTransparency="True" Background="{x:Null}"
         Topmost="True" ShowInTaskbar="False" ResizeMode="NoResize" ShowActivated="False"
-        Width="352" SizeToContent="Height" Title="NearBind Notch"
+        Width="352" SizeToContent="Height" Title="Nearbind"
         WindowStartupLocation="Manual" UseLayoutRounding="True" SnapsToDevicePixels="True"
         FontFamily="Segoe UI Variable Text, Segoe UI">
   <Window.Resources>
@@ -404,7 +404,7 @@ $xaml = @'
                 <Image x:Name="CollapsedArtImage" Stretch="UniformToFill"/>
               </Border>
               <Ellipse x:Name="CollapsedStatusDot" Width="7" Height="7" Fill="#30D158" Margin="0,0,6,0" VerticalAlignment="Center"/>
-              <TextBlock x:Name="CollapsedLeftLabel" Text="NearBind" Foreground="#EBFFFFFF" FontSize="11" FontWeight="SemiBold"
+              <TextBlock x:Name="CollapsedLeftLabel" Text="Nearbind" Foreground="#EBFFFFFF" FontSize="11" FontWeight="SemiBold"
                          VerticalAlignment="Center" MaxWidth="92" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
 
@@ -433,7 +433,7 @@ $xaml = @'
           <Grid x:Name="PeekHeader" Visibility="Collapsed" Margin="16,0,16,0" Panel.ZIndex="2">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
               <Ellipse x:Name="PeekDot" Width="7" Height="7" Fill="#30D158" Margin="0,0,6,0" VerticalAlignment="Center"/>
-              <TextBlock Text="NearBind" Foreground="#E5FFFFFF" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              <TextBlock Text="Nearbind" Foreground="#E5FFFFFF" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
             </StackPanel>
             <TextBlock x:Name="PeekRightMeta" Text="0 linked" Foreground="#A6FFFFFF" FontSize="10.5" FontWeight="Medium"
                        HorizontalAlignment="Right" VerticalAlignment="Center"/>
@@ -1063,7 +1063,7 @@ $xaml = @'
 
 $reader = [System.Xml.XmlReader]::Create([System.IO.StringReader]::new($xaml))
 $win = [System.Windows.Markup.XamlReader]::Load($reader)
-$win.Title = "NearBind Notch"
+$win.Title = "Nearbind"
 $nearbindIcon = Join-Path $PSScriptRoot 'public\icon.png'
 if (Test-Path -LiteralPath $nearbindIcon) {
     $win.Icon = [System.Windows.Media.Imaging.BitmapImage]::new([Uri]$nearbindIcon)

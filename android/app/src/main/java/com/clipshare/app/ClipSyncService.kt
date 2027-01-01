@@ -81,7 +81,7 @@ class ClipSyncService : Service() {
     val groupConnectionState = MutableStateFlow(GroupConnectionState.DISCONNECTED)
     val groupMembers = MutableStateFlow<List<GroupDeviceInfo>>(emptyList())
     @Volatile private var connectionStatusText = "Not connected to a group"
-    @Volatile private var idleNotchTitle = "NearBind"
+    @Volatile private var idleNotchTitle = "Nearbind"
     @Volatile private var idleNotchBadge = "LAN"
     @Volatile private var transientNotchEventActive = false
     @Volatile private var activeCallNotch: MirroredNotificationItem? = null
@@ -214,7 +214,7 @@ class ClipSyncService : Service() {
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                     val notification = NotificationCompat.Builder(this@ClipSyncService, "clipshare_pairing")
                         .setSmallIcon(android.R.drawable.stat_sys_warning)
-                        .setContentTitle("NearBind trust request")
+                        .setContentTitle("Nearbind trust request")
                         .setContentText("${invite.name} wants to pair with this device")
                         .setContentIntent(open).setAutoCancel(true)
                         .setPriority(NotificationCompat.PRIORITY_HIGH).build()
@@ -487,7 +487,7 @@ class ClipSyncService : Service() {
         if (::trustStore.isInitialized && !trustStore.isDynamicNotchEnabled() && actionKind != "ring") {
             return
         }
-        val cleanTitle = title.trim().take(48).ifBlank { "NearBind" }
+        val cleanTitle = title.trim().take(48).ifBlank { "Nearbind" }
         val cleanText = text.trim().take(100)
         val effectiveBadge = badge.ifBlank { notchCriticalText(cleanTitle) }
         val generation = notchEventGeneration.incrementAndGet()
@@ -544,7 +544,7 @@ class ClipSyncService : Service() {
             !networkAvailable -> "Group offline · waiting for network"
             else -> "Reconnecting to group"
         }
-        idleNotchTitle = if (onlineCount > 0) "NearBind Connected" else "NearBind"
+        idleNotchTitle = if (onlineCount > 0) "Nearbind Connected" else "Nearbind"
         idleNotchBadge = if (onlineCount > 0) "$onlineCount Live" else "LAN"
         groupConnectionState.value = when {
             onlineCount > 0 -> GroupConnectionState.CONNECTED
@@ -727,10 +727,10 @@ class ClipSyncService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 "clipshare_persistent_service",
-                "NearBind Persistent Status",
+                "Nearbind Persistent Status",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Keeps NearBind active and prevents notification dismissal"
+                description = "Keeps Nearbind active and prevents notification dismissal"
                 setShowBadge(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 setSound(null, null)
@@ -768,7 +768,7 @@ class ClipSyncService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
         val builder = NotificationCompat.Builder(this, "clipshare_persistent_service")
-            .setContentTitle(if (notchEnabled || actionKind == "ring") title else "NearBind")
+            .setContentTitle(if (notchEnabled || actionKind == "ring") title else "Nearbind")
             .setContentText(if (notchEnabled || actionKind == "ring") text else "Background sync active")
             .setSmallIcon(R.drawable.ic_nearbind_status)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -808,7 +808,7 @@ class ClipSyncService : Service() {
             }
         } else {
             builder.addAction(android.R.drawable.ic_menu_send, "📤 Send Clipboard", pIntent)
-            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Quit NearBind", quitIntent)
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Quit Nearbind", quitIntent)
         }
 
         if (Build.VERSION.SDK_INT >= 34) {
@@ -827,7 +827,7 @@ class ClipSyncService : Service() {
     }
 
     private fun notchCriticalText(title: String): String = when {
-        title == "NearBind" -> idleNotchBadge
+        title == "Nearbind" -> idleNotchBadge
         title.contains("clipboard", ignoreCase = true) -> "Clipboard"
         title.contains("call", ignoreCase = true) -> "Call"
         title.contains("ring", ignoreCase = true) || title.contains("find my", ignoreCase = true) -> "Ring"

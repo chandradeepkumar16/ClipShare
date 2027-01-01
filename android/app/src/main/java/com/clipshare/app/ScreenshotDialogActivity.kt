@@ -59,7 +59,7 @@ class ScreenshotDialogActivity : Activity() {
             setPadding(0, 24, 0, 0)
             setOnCheckedChangeListener { _, checked -> alwaysAccept = checked }
         })
-        approvalDialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+        approvalDialog = AlertDialog.Builder(nearbindDialogContext(this))
             .setTitle("📸 New Screenshot")
             .setView(layout)
             .setCancelable(false)

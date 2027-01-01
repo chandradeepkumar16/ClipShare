@@ -47,6 +47,7 @@ foreach($name in @('NearBind.exe','icon.ico','clipboard_monitor.ps1','toast.ps1'
  Copy-Item (Join-Path $root "desktop\$name") $stage -Force
 }
 Copy-Item (Join-Path $root 'desktop\public') $stage -Recurse -Force
+Copy-Item (Join-Path $root 'desktop\browser-extension') $stage -Recurse -Force
 $sdk=Get-ChildItem 'E:\NearBind\phase-1\msix\tools\sdk' -Filter makeappx.exe -Recurse | Where-Object FullName -Match '\\x64\\' | Select-Object -First 1 -ExpandProperty FullName
 if(!$sdk){throw 'Install the Windows SDK and configure the MakeAppx path in this script'}
 & $sdk pack /d $stage /p (Join-Path $artifacts 'Nearbind-Phase3-Store-x64.msix') /o

@@ -1,5 +1,6 @@
 package com.clipshare.app
 
+import androidx.compose.ui.graphics.toArgb
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.graphics.Typeface
@@ -76,10 +77,11 @@ class TouchpadActivity : Activity() {
     private var capsView: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ConnectedHome.load(this)
         super.onCreate(savedInstanceState)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF0F172A.toInt()))
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(ConnectedHome.Canvas.toArgb()))
         if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
@@ -93,7 +95,7 @@ class TouchpadActivity : Activity() {
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.HORIZONTAL
-        root.setBackgroundColor(0xFF0F172A.toInt())
+        root.setBackgroundColor(ConnectedHome.Canvas.toArgb())
         root.fitsSystemWindows = false
         root.setPadding(dp(12f), dp(6f), dp(48f), dp(6f))
 
@@ -102,13 +104,13 @@ class TouchpadActivity : Activity() {
         leftPanel.orientation = LinearLayout.VERTICAL
 
         val trackpad = FrameLayout(this)
-        val trackBg = GradientDrawable().apply { setColor(0xFF1E293B.toInt()); cornerRadius = dp(12f).toFloat() }
+        val trackBg = GradientDrawable().apply { setColor(ConnectedHome.Surface.toArgb()); cornerRadius = dp(12f).toFloat() }
         trackpad.background = trackBg
         val touchView = View(this)
         touchView.setOnTouchListener { _, event -> handleTouch(event) }
         trackpad.addView(touchView, FrameLayout.LayoutParams(-1, -1))
         val lbl = TextView(this).apply {
-            text = "⬚ Desktop Trackpad"; setTextColor(0x66FFFFFF.toInt()); textSize = 13f; gravity = Gravity.CENTER
+            text = "⬚ Desktop Trackpad"; setTextColor(ConnectedHome.Muted.toArgb()); textSize = 13f; gravity = Gravity.CENTER
         }
         trackpad.addView(lbl, FrameLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER })
 
@@ -163,7 +165,7 @@ class TouchpadActivity : Activity() {
         root.addView(kbPanel, LinearLayout.LayoutParams(0, -1, 0.62f))
         val sessionRoot = FrameLayout(this)
         sessionRoot.addView(root, FrameLayout.LayoutParams(-1, -1))
-        sessionRoot.setBackgroundColor(0xFF0F172A.toInt())
+        sessionRoot.setBackgroundColor(ConnectedHome.Canvas.toArgb())
         sessionRoot.fitsSystemWindows = false
         val stopControl = makeBtn("×") { finish() }.apply { contentDescription = "Stop remote control"; textSize = 22f }
         sessionRoot.addView(stopControl, FrameLayout.LayoutParams(dp(34f),dp(34f), Gravity.TOP or Gravity.RIGHT).apply {
@@ -220,12 +222,12 @@ class TouchpadActivity : Activity() {
     private fun makeBtn(label: String, onClick: () -> Unit): TextView {
         return TextView(this).apply {
             text = label; gravity = Gravity.CENTER; textSize = 11f; isSingleLine = true
-            setTextColor(0xFFE2E8F0.toInt()); typeface = Typeface.DEFAULT_BOLD
-            background = GradientDrawable().apply { setColor(0xFF334155.toInt()); cornerRadius = dp(8f).toFloat() }
+            setTextColor(ConnectedHome.Ink.toArgb()); typeface = Typeface.DEFAULT_BOLD
+            background = GradientDrawable().apply { setColor(ConnectedHome.Surface.toArgb()); cornerRadius = dp(8f).toFloat() }
             setOnClickListener { onClick() }
             setOnTouchListener { v, e ->
-                if (e.action == MotionEvent.ACTION_DOWN) (v.background as? GradientDrawable)?.setColor(0xFF4F6B8A.toInt())
-                if (e.action == MotionEvent.ACTION_UP || e.action == MotionEvent.ACTION_CANCEL) (v.background as? GradientDrawable)?.setColor(0xFF334155.toInt())
+                if (e.action == MotionEvent.ACTION_DOWN) (v.background as? GradientDrawable)?.setColor(ConnectedHome.Tint.toArgb())
+                if (e.action == MotionEvent.ACTION_UP || e.action == MotionEvent.ACTION_CANCEL) (v.background as? GradientDrawable)?.setColor(ConnectedHome.Surface.toArgb())
                 v.invalidate(); false
             }
         }
@@ -240,17 +242,17 @@ class TouchpadActivity : Activity() {
                 "Space" -> 12f
                 else -> 14f
             }
-            setTextColor(0xFFE2E8F0.toInt())
+            setTextColor(ConnectedHome.Ink.toArgb())
             typeface = Typeface.DEFAULT_BOLD
-            background = GradientDrawable().apply { setColor(0xFF334155.toInt()); cornerRadius = dp(5f).toFloat() }
+            background = GradientDrawable().apply { setColor(ConnectedHome.Surface.toArgb()); cornerRadius = dp(5f).toFloat() }
             isClickable = true; isFocusable = true
             setOnClickListener { onKeyPress(label) }
             setOnTouchListener { v, e ->
                 when (e.action) {
-                    MotionEvent.ACTION_DOWN -> (v.background as? GradientDrawable)?.setColor(0xFF4F6B8A.toInt())
+                    MotionEvent.ACTION_DOWN -> (v.background as? GradientDrawable)?.setColor(ConnectedHome.Tint.toArgb())
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         val active = when (label) { "⇧" -> shiftOn; "Caps" -> capsOn; "Ctrl" -> ctrlOn; "Alt" -> altOn; else -> false }
-                        (v.background as? GradientDrawable)?.setColor(if (active) 0xFF3B82F6.toInt() else 0xFF334155.toInt())
+                        (v.background as? GradientDrawable)?.setColor(if (active) ConnectedHome.Tint.toArgb() else ConnectedHome.Surface.toArgb())
                     }
                 }
                 v.invalidate(); false
@@ -299,7 +301,7 @@ class TouchpadActivity : Activity() {
     }
 
     private fun updateMod(v: TextView?, on: Boolean) {
-        v?.let { (it.background as? GradientDrawable)?.setColor(if (on) 0xFF3B82F6.toInt() else 0xFF334155.toInt()); it.invalidate() }
+        v?.let { (it.background as? GradientDrawable)?.setColor(if (on) ConnectedHome.Tint.toArgb() else ConnectedHome.Surface.toArgb()); it.invalidate() }
     }
 
     private fun signHttpHeaders(method: String, path: String): Map<String, String>? {

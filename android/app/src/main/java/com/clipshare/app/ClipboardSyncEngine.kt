@@ -443,12 +443,13 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                             else call.respond(HttpStatusCode.BadGateway, ApiStatusResponse(status = "failed"))
                             return@post
                         }
+                        ClipboardHistoryStore.get(this@ClipboardSyncEngine.context).add(payload.text, effectiveSenderName, received = true)
                         ClipSyncService.instance?.markReceivedClipboard(payload.text)
                         val applied = try {
                             withContext(Dispatchers.Main) {
                                 val clip = ClipData.newPlainText("NearBind", payload.text)
                                 clipboardManager.setPrimaryClip(clip)
-                                clipboardManager.primaryClip?.getItemAt(0)?.coerceToText(this@ClipboardSyncEngine.context)?.toString() == payload.text
+                                true // Android restricts background reads; successful writes do not require readback.
                             }
                         } catch (e: Exception) {
                             Log.e(TAG, "Clipboard apply failed from $effectiveSenderName", e)
@@ -456,8 +457,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                         }
                         if (!applied) {
                             ClipSyncService.instance?.clearReceivedClipboard(payload.text)
-                            call.respond(HttpStatusCode.InternalServerError, ApiErrorResponse("clipboard_write_failed", status = "error"))
-                            return@post
+                            Log.i(TAG, "Clipboard retained in local history for foreground Copy")
                         }
 
                         lastReceivedText = payload.text
@@ -729,7 +729,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                 val response: ClipboardResponse = httpClient.post("http://${PairingManager.formatUrlHost(peer.host)}:${peer.port}/api/clipboard") {
                     PairingManager.sign(peer.id, "POST", "/api/clipboard").forEach { (name, value) -> header(name, value) }
                     if (groupRelay) header("X-ClipShare-Group-Relay", deviceId)
-                    if (groupTargetId.isNotEmpty()) header("X-ClipShare-Target-Id", groupTargetId)
+                    if (!groupRelay || groupTargetId.isNotEmpty()) header("X-ClipShare-Target-Id", directDestination(peer.id, groupTargetId))
                     contentType(ContentType.Application.Json)
                     setBody(payload)
                 }.body()
@@ -749,7 +749,8 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
         fileLength: Long,
         openInput: () -> java.io.InputStream?,
         groupTargetId: String = "",
-        groupRelayDeviceId: String = ""
+        groupRelayDeviceId: String = "",
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
     ): Boolean {
         val boundary = "Boundary-${UUID.randomUUID()}"
         val safeName = IncomingFiles.safeName(fileName)
@@ -790,11 +791,17 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                 val input = openInput() ?: throw IllegalStateException("Could not open file stream")
                 input.use { stream ->
                     val buf = ByteArray(64 * 1024)
+                    var sent = 0L; var reportedAt = 0L
+                    onProgress(0L, fileLength)
                     while (true) {
                         val n = stream.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
+                        sent += n
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now - reportedAt >= 100L || sent == fileLength) { onProgress(sent, fileLength); reportedAt = now }
                     }
+                    onProgress(sent, fileLength)
                 }
                 out.write(footerBytes)
                 out.flush()
@@ -831,6 +838,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                     fileSize = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
                 }
 
+                SendProgressStore.update(SendProgress(transferId, fileName, peer.name, "Sending", total = fileSize))
                 val saved = streamMultipartFileUpload(
                     peer = peer,
                     route = "/api/upload",
@@ -839,8 +847,11 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                     transferId = transferId,
                     fileLength = fileSize,
                     openInput = { context.contentResolver.openInputStream(uri) },
-                    groupTargetId = groupTargetId
+                    groupTargetId = directDestination(peer.id, groupTargetId),
+                    onProgress = { bytes, total -> SendProgressStore.update(SendProgress(transferId, fileName, peer.name,
+                        if (total > 0 && bytes >= total) "Finishing" else "Sending", bytes, total)) }
                 )
+                SendProgressStore.update(SendProgress(transferId, fileName, peer.name, if (saved) "Sent" else "Failed", fileSize.coerceAtLeast(0L), fileSize))
                 if (saved) {
                     FileHistoryStore.getInstance(context).addRecord(
                         fileName = fileName,
@@ -853,6 +864,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                 }
                 onComplete(saved, fileName)
             } catch (e: Exception) {
+                SendProgressStore.update(SendProgress(transferId, "File", peer.name, "Failed"))
                 onComplete(false, e.message ?: "Failed sending file")
             }
         }

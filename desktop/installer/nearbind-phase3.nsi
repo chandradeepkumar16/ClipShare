@@ -1,6 +1,6 @@
 !include "MUI2.nsh"
 Name "Nearbind"
-OutFile "..\Nearbind-Setup-3.0.10.exe"
+OutFile "..\Nearbind-Setup-3.0.16.exe"
 InstallDir "$PROGRAMFILES64\Nearbind"
 RequestExecutionLevel admin
 Icon "..\icon.ico"
@@ -35,6 +35,8 @@ Section "Nearbind Phase 3"
   File "..\toast.ps1"
   File "..\native-notification.ps1"
   File "..\register-notification-app.ps1"
+  SetOutPath "$INSTDIR\browser-extension"
+  File /r "..\browser-extension\*.*"
   SetOutPath "$INSTDIR\public"
   File /r "..\public\*.*"
   nsExec::ExecToLog 'netsh advfirewall firewall add rule name="Nearbind Phase 3 TCP" dir=in action=allow program="$INSTDIR\NearBind.exe" protocol=TCP localport=52520 remoteip=localsubnet profile=any enable=yes'
@@ -48,7 +50,7 @@ Section "Nearbind Phase 3"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearbindPhase3" "DisplayName" "Nearbind"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearbindPhase3" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearbindPhase3" "DisplayIcon" "$INSTDIR\icon.ico"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearbindPhase3" "DisplayVersion" "3.0.10"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearbindPhase3" "DisplayVersion" "3.0.16"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearbindPhase3" "Publisher" "Nearbind"
 SectionEnd
 
@@ -63,6 +65,7 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\Nearbind\Nearbind.lnk"
   RMDir "$SMPROGRAMS\Nearbind"
   RMDir /r "$INSTDIR\public"
+  RMDir /r "$INSTDIR\browser-extension"
   Delete "$INSTDIR\NearBind.exe"
   Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\clipboard_monitor.ps1"

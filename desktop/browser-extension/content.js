@@ -408,6 +408,8 @@
     return false;
   });
 
+  // Keep paused and background-tab sessions alive without replaying media.
+  setInterval(() => { if (collectMediaElements().length) pushState(true); }, 5000);
   let lastHref = location.href;
   pushState(true);
   setInterval(() => {
