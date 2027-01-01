@@ -41,6 +41,7 @@ class ClipSyncService : Service() {
         private const val EXTRA_EVENT_TITLE = "notchEventTitle"
         private const val EXTRA_EVENT_TEXT = "notchEventText"
         private const val EXTRA_EVENT_BADGE = "notchEventBadge"
+        const val EXTRA_SYNC_TEXT = "syncClipboardText"
 
         fun publishNotchEvent(
             context: android.content.Context,
@@ -111,7 +112,11 @@ class ClipSyncService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
 
         when (intent?.action) {
-            ACTION_SYNC_CLIP -> triggerClipboardBroadcast(showToast = true)
+            ACTION_SYNC_CLIP -> {
+                val requestedText = intent?.getStringExtra(EXTRA_SYNC_TEXT).orEmpty()
+                if (requestedText.isNotBlank()) sendClipboardTextToTrustedDevices(requestedText)
+                else triggerClipboardBroadcast(showToast = true)
+            }
             ACTION_STOP_RING -> {
                 if (::syncEngine.isInitialized) syncEngine.stopActiveRingAlert()
                 transientNotchEventActive = false
@@ -674,24 +679,7 @@ class ClipSyncService : Service() {
             if (text.isNotBlank()) {
                 if (!showToast && text == lastReceivedText && now - lastReceivedTime < 3000) return
                 if (!showToast && text == lastSentText && targets == lastSentTargets && now - lastSentTime < 1500) return
-                if (peers.isEmpty()) return
-                lastSentText = text
-                lastSentTime = now
-                lastSentTargets = targets
-
-                peers.forEach { peer ->
-                    this@ClipSyncService.syncEngine.sendTextToPeer(text, peer, discoveryManager.deviceId, discoveryManager.deviceName, onComplete = { ok ->
-                        if (!ok) notchHandler.post { if (lastSentTime == now) lastSentTime = 0L }
-                    })
-                }
-                val preview = text.trim().replace('\n', ' ').take(40)
-                val targetCount = maxOf(peers.size, groupMembers.value.count { it.id != discoveryManager.deviceId && it.online })
-                showNotchEvent(
-                    "Clipboard synced",
-                    if (preview.isNotBlank()) "$preview · $targetCount device(s)" else "Synced to $targetCount device(s)",
-                    3500L,
-                    badge = "SENT"
-                )
+                sendClipboardTextToTrustedDevices(text, peers, targets, now)
             } else if (uri != null) {
                 val uriStr = uri.toString()
                 if (!showToast && uriStr == lastSentText && targets == lastSentTargets && now - lastSentTime < 1500) return
@@ -708,6 +696,39 @@ class ClipSyncService : Service() {
                 val targetCount = maxOf(peers.size, groupMembers.value.count { it.id != discoveryManager.deviceId && it.online })
                 showNotchEvent("Image synced", "Sent to $targetCount device(s)", 3500L, badge = "SENT")
             }
+        }
+    }
+
+    fun sendClipboardTextToTrustedDevices(
+        text: String,
+        peers: List<DevicePeer> = PairingManager.trustedPeers((discoveryManager.peersList.value ?: emptyList()).distinctBy { it.id }),
+        targets: Set<String> = peers.map { "${it.id}@${it.host}:${it.port}" }.toSet(),
+        now: Long = SystemClock.elapsedRealtime()
+    ) {
+        if (text.isBlank()) return
+        if (peers.isEmpty()) {
+            showNotchEvent("Clipboard not sent", "No trusted devices are online", 3500L, badge = "ERR")
+            return
+        }
+        lastSentText = text
+        lastSentTime = now
+        lastSentTargets = targets
+        val pending = java.util.concurrent.atomic.AtomicInteger(peers.size)
+        val successes = java.util.concurrent.atomic.AtomicInteger(0)
+        peers.forEach { peer ->
+            syncEngine.sendTextToPeer(text, peer, discoveryManager.deviceId, discoveryManager.deviceName, onComplete = { ok ->
+                if (ok) successes.incrementAndGet()
+                if (pending.decrementAndGet() == 0) notchHandler.post {
+                    val sent = successes.get()
+                    val preview = text.trim().replace('\n', ' ').take(40)
+                    if (sent > 0) showNotchEvent(
+                        "Clipboard synced",
+                        if (preview.isNotBlank()) "$preview · sent to $sent device(s)" else "Sent to $sent device(s)",
+                        3500L,
+                        badge = "SENT"
+                    ) else showNotchEvent("Clipboard not sent", "No trusted devices received it", 3500L, badge = "ERR")
+                }
+            })
         }
     }
 
@@ -754,13 +775,17 @@ class ClipSyncService : Service() {
             Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val clickIntent = Intent(this, QuickSyncActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        // The notification and Live Alert action should send the current clip
+        // directly to trusted devices. QuickSyncActivity is reserved for the
+        // Quick Settings tile, where the user can still choose a share target.
+        val syncClipIntent = Intent(this, QuickSyncActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+            putExtra(QuickSyncActivity.EXTRA_DIRECT_SEND, true)
         }
-        val pIntent = PendingIntent.getActivity(
+        val syncClipPendingIntent = PendingIntent.getActivity(
             this,
-            0,
-            clickIntent,
+            105,
+            syncClipIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val quitIntent = PendingIntent.getService(this, 102,
@@ -786,7 +811,7 @@ class ClipSyncService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             builder.addAction(android.R.drawable.ic_lock_silent_mode, "Silence", stopRingIntent)
-            builder.addAction(android.R.drawable.ic_menu_send, "Send Clip", pIntent)
+            builder.addAction(android.R.drawable.ic_menu_send, "Send Clipboard", syncClipPendingIntent)
         } else if (actionKind == "call" && activeCallNotch != null && notchEnabled) {
             val call = activeCallNotch!!
             val callActions = call.callActions.take(2)
@@ -804,10 +829,10 @@ class ClipSyncService : Service() {
                 builder.addAction(android.R.drawable.ic_menu_call, act.label, actIntent)
             }
             if (callActions.isEmpty()) {
-                builder.addAction(android.R.drawable.ic_menu_send, "Send Clipboard", pIntent)
+                builder.addAction(android.R.drawable.ic_menu_send, "Send Clipboard", syncClipPendingIntent)
             }
         } else {
-            builder.addAction(android.R.drawable.ic_menu_send, "📤 Send Clipboard", pIntent)
+            builder.addAction(android.R.drawable.ic_menu_send, "📤 Send Clipboard", syncClipPendingIntent)
             builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Quit Nearbind", quitIntent)
         }
 

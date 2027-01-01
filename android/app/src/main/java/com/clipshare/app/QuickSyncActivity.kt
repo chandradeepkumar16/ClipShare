@@ -7,12 +7,42 @@ import android.content.Intent
 import android.os.Bundle
 
 class QuickSyncActivity : Activity() {
+    companion object {
+        const val EXTRA_DIRECT_SEND = "directSendClipboardToTrustedDevices"
+    }
+
+    private var handled = false
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) {
-            readAndSyncClipboard()
+        if (hasFocus && !handled) {
+            handled = true
+            if (intent.getBooleanExtra(EXTRA_DIRECT_SEND, false)) sendClipboardDirectly()
+            else readAndSyncClipboard()
             finish()
+        }
+    }
+
+    private fun sendClipboardDirectly() {
+        val clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = clipboardManager.primaryClip
+        val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+        val text = item?.text?.toString().orEmpty()
+        val service = ClipSyncService.instance
+        if (text.isNotBlank()) {
+            if (service != null) {
+                service.sendClipboardTextToTrustedDevices(text)
+            } else {
+                startForegroundService(Intent(this, ClipSyncService::class.java).apply {
+                    action = ClipSyncService.ACTION_SYNC_CLIP
+                    putExtra(ClipSyncService.EXTRA_SYNC_TEXT, text)
+                })
+            }
+        } else if (item?.uri != null && service != null) {
+            // Preserve the existing clipboard-image/file send behavior.
+            service.triggerClipboardBroadcast(showToast = true)
+        } else {
+            ClipSyncService.publishNotchEvent(this, "Clipboard is empty", "Copy text or an image, then try again", badge = "INFO")
         }
     }
 
