@@ -45,7 +45,7 @@ const { callbackPayload } = require('./callback-payload');
 const { EXTENSION_ROUTES, isLocalHost, originPolicy, validToken } = require('./local-auth');
 
 const PORT = Number(process.env.NEARBIND_PORT || 52520);
-const BUILD_ID = 'phase3-3.0.16';
+const BUILD_ID = 'phase3-3.0.18';
 const NOTCH_ON_STARTUP = process.argv.includes('--notch-on-startup');
 const LOCAL_SESSION_TOKEN = crypto.randomBytes(32).toString('hex');
 
@@ -711,7 +711,7 @@ app.get('/api/ping', (req, res) => {
     port: PORT,
     localIp: getLocalIPv4(),
     version: 1,
-    appVersion: '3.0.16',
+    appVersion: '3.0.18',
     buildId: BUILD_ID,
     capabilities: { files: true, groups: true, pcScreen: true, pcInput: true, notch: true, mediaControl: true, notifications: true, phoneProjection: true }
   });
@@ -2540,7 +2540,7 @@ app.post('/api/media/control', async (req, res) => {
   const value = req.body && typeof req.body.value === 'number' ? req.body.value : -1;
   const position = req.body && typeof req.body.position === 'number' ? req.body.position : -1;
   const sessionId = req.body && typeof req.body.sessionId === 'string' ? req.body.sessionId : '';
-  const allowed = ['playpause', 'play', 'pause', 'next', 'prev', 'seek_-10', 'seek_10', 'seek_to', 'setvol', 'set_media_volume', 'toggle_mute', 'select_session', 'focus_tab'];
+  const allowed = ['playpause', 'play', 'pause', 'next', 'prev', 'seek_-10', 'seek_10', 'seek_to', 'setvol', 'set_media_volume', 'toggle_mute', 'mute', 'unmute', 'select_session', 'focus_tab'];
   if (allowed.includes(action)) {
     try {
       const updated = await queryMediaState(action, value, false, sessionId, position);

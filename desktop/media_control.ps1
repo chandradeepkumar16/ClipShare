@@ -481,6 +481,10 @@ if ($Action -and $Action -ne "status") {
         $targetMute = -not [CoreAudioHelper]::GetMute()
         $null = [CoreAudioHelper]::SetMute($targetMute)
         $commandSucceeded = [CoreAudioHelper]::GetMute() -eq $targetMute
+    } elseif ($Action -eq "mute" -or $Action -eq "unmute") {
+        $targetMute = ($Action -eq "mute")
+        $null = [CoreAudioHelper]::SetMute($targetMute)
+        $commandSucceeded = [CoreAudioHelper]::GetMute() -eq $targetMute
     }
     Start-Sleep -Milliseconds 90
 }

@@ -1,6 +1,6 @@
 !include "MUI2.nsh"
 Name "Nearbind"
-OutFile "..\Nearbind-Setup-3.0.16.exe"
+OutFile "..\Nearbind-Setup-3.0.18.exe"
 InstallDir "$PROGRAMFILES64\Nearbind"
 RequestExecutionLevel admin
 Icon "..\icon.ico"
@@ -50,7 +50,7 @@ Section "Nearbind Phase 3"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearbindPhase3" "DisplayName" "Nearbind"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearbindPhase3" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearbindPhase3" "DisplayIcon" "$INSTDIR\icon.ico"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearbindPhase3" "DisplayVersion" "3.0.16"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearbindPhase3" "DisplayVersion" "3.0.18"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NearbindPhase3" "Publisher" "Nearbind"
 SectionEnd
 

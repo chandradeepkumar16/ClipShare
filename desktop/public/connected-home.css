@@ -113,18 +113,24 @@ body.connected-home .logcat-wrap {border:0;border-top:1px solid var(--home-borde
 /* Minimal Home: one send area and one continuous, merged activity list. */
 #mainIsland:not([data-home-page=notifications]) #incomingNotificationPrompt {display:none!important;}
 #mainIsland[data-home-page=notifications] .island-search {display:none!important;}
-#mainIsland:not([data-home-page=media]) .home-media-setup {display:none;}
+#mainIsland:not([data-home-page=media]) :is(.home-media-layout,.home-media-setup) {display:none!important;}
 .composer-label {display:block;color:var(--home-ink);font-weight:600;font-size:14px;margin-bottom:10px;}
 #mainIsland[data-home-page=history] .island-search {padding-block:8px;}
 #mainIsland[data-home-page=history] .island-search input {font-size:12px;max-width:320px;border:1px solid var(--home-border);border-radius:9px;padding:8px 12px;}
-body.connected-home #mainIsland[data-home-page=media] #mediaIslandCard {display:flex;flex-direction:column;align-items:stretch;max-width:720px;margin:0 24px;padding:24px!important;}
-.home-media-heading {display:flex;gap:20px;align-items:center;width:100%;}
-.home-media-track {min-width:0;flex:1;}.home-media-track h2 {font-size:20px;overflow-wrap:anywhere;}.home-media-track p {color:var(--home-muted);margin:8px 0;}.home-media-track label {display:block;font-size:11px;color:var(--home-muted);margin-bottom:6px;}.home-media-track select {max-width:100%;padding:8px;font:inherit;}
-.home-media-art {width:96px;height:96px;flex-shrink:0;overflow:hidden;background:var(--home-tint);color:var(--home-blue);border:0;border-radius:14px;font-size:32px;}
+body.connected-home #mainIsland[data-home-page=media] .home-media-layout {display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,320px);gap:18px;align-items:start;width:100%;padding:4px 24px 24px;box-sizing:border-box;}
+body.connected-home #mainIsland[data-home-page=media] #mediaIslandCard {display:flex;flex-direction:column;align-items:stretch;min-width:0;width:100%;max-width:none;margin:0;padding:28px!important;box-sizing:border-box;background:var(--home-surface)!important;border:1px solid var(--home-border)!important;border-radius:18px;}
+.home-media-heading {display:flex;gap:22px;align-items:center;width:100%;padding-bottom:20px;border-bottom:1px solid var(--home-border);}
+.home-media-track {min-width:0;flex:1;}.home-media-track h2 {font-size:clamp(20px,2vw,28px);line-height:1.25;overflow-wrap:anywhere;}.home-media-track p {color:var(--home-muted);margin:8px 0 16px;font-size:15px;}.home-media-track label {display:block;font-size:11px;color:var(--home-muted);margin-bottom:6px;}.home-media-track select {width:min(100%,680px);padding:10px 12px;font:inherit;border-radius:10px;}
+.home-media-eyebrow {font-size:10px;font-weight:700;letter-spacing:1.2px;color:var(--home-blue);margin-bottom:8px;}
+.home-media-art {width:132px;height:132px;flex-shrink:0;overflow:hidden;background:var(--home-tint);color:var(--home-blue);border:1px solid var(--home-border);border-radius:18px;font-size:40px;}
 .home-media-timeline,.home-media-volume {display:flex;align-items:center;gap:12px;width:100%;font-size:12px;color:var(--home-muted);}
-.home-media-timeline input,.home-media-volume input {flex:1;min-width:0;accent-color:var(--home-blue);}
-.home-media-buttons {display:flex;justify-content:center;gap:12px;width:100%;}
+.home-media-timeline {margin-top:20px;}.home-media-timeline input,.home-media-volume input {flex:1;min-width:0;accent-color:var(--home-blue);height:24px;cursor:pointer;touch-action:pan-y;}
+.home-media-timeline input::-webkit-slider-thumb,.home-media-volume input::-webkit-slider-thumb {width:17px;height:17px;}
+.home-media-buttons {display:flex;justify-content:center;gap:12px;width:100%;margin:10px 0 22px;}.home-media-buttons .btn {min-width:54px;min-height:48px;font-size:15px;}.home-media-buttons #btnMediaPlay {min-width:64px;min-height:56px;font-size:19px;}
+.home-media-volume {padding:15px 16px;background:var(--home-tint);border:1px solid var(--home-border);border-radius:12px;}.home-media-volume label {font-weight:600;color:var(--home-ink);}.home-media-volume #mediaVolumeLabel {width:42px;text-align:right;font-variant-numeric:tabular-nums;}
+.home-media-aside {display:grid;gap:12px;}.home-media-info {display:grid;grid-template-columns:36px minmax(0,1fr);gap:10px;padding:17px;background:var(--home-surface);border:1px solid var(--home-border);border-radius:15px;}.home-media-info h2,.home-media-info h3 {font-size:13px;font-weight:700;margin:1px 0 5px;}.home-media-info p {font-size:11px;line-height:1.55;color:var(--home-muted);margin:0;}.home-media-info-icon {width:34px;height:34px;display:grid;place-items:center;border-radius:10px;color:var(--home-blue);background:var(--home-tint);font-size:18px;}.home-media-sync {grid-column:1/-1;display:flex;gap:8px;align-items:center;color:var(--home-muted);font-size:11px;padding-top:9px;border-top:1px solid var(--home-border);}.home-media-live-dot {width:8px;height:8px;border-radius:50%;background:var(--home-success);box-shadow:0 0 10px color-mix(in srgb,var(--home-success),transparent 55%);}.home-media-info:not(:has(.home-media-info-icon)) {display:block;}.home-media-shortcuts {display:flex;gap:6px;margin-top:12px;flex-wrap:wrap;}.home-media-shortcuts span {border:1px solid var(--home-border);background:var(--home-tint);border-radius:7px;padding:5px 7px;font-size:10px;color:var(--home-muted);}.home-media-bridge button {margin-top:12px;}
 .home-media-setup {padding:20px 24px;color:var(--home-muted);font-size:12px;line-height:1.6;}.home-media-setup p {margin-bottom:10px;}
+@media(max-width:900px){body.connected-home #mainIsland[data-home-page=media] .home-media-layout{grid-template-columns:1fr;padding-inline:14px}.home-media-aside{grid-template-columns:repeat(auto-fit,minmax(210px,1fr));}.home-media-art{width:88px;height:88px;}}
 .home-dialog ol {padding-left:20px;color:var(--home-muted);font-size:13px;line-height:1.9;}
 .home-overview {display:block;flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:var(--home-border) transparent;}
 #mainIsland:not([data-home-page=home]) .home-overview {display:none;}
