@@ -706,6 +706,7 @@ class ClipSyncService : Service() {
         now: Long = SystemClock.elapsedRealtime()
     ) {
         if (text.isBlank()) return
+        android.util.Log.i("ClipboardDispatch", "Sending to ${peers.size} trusted peer(s)")
         if (peers.isEmpty()) {
             showNotchEvent("Clipboard not sent", "No trusted devices are online", 3500L, badge = "ERR")
             return
@@ -720,6 +721,7 @@ class ClipSyncService : Service() {
                 if (ok) successes.incrementAndGet()
                 if (pending.decrementAndGet() == 0) notchHandler.post {
                     val sent = successes.get()
+                    android.util.Log.i("ClipboardDispatch", "Delivery result: $sent/${peers.size}")
                     val preview = text.trim().replace('\n', ' ').take(40)
                     if (sent > 0) showNotchEvent(
                         "Clipboard synced",
@@ -728,7 +730,7 @@ class ClipSyncService : Service() {
                         badge = "SENT"
                     ) else showNotchEvent("Clipboard not sent", "No trusted devices received it", 3500L, badge = "ERR")
                 }
-            })
+            }, broadcastToGroup = PairingManager.state.value.role == "member" && peer.id == PairingManager.state.value.adminId)
         }
     }
 
@@ -775,12 +777,10 @@ class ClipSyncService : Service() {
             Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        // The notification and Live Alert action should send the current clip
-        // directly to trusted devices. QuickSyncActivity is reserved for the
-        // Quick Settings tile, where the user can still choose a share target.
-        val syncClipIntent = Intent(this, QuickSyncActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
-            putExtra(QuickSyncActivity.EXTRA_DIRECT_SEND, true)
+        // A separate transparent task obtains clipboard focus without bringing
+        // the main Nearbind task to the foreground on notification taps.
+        val syncClipIntent = Intent(this, ClipboardDispatchActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
         }
         val syncClipPendingIntent = PendingIntent.getActivity(
             this,

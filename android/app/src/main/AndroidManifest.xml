@@ -74,6 +74,14 @@
             android:exported="false" />
 
         <activity
+            android:name=".ClipboardDispatchActivity"
+            android:theme="@style/NearbindClipboardDispatchTheme"
+            android:taskAffinity="${applicationId}.clipboarddispatch"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:exported="false" />
+
+        <activity
             android:name=".ScreenshotDialogActivity"
             android:theme="@style/NearbindDialogDark"
             android:excludeFromRecents="true"

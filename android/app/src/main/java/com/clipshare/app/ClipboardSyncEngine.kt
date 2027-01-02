@@ -717,7 +717,8 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
         deviceName: String,
         onComplete: (Boolean) -> Unit,
         groupRelay: Boolean = false,
-        groupTargetId: String = ""
+        groupTargetId: String = "",
+        broadcastToGroup: Boolean = false
     ): Job {
         return CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -729,7 +730,7 @@ class ClipboardSyncEngine(private val context: Context, val port: Int = 52520) {
                 val response: ClipboardResponse = httpClient.post("http://${PairingManager.formatUrlHost(peer.host)}:${peer.port}/api/clipboard") {
                     PairingManager.sign(peer.id, "POST", "/api/clipboard").forEach { (name, value) -> header(name, value) }
                     if (groupRelay) header("X-ClipShare-Group-Relay", deviceId)
-                    if (!groupRelay || groupTargetId.isNotEmpty()) header("X-ClipShare-Target-Id", directDestination(peer.id, groupTargetId))
+                    if (!broadcastToGroup && (!groupRelay || groupTargetId.isNotEmpty())) header("X-ClipShare-Target-Id", directDestination(peer.id, groupTargetId))
                     contentType(ContentType.Application.Json)
                     setBody(payload)
                 }.body()
